@@ -1497,6 +1497,27 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         key(36)
         XCTAssertTrue(menus.last?.contains("Browse Widgets…") == true, "Keyboard opens the Add options: \(menus)")
         begin()
+        move(to: DockEntry.applicationsID)
+        XCTAssertNil(model.tileFrames["notes"], "Notes lives on another page")
+        var beforeNotes = Set<String>()
+        while let current = model.keyboard.selection, current != "notes", beforeNotes.insert(current).inserted {
+            key(124, settle: false)
+        }
+        XCTAssertEqual(model.keyboard.selection, "notes")
+        XCTAssertNil(model.tileFrames["notes"])
+        let windowsBeforeNotes = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
+        key(36, settle: false)
+        // The Notes popover needs the tile's new position as its anchor.
+        let deadline = Date().addingTimeInterval(2)
+        func newPopover() -> NSWindow? {
+            NSApp.windows.first { $0.isVisible && !windowsBeforeNotes.contains(ObjectIdentifier($0)) }
+        }
+        while newPopover() == nil, Date() < deadline { harness.spin(0.02) }
+        let notesPopover = try XCTUnwrap(newPopover(), "Rapid cross-page Return presents the Notes popover")
+        XCTAssertNotNil(model.tileFrames["notes"])
+        XCTAssertFalse(model.keyboard.active)
+        notesPopover.orderOut(nil)
+        begin()
         move(to: "usage")
         let visibleBeforeUsage = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
         key(36)
