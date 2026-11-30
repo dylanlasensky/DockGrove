@@ -8,8 +8,15 @@ import ServiceManagement
 
 // MARK: - Harness
 
-/// Hosts SwiftUI in an offscreen borderless window that never becomes key, so synthesized
-/// mouse events, accessibility presses and context menus drive real view code without focus.
+@MainActor private final class DockPointerFixtureWindow: NSWindow {
+    var virtualPointer: NSPoint?
+
+    // SwiftUI checks the window's current pointer while handling tracking-area events.
+    override var mouseLocationOutsideOfEventStream: NSPoint { virtualPointer ?? super.mouseLocationOutsideOfEventStream }
+}
+
+/// Hosts SwiftUI in an offscreen borderless window so pointer events, accessibility
+/// presses and context menus drive the views without taking focus.
 @MainActor final class DockHarness {
     let window: NSWindow
     let host: NSView
@@ -21,7 +28,7 @@ import ServiceManagement
             _ = NSApp.perform(Selector(("setAccessibilityEnhancedUserInterface:")), with: NSNumber(value: true))
             Self.accessibilityReady = true
         }
-        window = existingWindow ?? NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: size.width, height: size.height), styleMask: [.borderless], backing: .buffered, defer: false)
+        window = existingWindow ?? DockPointerFixtureWindow(contentRect: NSRect(x: -20000, y: -20000, width: size.width, height: size.height), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         self.host = host
         host.frame = NSRect(origin: .zero, size: size)
@@ -114,6 +121,8 @@ import ServiceManagement
 
     /// Moves a virtual pointer over `point`, driving SwiftUI hover tracking.
     func hover(_ point: CGPoint, entering: Bool) {
+        (window as? DockPointerFixtureWindow)?.virtualPointer = point
+        window.acceptsMouseMovedEvents = true
         var areas: [NSTrackingArea] = []
         func collect(_ view: NSView) { view.layoutSubtreeIfNeeded(); view.updateTrackingAreas(); areas += view.trackingAreas; view.subviews.forEach(collect) }
         collect(host)
@@ -1126,15 +1135,6 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         let harness = DockHarness(AppTile(app: app, model: model), size: CGSize(width: 80, height: 80))
         defer { harness.close() }
         let point = CGPoint(x: 40, y: 45)
-        func hoverVisibleTile(_ tile: DockHarness) {
-            // AppKit need not maintain SwiftUI hover regions for an offscreen window.
-            tile.window.center()
-            tile.window.acceptsMouseMovedEvents = true
-            tile.window.orderFrontRegardless()
-            tile.spin(0.1)
-            tile.hover(CGPoint(x: 200, y: 200), entering: false)
-            tile.hover(point, entering: true)
-        }
         harness.click(point)
         XCTAssertEqual(launched, [app.url])
         DockSystemEffect.modifiers = { .command }
@@ -1142,7 +1142,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertEqual(launched, [app.url], "Command-click must not launch the tile")
         if case .reveal(let urls)? = effects.last { XCTAssertEqual(urls, [app.url]) } else { XCTFail("Command-click should reveal the app") }
         DockSystemEffect.modifiers = { [] }
-        hoverVisibleTile(harness)
+        harness.hover(point, entering: true)
         wait { !model.toolkit.windows.loading }
         harness.hover(CGPoint(x: 200, y: 200), entering: false)
 
@@ -1171,7 +1171,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         DockSystemEffect.modifiers = { .option }
         harness.choose("Quit", inMenuAt: point)
         if case .forceTerminate? = effects.last {} else { XCTFail("Option held while choosing Quit force quits") }
-        hoverVisibleTile(harness)
+        harness.hover(point, entering: true)
         harness.hover(CGPoint(x: 200, y: 200), entering: false)
         harness.choose("Force Quit", inMenuAt: point)
         if case .forceTerminate(let running)? = effects.last { XCTAssertEqual(running.processIdentifier, getpid()) } else { XCTFail("Force Quit should go through effects") }
@@ -1260,7 +1260,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         var reads = 0
         AppLoginItems.read = { done in reads += 1; done(["/Applications/Elsewhere.app/", idle.url.path]) }
         AppLoginItems.lastRead = nil
-        hoverVisibleTile(idleTile)
+        idleTile.hover(point, entering: true)
         idleTile.hover(CGPoint(x: 200, y: 200), entering: false)
         XCTAssertEqual(reads, 1)
         XCTAssertEqual(model.appLoginItems, ["/Applications/Elsewhere.app", idle.id])
