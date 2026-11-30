@@ -25,19 +25,17 @@ export default function AccessibilityPage() {
     <>
       <SkipLink />
       <PreviewBanner />
-      <main className="section document" id="main">
+      <main className="section document" id="main" tabIndex={-1}>
         <Brand />
         <h1>Accessibility</h1>
         <p>
           What the DockGrove 1.0 release candidate and this website support today, and where they
-          fall short. Updated November 29, 2026.
+          fall short. Updated November 30, 2026.
         </p>
         <p>
-          This statement describes what the code does. It has not been audited, and DockGrove claims
-          no conformance level or certification. A feature listed here is built in, but not every
-          task has been tested with it. Automated tests read accessibility labels to find controls
-          and check Reduce Motion for the companions. Hands-on accessibility testing on supported
-          Macs is still an open release task, and no full VoiceOver run has been recorded.
+          Automated tests read accessibility labels, operate keyboard controls, and check Reduce Motion
+          for companions. A full VoiceOver walkthrough and an independent accessibility review remain
+          open release tasks.
         </p>
 
         <h2>VoiceOver</h2>
@@ -134,8 +132,8 @@ export default function AccessibilityPage() {
 
         <h2>This website</h2>
         <p>
-          Pages declare their language, and the home, terms, privacy and accessibility pages have a
-          skip link. Links and controls show a visible focus ring. Reduced-motion settings turn off
+          The first keyboard link on each public page is <strong>Skip to content</strong>. Press Return
+          to move focus to the main content. Links and controls show a visible focus ring. Reduced-motion settings turn off
           CSS animations and transitions. Document pages like this one follow your system’s light or
           dark setting, respond to increased-contrast and reduced-transparency settings, and size
           their text so it follows your browser’s font setting. Page zoom is not blocked on any page.
@@ -168,8 +166,8 @@ export default function AccessibilityPage() {
           <li>
             <strong>Website.</strong> The home page has a fixed design. It does not follow your
             system’s dark setting, much of its text uses pixel sizes that ignore browser font
-            settings, and it does not change for increased contrast. The purchase and recovery pages
-            have no skip link. No automated accessibility audit is part of the site’s tests.
+            settings, and it does not have a separate high-contrast theme. The website tests check
+            keyboard focus and scan the public pages for accessibility issues in light and dark appearances.
           </li>
         </ul>
 

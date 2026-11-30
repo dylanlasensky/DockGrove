@@ -6,7 +6,7 @@ import Foundation
 /// are found without scanning.
 struct AppSearchIndex {
     /// Every rebuilt catalog invalidates views cached from its contents, even when its count is unchanged.
-    let revision = UUID()
+    private(set) var revision = UUID()
     struct Record: Equatable {
         var path: String
         var name: String
@@ -46,7 +46,7 @@ struct AppSearchIndex {
         text.trimmingCharacters(in: .whitespacesAndNewlines).folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
     }
 
-    let records: [Record]
+    private(set) var records: [Record]
     let apps: [DockApp]
     private let foldedNames: [String]
     private let foldedPaths: [String]
@@ -168,9 +168,27 @@ struct AppSearchIndex {
     func recordingLaunch(of app: DockApp, query: String) -> AppSearchIndex? {
         let term = Self.learnedTerm(for: query)
         guard !term.isEmpty, let index = index(atPath: app.id) else { return nil }
-        var updated = records
-        updated[index].learn(term)
-        return AppSearchIndex(updated)
+        var updated = self
+        updated.revision = UUID()
+        updated.records[index].learn(term)
+        let lookups = updated.records[index].lookups
+        // Learning can evict older terms when an app reaches its history limit.
+        var affected: Set<String> = [term]
+        for old in records[index].lookups.keys where lookups[old] == nil { affected.insert(Self.fold(old)) }
+
+        for query in affected {
+            var hits = updated.learned[query] ?? []
+            hits.removeAll { $0.index == index }
+            // Older or imported records can contain several spellings that fold together.
+            let scores = lookups.lazy.filter { $0.value > 0 && Self.fold($0.key) == query }.map(\.value)
+            if let count = scores.max() {
+                // A rebuilt index uses the catalog's order to break ties.
+                let position = hits.firstIndex { $0.count < count || ($0.count == count && $0.index > index) } ?? hits.endIndex
+                hits.insert((index, count), at: position)
+            }
+            updated.learned[query] = hits.isEmpty ? nil : hits
+        }
+        return updated
     }
 
     static func learnedTerm(for query: String) -> String { String(fold(query).prefix(40)) }

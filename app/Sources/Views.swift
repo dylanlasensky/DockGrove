@@ -52,7 +52,7 @@ struct DockView: View {
             Button { page = max(0, current - 1) } label: { Image(systemName: "chevron.left").frame(width: 24, height: 46) }
                 .background(arrowGeometry(-1))
                 .foregroundStyle(dwell.direction == -1 ? model.color : .primary)
-                .disabled(current == 0).help("Previous Dock page; hold a dragged tile here to turn pages").accessibilityLabel("Previous Dock page")
+                .disabled(current == 0).help("Previous Dock page. Swipe horizontally with two fingers, or hold a dragged tile here.").accessibilityLabel("Previous Dock page")
                 .dropDestination(for: DockStudioItem.self) { items, _ in
                     acceptStudioPageDrop(items, destination: current - 1, pages: pages)
                 }
@@ -65,7 +65,7 @@ struct DockView: View {
                 Button { page = min(pages.count - 1, current + 1) } label: { Image(systemName: "chevron.right").frame(width: 24, height: 26) }
                     .background(arrowGeometry(1))
                     .foregroundStyle(dwell.direction == 1 ? model.color : .primary)
-                    .disabled(current == pages.count - 1).help("Next Dock page; hold a dragged tile here to turn pages").accessibilityLabel("Next Dock page")
+                    .disabled(current == pages.count - 1).help("Next Dock page. Swipe horizontally with two fingers, or hold a dragged tile here.").accessibilityLabel("Next Dock page")
                     .dropDestination(for: DockStudioItem.self) { items, _ in
                         acceptStudioPageDrop(items, destination: current + 1, pages: pages)
                     }
@@ -120,7 +120,17 @@ struct DockView: View {
         .onDisappear { clearDrag() }
         .buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 10)
         .frame(width: width, height: model.tileHeight + 24)
-        .background { DockPlate(theme: model.theme) }
+        .background {
+            DockPlate(theme: model.theme)
+            if pages.count > 1 && !dragging {
+                DockPageScrollSurface { step in
+                    let destination = min(page, pages.count - 1) + step
+                    guard pages.indices.contains(destination) else { return false }
+                    page = destination
+                    return true
+                }.allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
         .overlay(alignment:.top) {
             Capsule().fill(model.color.opacity(0.6)).frame(width:28,height:4).padding(7).contentShape(Rectangle())
                 .help("Drag to move this Dock. Replacement docks stay at the bottom.")
@@ -373,9 +383,16 @@ struct AppTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let app: DockApp
     @ObservedObject var model: DockModel
+    @ObservedObject private var launchActivity: DockAppLaunchActivity
     @State private var dropTarget = false
     @StateObject private var interaction = TileInteraction()
+    init(app: DockApp, model: DockModel) {
+        self.app = app
+        self.model = model
+        self.launchActivity = model.launchActivity
+    }
     var body: some View {
+        let opening = launchActivity[app.id] != nil
         let available = app.isAvailable
         let running = model.runningApplication(app) != nil
         VStack(spacing: 4) {
@@ -391,9 +408,15 @@ struct AppTile: View {
                 .scaleEffect(interaction.hovered && !reduceMotion ? 1.13 : 1).offset(y: interaction.hovered && !reduceMotion ? -4 : 0)
             }.buttonStyle(.plain)
                 .accessibilityLabel(available ? app.name : "\(app.name), unavailable")
-                .accessibilityValue(running ? "Running" : available ? "Ready to open" : "")
-                .help(available ? app.name : "\(app.name) is unavailable. Right-click to replace it or remove it from the Dock.")
-            Circle().fill(running ? model.color : .clear).frame(width: 4, height: 4).accessibilityHidden(true)
+                .accessibilityValue(opening ? "Opening" : running ? "Running" : available ? "Ready to open" : "")
+                .help(opening ? "Opening \(app.name)…" : available ? app.name : "\(app.name) is unavailable. Right-click to replace it or remove it from the Dock.")
+            HStack(spacing: 2) {
+                if opening {
+                    ForEach(0..<3) { _ in Circle().fill(model.color).frame(width: 3, height: 3) }
+                } else {
+                    Circle().fill(running ? model.color : .clear).frame(width: 4, height: 4)
+                }
+            }.frame(height: 4).accessibilityHidden(true)
         }
         .onDrop(of: [UTType.fileURL.identifier], isTargeted: $dropTarget) { providers in
             model.acceptFiles(providers, for: app)

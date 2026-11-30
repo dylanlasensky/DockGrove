@@ -1143,6 +1143,37 @@ import SwiftUI
         }
     }
 
+    func testGridUsesOnlyFullColumnsAtNarrowWidthsAndNavigatesToTheRowBelow() throws {
+        let model = model(apps: 55)
+        model.applicationsStackStyle = .grid
+        let stack = AppsStackPopover.shared
+        for (width, expectedColumns) in [(640.0, 6), (735.0, 7)] {
+            let display = CGRect(x: 0, y: 0, width: width, height: 500)
+            stack.show(model: model, anchor: CGRect(x: 250, y: 12, width: 64, height: 64), visible: display)
+            let panel = try XCTUnwrap(stack.panel as? AppsStackPopover.Panel)
+            let host = try XCTUnwrap(panel.contentView)
+            panel.setFrameOrigin(CGPoint(x: -20000, y: -20000))
+            let harness = DockHarness(view: host, size: panel.frame.size, window: panel)
+            defer { stack.close(); harness.close() }
+
+            XCTAssertEqual(stack.navigator.columns, expectedColumns)
+            let names = stack.navigator.names
+            let first = try XCTUnwrap(harness.frame(names[0]))
+            let last = try XCTUnwrap(harness.frame(names[expectedColumns - 1]))
+            let below = try XCTUnwrap(harness.frame(names[expectedColumns]))
+            XCTAssertGreaterThanOrEqual(first.minX, 0)
+            XCTAssertLessThanOrEqual(last.maxX, panel.frame.width)
+            XCTAssertEqual(below.midX, first.midX, accuracy: 1)
+            XCTAssertLessThan(below.midY, first.midY)
+            panel.keyDown(with: key(125))
+            panel.keyDown(with: key(125))
+            XCTAssertEqual(stack.navigator.selection, expectedColumns)
+            let target = stack.apps[expectedColumns]
+            panel.keyDown(with: key(36))
+            XCTAssertEqual(launched.last, target.url)
+        }
+    }
+
     func testShortDisplayFanKeepsTheFinderButtonAndKeyboardTargetsInsideThePanel() throws {
         let model = model(apps: 20)
         model.applicationsStackStyle = .fan

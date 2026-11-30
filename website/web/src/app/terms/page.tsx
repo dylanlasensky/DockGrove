@@ -25,7 +25,7 @@ export default function TermsPage() {
     <>
       <SkipLink />
       <PreviewBanner />
-      <main className="section document" id="main">
+      <main className="section document" id="main" tabIndex={-1}>
         <Brand />
         <h1>A clear little agreement.</h1>
         <p>

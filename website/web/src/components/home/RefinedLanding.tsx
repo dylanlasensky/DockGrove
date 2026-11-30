@@ -126,7 +126,7 @@ export default function RefinedLanding(){
         <a className={s.button} href="#download">Release details</a>
       </nav>
     </header>
-    <main id="main">
+    <main id="main" tabIndex={-1}>
       <section id="top" className={s.hero}>
         <div className={s.stage} role="group" aria-label="Interactive Dock illustration with sample data"><Image className={s.stageArt} src="/assets/silver-flow.webp" alt="" fill fetchPriority="high" loading="eager" unoptimized/><DemoDock/><div className={s.stageCaption}><span>Select the overlapping windows to explore.</span><button onClick={()=>setPaused(!paused)} aria-pressed={paused}>{paused?"Play motion":"Pause motion"}</button></div></div>
         <div className={s.heroCopy}><h1>Your Mac.<br/>Everything within reach.</h1><p className={s.lead}>Launch apps, restore windows, and check your AI limits from one customizable Dock.</p><div className={s.actions}><a className={s.button} href="#launcher">Customize the Dock</a><a className={s.playLink} href="#features">Explore features <span aria-hidden="true">↓</span></a></div><p className={s.fine}>For macOS 14 and later · Apple silicon &amp; Intel</p></div>

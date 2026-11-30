@@ -31,7 +31,7 @@ export default function SupportPage() {
   return (
     <>
       <SkipLink />
-      <main className="section document" id="main">
+      <main className="section document" id="main" tabIndex={-1}>
         <Brand />
         <h1>Help with DockGrove.</h1>
         <p>

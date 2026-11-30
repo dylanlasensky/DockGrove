@@ -156,7 +156,7 @@ See [AI connection instructions](docs/AI-CONNECTIONS.md) for setup, privacy, and
 
 ## Connected widgets and Dock behavior
 
-- Whole-tile Dock pages prevent right-edge overflow. Previous/next controls, page count and Settings stay visible, including with all widgets enabled.
+- Whole-tile Dock pages prevent right-edge overflow. Swipe horizontally with two fingers over the Dock to turn one page. Previous/next controls, page count and Settings stay visible, including with all widgets enabled.
 - **Windows**: move a selected window to halves, quarters, maximize or center, choose a display, focus, minimize and undo. Allow DockGrove in Privacy & Security → Accessibility, then Refresh windows. Native full-screen windows must leave full screen first. Apps may enforce their own minimum sizes; DockGrove reports constraints and preserves Undo. Option-drag edge snapping is also available; window thumbnails are not implemented.
 - **Google Calendar**: add Google in macOS Internet Accounts, enable Calendars, then connect the widget and select calendars belonging to that account. DockGrove reads the next seven days through EventKit; macOS owns Google sign-in and synchronization. The general Calendar widget can include iCloud, Google and other configured calendars. Both refresh while connected and support Disconnect. No custom Google OAuth client is needed.
 - **Spotify and Apple Music**: separate widgets can be enabled together. Open the installed player, then Connect / refresh and allow Automation. Track, artist, playback state and transport controls refresh every ten seconds while connected. Reads run off the UI thread with a timeout; an exited player or failed read clears stale track data. The original Music widget remains as a combined panel.

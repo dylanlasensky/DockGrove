@@ -768,9 +768,9 @@ struct StudioAppearance: View {
         StudioPanel(title: "Position") {
             TextField("Dock name", text: $model.dockName).textFieldStyle(.roundedBorder)
             StudioNumberControl(title: "Horizontal position", value: $model.alignment, range: 0...1, step: 0.01, scale: 100, unit: "%")
-            Picker("Edge", selection: model.edgeSelection) {
-                Text("Bottom").tag("Bottom"); Text("Top").tag("Top"); Text("Floating").tag("Floating")
-            }.pickerStyle(.segmented).disabled(model.replacingDock)
+            LabeledContent("Edge") {
+                DockEdgeSegments(selection: model.edgeSelection).fixedSize()
+            }.disabled(model.replacingDock)
             if model.effectiveEdge == "Floating" { StudioNumberControl(title: "Vertical position", value: $model.elevation, range: 0...1, step: 0.01, scale: 100, unit: "%") }
             Toggle("Automatically hide and show the Dock", isOn: Binding(get: { kit.autoHide }, set: { kit.autoHide = $0; model.visibilityAction?() }))
             Text("Press ⌥⌘D anywhere to turn hiding on or off. While hidden, move the pointer to the screen edge to show the Dock.").font(.caption).foregroundStyle(.secondary)

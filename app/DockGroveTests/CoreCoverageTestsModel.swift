@@ -923,6 +923,48 @@ private func usageResponse() throws -> UsageResponse {
         XCTAssertTrue(effects.isEmpty, "an app that quit during launch must not hide everything else")
     }
 
+    func testTwoDocksShareColdLaunchAndHonorTheMostRecentFocusChoice() async throws {
+        let primary = model()
+        let second = DockModel(defaults: defaults(), purchasesEnabled: true, launchActivity: primary.launchActivity)
+        let app = try makeApp("Starting")
+        let target = ModelRunningApplication()
+        target.appURL = app.url
+        target.fakeActive = true
+        let other = ModelRunningApplication()
+        other.pid = 900_002
+        let savedEffects = DockSystemEffect.handler, savedModifiers = DockSystemEffect.modifiers
+        let savedRunning = DockSystemEffect.runningApplications
+        defer {
+            DockSystemEffect.handler = savedEffects
+            DockSystemEffect.modifiers = savedModifiers
+            DockSystemEffect.runningApplications = savedRunning
+        }
+        var hidden: [pid_t] = []
+        DockSystemEffect.handler = { if case .setHidden(let app, true) = $0 { hidden.append(app.processIdentifier) } }
+        var running: [NSRunningApplication] = []
+        DockSystemEffect.runningApplications = { running }
+        DockSystemEffect.modifiers = { [.command, .option] }
+        var callbacks: [(Error?) -> Void] = []
+        primary.openApplication = { _, completion in callbacks.append(completion) }
+        second.openApplication = { _, _ in XCTFail("A second Dock should share the same outstanding launch") }
+
+        primary.activateFromDock(app)
+        second.open(app)
+        running = [target, other]
+        try XCTUnwrap(callbacks.first)(nil)
+        await waitUntil { primary.launchActivity[app.id] == nil }
+        XCTAssertTrue(hidden.isEmpty, "An ordinary click cancels a pending request to hide other apps")
+
+        running = []
+        primary.open(app)
+        second.activateFromDock(app)
+        running = [target, other]
+        XCTAssertEqual(callbacks.count, 2)
+        try XCTUnwrap(callbacks.last)(nil)
+        await waitUntil { hidden == [other.processIdentifier] }
+        XCTAssertNil(second.launchActivity[app.id])
+    }
+
     func testDockSoloLaunchFailureAndClosedDockLeaveOtherAppsVisible() async throws {
         var dock: DockModel? = model()
         let app = try makeApp("FailedSolo")

@@ -1070,6 +1070,111 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertNotNil(model.tileFrames[calendar.id], "Follow the inserted calendar when the fixed controls leave too little space on page one")
     }
 
+    func testTrackpadPagingOnTheLiveDockIsBoundedAndRequiresAHorizontalGesture() throws {
+        let model = dockModel(widgets: ["focus", "notes", "tasks", "files", "pet", "water", "habits", "stopwatch", "calendar", "controls", "clocks"])
+        let panel = DockPanel(contentRect: CGRect(x: -20_000, y: -20_000, width: 600, height: 160),
+                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: DockView(model: model, screenLookup: { _ in nil }))
+        let harness = DockHarness(view: host, size: host.fittingSize, window: panel)
+        defer { harness.close() }
+        harness.resize(host.fittingSize)
+        let point = try XCTUnwrap(harness.center("Next Dock page"))
+        func visible() -> Set<String> { Set(model.tileFrames.keys) }
+        var pages = [visible()]
+        for _ in 0..<24 {
+            harness.press("Next Dock page")
+            guard visible() != pages.last else { break }
+            pages.append(visible())
+        }
+        XCTAssertGreaterThanOrEqual(pages.count, 3)
+        for _ in pages.dropFirst() { harness.press("Previous Dock page") }
+
+        func send(_ phase: CGScrollPhase?, x: Int32 = 0, y: Int32 = 0, at location: CGPoint? = nil,
+                  momentum: CGMomentumScrollPhase = .none, units: CGScrollEventUnit = .pixel,
+                  flags: CGEventFlags = [], to recipient: NSWindow? = nil) throws {
+            let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0))
+            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase?.rawValue ?? 0))
+            cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
+            cg.flags = flags
+            // A directly delivered CG event has no target window. Its unassociated AppKit
+            // coordinates must match the window-local position normally set by the WindowServer.
+            cg.location = .zero
+            let top = try XCTUnwrap(NSEvent(cgEvent: cg)).locationInWindow.y
+            let target = location ?? point
+            cg.location = CGPoint(x: target.x, y: top - target.y)
+            let event = try XCTUnwrap(NSEvent(cgEvent: cg))
+            XCTAssertEqual(event.locationInWindow, target)
+            (recipient ?? panel).sendEvent(event)
+        }
+        func swipe(_ x: Int32, y: Int32 = 0, at location: CGPoint? = nil) throws {
+            try send(.began, at: location)
+            try send(.changed, x: x, y: y, at: location)
+            try send(.ended, at: location)
+            harness.spin()
+        }
+
+        final class ScrollReceiver: NSView {
+            var vertical: CGFloat = 0
+            var horizontal: CGFloat = 0
+            override func scrollWheel(with event: NSEvent) {
+                vertical += event.scrollingDeltaY
+                horizontal += event.scrollingDeltaX
+            }
+        }
+        // The Dock's native responder must still receive vertical scrolling. A separate
+        // window behind it keeps its horizontal/vertical input when it is the recipient.
+        let local = ScrollReceiver(frame: host.bounds)
+        host.addSubview(local)
+        try send(.began); try send(.changed, y: 60); try send(.ended)
+        XCTAssertEqual(local.vertical, 60)
+        local.removeFromSuperview()
+        let behind = NSPanel(contentRect: panel.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        behind.isReleasedWhenClosed = false
+        let receiver = ScrollReceiver(frame: CGRect(origin: .zero, size: panel.frame.size))
+        behind.contentView = receiver
+        behind.order(.below, relativeTo: panel.windowNumber)
+        defer { behind.close() }
+        try send(.began, to: behind); try send(.changed, x: -80, y: 12, to: behind); try send(.ended, to: behind)
+        XCTAssertEqual(receiver.horizontal, -80)
+        XCTAssertEqual(receiver.vertical, 12)
+        XCTAssertEqual(visible(), pages[0])
+
+        try swipe(90)
+        try swipe(-10)
+        try swipe(-90, y: 130)
+        try swipe(-60, y: 50)
+        try send(.began); try send(.changed, y: 30); try send(.changed, x: -120); try send(.ended)
+        try swipe(-90, at: CGPoint(x: 1, y: 1))
+        try send(.began, at: CGPoint(x: 1, y: 1)); try send(.changed, x: -100); try send(.ended)
+        try send(.began); try send(.changed, x: -80)
+        panel.orderOut(nil); panel.orderFrontRegardless()
+        try send(.ended)
+        panel.ignoresMouseEvents = true
+        try swipe(-100)
+        panel.ignoresMouseEvents = false
+        try send(.began); try send(.changed, x: -90); try send(.cancelled)
+        try send(.began, units: .line); try send(.ended, x: -90, units: .line)
+        try send(.began, flags: .maskControl); try send(.ended, x: -90, flags: .maskControl)
+        XCTAssertEqual(visible(), pages[0])
+
+        try send(.began); try send(.changed, x: -20); try send(.changed, x: -60); try send(.changed, x: -120)
+        try send(.ended)
+        try send(nil, x: -160, momentum: .begin); try send(nil, x: -80, momentum: .end)
+        harness.spin()
+        XCTAssertEqual(visible(), pages[1], "One physical gesture should reveal the same tiles as one next-arrow click")
+        try swipe(100)
+        XCTAssertEqual(visible(), pages[0], "The reverse gesture returns to the original page")
+        for _ in 0...pages.count { try swipe(-90) }
+        XCTAssertEqual(visible(), pages.last)
+
+        model.apps = []; model.toolkit.enabled = []; model.showApplicationsStack = false
+        model.showClock = false; model.showUsageCard = false; model.toolkit.showRunning = false
+        harness.spin()
+        let only = visible()
+        try swipe(-80); try swipe(80)
+        XCTAssertEqual(visible(), only)
+    }
+
     func testDockViewPagingDragsAndDrops() throws {
         let model = dockModel(widgets: ["focus", "notes", "tasks", "spacer", "separator", "stopwatch", "water", "habits", "progress", "clocks", "converter"])
         var settings = 0
@@ -1179,6 +1284,46 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         defer { harness.close() }
         harness.spin()
         XCTAssertTrue(harness.has("Missing, unavailable"))
+    }
+
+    func testColdLaunchShowsOpeningAndRepeatedClicksShareOneResult() throws {
+        let model = dockModel(widgets: [])
+        let app = hostApp
+        let savedRunning = DockSystemEffect.runningApplications
+        let savedModifiers = DockSystemEffect.modifiers
+        defer {
+            DockSystemEffect.runningApplications = savedRunning
+            DockSystemEffect.modifiers = savedModifiers
+        }
+        var running: [NSRunningApplication] = []
+        DockSystemEffect.runningApplications = { running }
+        DockSystemEffect.modifiers = { [] }
+        var requests: [(Error?) -> Void] = []
+        var errors: [String] = []
+        model.openApplication = { _, completion in requests.append(completion) }
+        model.reportApplicationError = { errors.append($0) }
+        let tile = DockHarness(AppTile(app: app, model: model), size: CGSize(width: 80, height: 80))
+        defer { tile.close() }
+        func status() throws -> String? {
+            DockHarness.get(try XCTUnwrap(tile.node(app.name)), "accessibilityValue") as? String
+        }
+        tile.press(app.name)
+        XCTAssertEqual(try status(), "Opening")
+        tile.press(app.name)
+        XCTAssertEqual(requests.count, 1, "A cold app should receive one outstanding open request")
+        for complete in requests { complete(CocoaError(.fileReadNoSuchFile)) }
+        tile.spin()
+        XCTAssertEqual(errors.count, 1)
+        XCTAssertEqual(try status(), "Ready to open")
+        tile.press(app.name)
+        XCTAssertEqual(requests.count, 2, "The user can retry a failed launch")
+        running = [.current]
+        requests.last?(nil)
+        tile.spin()
+        XCTAssertEqual(try status(), "Running")
+        tile.press(app.name)
+        XCTAssertEqual(requests.count, 3, "Clicking a running app still asks macOS to bring it forward")
+        requests.last?(nil)
     }
 
     func testAppTileExposesRunningIndicatorToAssistiveTechnology() throws {
