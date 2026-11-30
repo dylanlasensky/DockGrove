@@ -543,6 +543,7 @@ private struct StackItemButton: View {
         Button(action: action) { label.contentShape(Rectangle()) }
             .buttonStyle(.plain)
             .accessibilityLabel(name)
+            .accessibilityAddTraits(selected ? .isSelected : [])
             .help(name)
             .onHover { hovered = $0 }
             .contextMenu {

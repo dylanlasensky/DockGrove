@@ -1268,6 +1268,39 @@ import SwiftUI
         NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: timestamp, windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
     }
 
+    func testKeyboardSelectionReachesAccessibilityInEachStackStyle() throws {
+        let model = model(apps: 3)
+        let stack = AppsStackPopover.shared
+        for style in [StackViewStyle.fan, .grid, .list] {
+            model.applicationsStackStyle = style
+            stack.show(model: model, anchor: bottomTile, visible: visible)
+            let panel = try XCTUnwrap(stack.panel as? AppsStackPopover.Panel)
+            let host = try XCTUnwrap(panel.contentView)
+            panel.setFrameOrigin(CGPoint(x: -20000, y: -20000))
+            let harness = DockHarness(view: host, size: panel.frame.size, window: panel)
+            defer { stack.close(); harness.close() }
+            func selected(_ index: Int) throws -> Bool {
+                let node = try XCTUnwrap(harness.node(stack.navigator.names[index]))
+                let value = node.responds(to: NSSelectorFromString("isAccessibilitySelected"))
+                    ? node.value(forKey: "accessibilitySelected") as? NSNumber : nil
+                return try XCTUnwrap(value).boolValue
+            }
+
+            XCTAssertFalse(try selected(0))
+            panel.keyDown(with: key(124))
+            harness.spin()
+            XCTAssertTrue(try selected(0), style.title)
+            XCTAssertFalse(try selected(1))
+            panel.keyDown(with: key(124))
+            harness.spin()
+            XCTAssertFalse(try selected(0))
+            XCTAssertTrue(try selected(1), style.title)
+            let target = stack.apps[1]
+            panel.keyDown(with: key(36))
+            XCTAssertEqual(launched.last, target.url)
+        }
+    }
+
     func testStackSelectsTypedNameAndStartsFreshAfterNavigationOrPause() {
         let nav = StackNavigator()
         nav.reset(names: ["Dictionary", "Discord", "Image Capture", "Safari", "Éditeur"], columns: 1)
