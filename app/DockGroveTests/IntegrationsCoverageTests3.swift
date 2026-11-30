@@ -199,7 +199,8 @@ import ServiceManagement
         pet.state.sessions = 0
         pet.rename("  Pixel  "); XCTAssertEqual(pet.state.name, "Pixel")
         XCTAssertEqual(pet.displayName, "Pixel")
-        XCTAssertEqual(CompanionArtwork.frames("Not an animal").count, CompanionArtwork.frames("Miso").count)
+        store.set("Not an animal", forKey: "companionAnimal")
+        XCTAssertEqual(Companion(defaults: store).animal, "Miso")
         XCTAssertEqual(CatPortrait(resting: false, accent: .blue).animal, "Miso")
         pet.state.reward(); XCTAssertEqual(pet.state.sessions, 1)
         pet.animal = "Fox"
@@ -656,7 +657,7 @@ import ServiceManagement
                 return CompanionDrawing.pose(animal: animal, motion: motion, reducedMotion: false)
             }
             let chew = pose(.feed, at: 0.4)
-            let crouch = ["Miso", "Black cat", "Orange cat", "Dragon"].contains(animal) ? 13 : 12
+            let crouch = ["Miso", "Black cat", "Orange cat", "Dragon", "Cow", "Husky"].contains(animal) ? 13 : 12
             XCTAssertEqual(CompanionDrawing.frameIndex(animal: animal, motion: motion), crouch)
             XCTAssertEqual(CompanionDrawing.frameIndex(animal: animal, motion: motion, reducedMotion: true), crouch)
             let sip = pose(.sip, at: 0.4)
@@ -666,7 +667,8 @@ import ServiceManagement
             XCTAssertNotEqual(chew.head, sip.head)
             XCTAssertNotEqual(sip.head, groom.head)
             XCTAssertEqual(chew.lift, 0); XCTAssertEqual(sip.lift, 0)
-            if ["Miso", "Black cat", "Orange cat"].contains(animal) { XCTAssertEqual(paw, 11) }
+            if animal != "Dragon" { XCTAssertEqual(paw, 11) }
+            XCTAssertEqual(CompanionDrawing.frameIndex(animal: animal, motion: motion, reducedMotion: true), 11)
             let idle = pose(.idle, at: 0.7)
             if animal == "Dragon" { XCTAssertGreaterThan(idle.lift, 0) } else { XCTAssertEqual(idle.lift, 0) }
             let reduced = CompanionDrawing.pose(animal: animal, motion: motion, reducedMotion: true)

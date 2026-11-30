@@ -7,6 +7,13 @@ enum WidgetShapeStyle: String, CaseIterable, Codable, Identifiable {
     func width(height: Double) -> Double? {
         switch self { case .rounded: return nil; case .square, .circle: return height; case .pill: return max(140, height * 2.2) }
     }
+    func companionInsets(height: CGFloat) -> EdgeInsets {
+        guard self == .circle else { return EdgeInsets() }
+        // Raise the walking lane above the narrowing lower arc. A small side
+        // margin keeps tails inside during a turn without restricting the walk.
+        let side = max(0, height / 16 - 2)
+        return EdgeInsets(top: height * 0.03, leading: side, bottom: height * 0.12, trailing: side)
+    }
     static func validated(_ values: [String: String]) -> [String: String] {
         values.filter { ToolKind(rawValue: $0.key) != nil && $0.key != "spacer" && $0.key != "separator" && WidgetShapeStyle(rawValue: $0.value) != nil }
     }
@@ -30,23 +37,24 @@ struct ShapedWidgetFace: View {
     let style: WidgetShapeStyle
     let caption: String
     let accent: Color
-    var animal: String?
-    var resting = false
+    var pet: Companion?
     var weatherAttribution = false
+
     private var glyph: some View {
-        Group {
-            if kind == .pet {
-                Group {
-                    if let animal { CatPortrait(resting: resting, animal: animal, accent: accent) }
-                    else { CompanionSamplePortrait() }
-                }.frame(width: 40, height: 35)
-            }
-            else { Image(systemName: kind.icon).font(.system(size: 20, weight: .medium)).foregroundStyle(accent) }
-        }
+        Image(systemName: kind.icon).font(.system(size: 20, weight: .medium)).foregroundStyle(accent)
     }
     var body: some View {
         Group {
-            if style == .pill {
+            if kind == .pet {
+                if let pet {
+                    GeometryReader { bounds in
+                        LiveCompanionPortrait(pet: pet, accent: accent)
+                            .padding(style.companionInsets(height: bounds.size.height))
+                    }
+                } else {
+                    CompanionSamplePortrait().padding(5)
+                }
+            } else if style == .pill {
                 HStack(spacing: 10) {
                     glyph
                     VStack(alignment: .leading, spacing: 2) {

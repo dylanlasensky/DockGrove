@@ -178,10 +178,18 @@ struct ToolTile: View {
     var body: some View {
         Group {
             if kit.shape(for: kind) != .rounded {
-                Button { open() } label: {
-                    ShapedWidgetFace(kind: kind, style: kit.shape(for: kind), caption: caption, accent: model.color, animal: kit.pet.animal, resting: kit.pet.state.resting, weatherAttribution: kind == .weather && kit.weatherSnapshot != nil)
-                }.buttonStyle(.plain).help(kind.title).accessibilityLabel(kind.title + ": " + caption)
-            } else if kit.richWidgets {
+                let style = kit.shape(for: kind)
+                let face = ShapedWidgetFace(kind: kind, style: style, caption: caption, accent: model.color, pet: kit.pet,
+                                            weatherAttribution: kind == .weather && kit.weatherSnapshot != nil)
+                if kind == .pet {
+                    face.accessibilityHidden(true).overlay {
+                        CompanionCareButton(pet: kit.pet, model: model, style: style, open: open, showDetails: showDetails)
+                    }
+                } else {
+                    Button(action: open) { face }
+                        .buttonStyle(.plain).help(kind.title).accessibilityLabel(kind.title + ": " + caption)
+                }
+            } else if kit.richWidgets || kind == .pet {
                 RichWidgetCard(kind: kind, model: model, kit: kit, open: open, showDetails: showDetails)
             } else {
                 Button { open() } label: {
@@ -234,6 +242,11 @@ struct DockWidgetMenu: View {
         Menu("Widget shape") {
             ForEach(WidgetShapeStyle.allCases) { shape in
                 Button(shape.title) { model.setWidgetShape(shape, for: kind) }
+            }
+        }
+        if kind == .pet {
+            Menu("Choose companion") {
+                CompanionSpeciesPicker(pet: model.toolkit.pet).pickerStyle(.inline)
             }
         }
         if kind.hasConnectionSettings {

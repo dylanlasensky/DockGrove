@@ -383,9 +383,21 @@ import AppKit
         }, width: 220, height: 340)
         defer { samples.close() }
         XCTAssertTrue(samples.views(CompanionStage.self).isEmpty)
-        let live = SettingsHarness(ShapedWidgetFace(kind: .pet, style: .circle, caption: "Companion", accent: .orange, animal: "Miso"), width: 100, height: 100)
-        defer { live.close() }
-        XCTAssertEqual(live.views(CompanionStage.self).count, 1)
+        let model = makeSettingsModel(self)
+        model.toolkit.richWidgets = false
+        for style in WidgetShapeStyle.allCases {
+            model.setWidgetShape(style, for: .pet)
+            let width = style.width(height: 64) ?? 72
+            let live = SettingsHarness(ToolTile(kind: .pet, model: model, kit: model.toolkit), width: width, height: 64)
+            defer { live.close() }
+            let stage = try XCTUnwrap(live.views(CompanionStage.self).first, style.title)
+            model.toolkit.pet.animal = "Rabbit"
+            live.settle()
+            XCTAssertEqual(stage.animal, "Rabbit")
+            XCTAssertGreaterThan(stage.bounds.width, width * 0.85, style.title)
+            XCTAssertGreaterThan(stage.bounds.height, 52, style.title)
+            model.toolkit.pet.animal = "Miso"
+        }
     }
 
     func testSidebarActionsAndSectionSwitching() {

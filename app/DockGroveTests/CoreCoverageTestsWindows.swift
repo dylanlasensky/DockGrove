@@ -1494,15 +1494,25 @@ private func winWakeAccessibility() async {
         let element = try prepareWindow(pid: 75001)
         let original = try XCTUnwrap(WindowManager.bounds(element))
 
+        let titleBarRead = expectation(description: "Captured the original frame for this drag")
+        titleBarRead.assertForOverFulfill = false
+        var client = AccessibilityClient.current
+        let read = client.copy
+        client.copy = { window, attribute in
+            let value = read(window, attribute)
+            if CFEqual(window, element) && attribute == kAXTitleAttribute { titleBarRead.fulfill() }
+            return value
+        }
+        AccessibilityClient.current = client
         buttons = 1
         snapper.tick()
-        await winSettle(0.2)
-        snapper.tick() // starts dwell
-        // Simulate the drag moving the window.
+        await fulfillment(of: [titleBarRead], timeout: 5)
         fake.frame(element, original.offsetBy(dx: 60, dy: 0))
-        try await Task.sleep(nanoseconds: 220_000_000)
-        snapper.tick()
-        await winWait { snapper.preview?.isVisible == true }
+        // Real dragging keeps polling while the title-bar read and edge dwell complete.
+        await winWait {
+            snapper.tick()
+            return snapper.preview?.isVisible == true
+        }
         XCTAssertEqual(snapper.preview?.isVisible, true)
         snapper.tick() // dwell still ready: rebuilds preview with the existing panel
         await winSettle()

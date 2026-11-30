@@ -1611,7 +1611,10 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertEqual(model.toolkit.windows.selectedID, "report")
         XCTAssertEqual(activations.pids, [getpid()])
         harness.choose("Show All Windows", inMenuAt: point)
-        if case .present(let window)? = effects.last { XCTAssertEqual(window.title, "App windows") } else { XCTFail("Show All Windows should present a window") }
+        if case .present(let window)? = effects.last {
+            XCTAssertTrue(window === model.appPickerWindow)
+            XCTAssertEqual(window.title, app.name + " windows")
+        } else { XCTFail("Show All Windows should present a window") }
         model.appPickerWindow?.close()
         harness.choose("Replace app…", inMenuAt: point)
         if case .present(let window)? = effects.last { XCTAssertTrue(window === AppsLauncher.shared.panel) } else { XCTFail("Replace app… should present the launcher") }
@@ -2001,6 +2004,15 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertEqual(model.keyboard.selection, "pet")
         showMenu()
         let widget = try XCTUnwrap(menus.last)
+        let species = try XCTUnwrap(widget.item(withTitle: "Choose companion")?.submenu)
+        let labels = species.items.map(\.title)
+        for animal in Companion.animals { XCTAssertTrue(labels.contains(Companion.displayName(animal)), "\(labels)") }
+        let fox = try XCTUnwrap(species.item(withTitle: "Fox"))
+        species.performActionForItem(at: species.index(of: fox))
+        harness.spin()
+        XCTAssertEqual(model.toolkit.pet.animal, "Fox")
+        XCTAssertEqual(Companion(defaults: model.defaults).animal, "Fox")
+        XCTAssertNil(model.companionWindow, "Changing a companion should keep the Dock in place")
         let playroom = widget.indexOfItem(withTitle: "Open Companion Playroom")
         XCTAssertNotEqual(playroom, -1)
         let remove = widget.indexOfItem(withTitle: "Remove from Dock")

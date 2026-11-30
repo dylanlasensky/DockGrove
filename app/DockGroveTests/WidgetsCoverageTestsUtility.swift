@@ -152,12 +152,29 @@ final class WidgetsUntitledReminder: EKReminder {
 
     func testConverterCategorySwapAndInvalid() {
         let host = view(.converter)
-        XCTAssertTrue(host.has("3.280839895 ft"))
+        func expect(_ value: Double, _ unit: String, line: UInt = #line) {
+            let formatted = value.formatted(.number.precision(.significantDigits(1...10))) + " " + unit
+            XCTAssertTrue(host.has(formatted), "Missing conversion \(formatted)", line: line)
+        }
+        expect(3.280839895, "ft")
         host.press("Swap units")
+        expect(0.3048, "m")
         host.choose("Temperature", in: "Length")
-        XCTAssertTrue(host.contains("°F"), "\(host.labels())")
+        expect(33.8, "°F")
+        host.choose("K", in: "°F")
+        expect(274.15, "K")
+        host.choose("Temperature", in: "Temperature")
+        expect(274.15, "K")
+        host.choose("Data", in: "Temperature")
+        expect(0.001, "KB")
+        host.choose("Mass", in: "Data")
+        expect(1000, "g")
+        host.choose("Length", in: "Mass")
+        expect(0.001, "km")
         host.type("warm")
         XCTAssertTrue(host.has("Enter a valid number."))
+        host.type("2")
+        expect(0.002, "km")
     }
 
     func testCaptureColorsAndControls() {

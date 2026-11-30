@@ -11,9 +11,20 @@ struct UtilityView: View {
     @State private var address = ""
     @State private var zone = "America/Los_Angeles"
     @State private var amount = "1"
-    @State private var category = UnitConversion.Category.length
-    @State private var from = "m"
-    @State private var to = "ft"
+    private struct ConverterUnits {
+        var category: UnitConversion.Category = .length
+        var from = "m"
+        var to = "ft"
+        mutating func reverse() { swap(&from, &to) }
+    }
+    @State private var units = ConverterUnits()
+    private var converterCategory: Binding<UnitConversion.Category> {
+        Binding(get: { units.category }, set: { category in
+            guard category != units.category else { return }
+            let choices = UnitConversion.units(category)
+            units = ConverterUnits(category: category, from: choices[0], to: choices[1])
+        })
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             content
@@ -100,16 +111,15 @@ struct UtilityView: View {
             Picker("Time zone", selection: $zone) { ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { Text($0).tag($0) } }
             Button("Add clock") { if !utility.zones.contains(zone) { utility.zones.append(zone) } }.disabled(utility.zones.contains(zone))
         case .converter:
-            Picker("Category", selection: $category) { ForEach(UnitConversion.Category.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                .onChange(of: category) { let units = UnitConversion.units(category); from = units[0]; to = units[1] }
+            Picker("Category", selection: converterCategory) { ForEach(UnitConversion.Category.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
             TextField("Amount", text: $amount)
             HStack {
-                Picker("From", selection: $from) { ForEach(UnitConversion.units(category), id: \.self) { Text($0).tag($0) } }
-                Button { swap(&from, &to) } label: { Image(systemName: "arrow.left.arrow.right") }.accessibilityLabel("Swap units")
-                Picker("To", selection: $to) { ForEach(UnitConversion.units(category), id: \.self) { Text($0).tag($0) } }
+                Picker("From", selection: $units.from) { ForEach(UnitConversion.units(units.category), id: \.self) { Text($0).tag($0) } }
+                Button { units.reverse() } label: { Image(systemName: "arrow.left.arrow.right") }.accessibilityLabel("Swap units")
+                Picker("To", selection: $units.to) { ForEach(UnitConversion.units(units.category), id: \.self) { Text($0).tag($0) } }
             }
-            if let value = localizedAmount(amount, locale: locale), let result = UnitConversion.convert(value, from: from, to: to, category: category) {
-                Text(result.formatted(.number.locale(locale).precision(.significantDigits(1...10))) + " " + to).font(.title).textSelection(.enabled)
+            if let value = localizedAmount(amount, locale: locale), let result = UnitConversion.convert(value, from: units.from, to: units.to, category: units.category) {
+                Text(result.formatted(.number.locale(locale).precision(.significantDigits(1...10))) + " " + units.to).font(.title).textSelection(.enabled)
             } else { Text("Enter a valid number.").foregroundStyle(.secondary) }
             Text("Offline unit conversions. KB uses 1,000 bytes; KiB uses 1,024.").font(.caption).foregroundStyle(.secondary)
         case .capture:

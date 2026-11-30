@@ -40,17 +40,16 @@ import SwiftUI
     precondition(pager.update(direction:-1,page:1,count:3,now:4) == nil)
     precondition(pager.update(direction:-1,page:0,count:3,now:5) == nil)
     for animal in Companion.animals {
-        let frames = CompanionArtwork.frames(animal)
-        precondition(frames.count == 6 && frames.allSatisfy { $0.size == NSSize(width:512,height:512) }, "Missing or malformed companion sheet: \(animal)")
-        for frame in frames {
-            let bitmap = NSBitmapImageRep(cgImage:frame.cgImage(forProposedRect:nil,context:nil,hints:nil)!)
-            var borderInk = 0
-            for i in 0..<512 {
-                for (x,y) in [(i,0),(i,511),(0,i),(511,i)] {
-                    if (bitmap.colorAt(x:x,y:y)?.alphaComponent ?? 0) > 0.4 { borderInk += 1 }
+        guard let atlas = CompanionDrawing.rig(animal) else { preconditionFailure("Missing companion: \(animal)") }
+        precondition(atlas.cells.count == 16)
+        for (pose, cell) in atlas.cells.enumerated() {
+            precondition(cell.width == 64 && cell.height == 64, "Unexpected pose resolution: \(animal) \(pose)")
+            let bitmap = NSBitmapImageRep(cgImage: cell)
+            for i in 0..<64 {
+                for (x, y) in [(i, 0), (i, 63), (0, i), (63, i)] {
+                    precondition(bitmap.colorAt(x: x, y: y)?.alphaComponent == 0, "Ink crosses a pose boundary: \(animal) \(pose)")
                 }
             }
-            precondition(borderInk < 16, "Companion pose crosses a sprite boundary: \(animal)")
         }
         guard let sheet=CompanionDrawing.sheet(animal) else { preconditionFailure("Missing motion artwork: \(animal)") }
         precondition(sheet.frames.count == 16 && sheet.maximum.width > 0 && sheet.maximum.height > 0)

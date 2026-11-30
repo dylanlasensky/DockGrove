@@ -68,25 +68,6 @@ struct CompanionState: Codable, Equatable {
     }
 }
 
-/// Six individually illustrated poses per animal, decoded once and shared by all docks.
-@MainActor enum CompanionArtwork {
-    static let names = ["Miso":"miso", "Black cat":"black-cat", "Orange cat":"orange-cat", "Golden dog":"golden-dog", "Husky":"husky", "Dragon":"dragon", "Cow":"cow", "Rabbit":"rabbit", "Fox":"fox"]
-    private static var cache: [String:[NSImage]] = [:]
-    static func frames(_ animal: String) -> [NSImage] {
-        let key = names[animal] ?? "miso"
-        if let cached = cache[key] { return cached }
-        guard let source = NSImage(named: "Companion-" + key), let sheet = source.cgImage(forProposedRect:nil,context:nil,hints:nil),
-              sheet.width % 3 == 0, sheet.height % 2 == 0 else { return [] }
-        let w = sheet.width/3, h = sheet.height/2
-        let result = (0..<6).compactMap { index -> NSImage? in
-            guard let frame = sheet.cropping(to:CGRect(x:(index%3)*w,y:(index/3)*h,width:w,height:h)) else { return nil }
-            return NSImage(cgImage:frame,size:NSSize(width:w,height:h))
-        }
-        cache[key] = result
-        return result
-    }
-}
-
 /// The AppKit view owns its simulation so SwiftUI redraws do not reset behavior.
 struct CatPortrait: NSViewRepresentable {
     var resting: Bool
@@ -121,6 +102,40 @@ struct LiveCompanionPortrait: View {
     }
 }
 
+/// Keep SpriteKit out of the button label so the native Dock always draws the live scene.
+struct CompanionCareButton: View {
+    @ObservedObject var pet: Companion
+    let model: DockModel
+    var style: WidgetShapeStyle = .rounded
+    let open: () -> Void
+    let showDetails: () -> Void
+
+    var body: some View {
+        Button(action: open) { Color.clear.contentShape(WidgetSilhouette(style: style)) }
+            .buttonStyle(.plain)
+            .help("Open companion playroom")
+            .accessibilityLabel("\(pet.displayName), \(pet.state.mood). Open companion care.")
+            .contextMenu { DockWidgetMenu(kind: .pet, model: model, showDetails: showDetails) }
+    }
+}
+
+struct CompanionSpeciesPicker: View {
+    @ObservedObject var pet: Companion
+    var body: some View {
+        Picker("Companion", selection: $pet.animal) {
+            ForEach(Companion.animals, id: \.self) { animal in
+                Label {
+                    Text(Companion.displayName(animal))
+                } icon: {
+                    if let frame = CompanionDrawing.rig(animal)?.frames[8] {
+                        Image(decorative: frame, scale: 2.5).interpolation(.none)
+                    }
+                }.tag(animal)
+            }
+        }.accessibilityLabel("Companion species")
+    }
+}
+
 struct CompanionView: View {
     @ObservedObject var pet: Companion
     var accent: Color
@@ -128,7 +143,7 @@ struct CompanionView: View {
     var body: some View {
         VStack(spacing: 14) {
             CatPortrait(resting: pet.state.resting, animal: pet.animal, accent: accent, playRequest: pet.playRequest).frame(width:250, height:180)
-            Picker("Companion", selection:$pet.animal) { ForEach(Companion.animals,id: \.self) { Text(Companion.displayName($0)).tag($0) } }
+            CompanionSpeciesPicker(pet: pet)
             Text(pet.displayName).font(.title2.bold())
             Text(pet.state.mood).foregroundStyle(.secondary)
             HStack { Button("Feed") { pet.state.feed() }; Button("Play") { pet.play() }.disabled(pet.state.resting); Button(pet.state.resting ? "Wake up" : "Rest") { pet.state.resting.toggle() } }
@@ -408,9 +423,7 @@ struct CompanionDetailsView: View {
                         .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("companion-rename")
                 }
-                Picker("Companion", selection: $pet.animal) {
-                    ForEach(Companion.animals, id: \.self) { Text(Companion.displayName($0)).tag($0) }
-                }.labelsHidden().accessibilityLabel("Companion species")
+                CompanionSpeciesPicker(pet: pet)
                 Divider()
                 meter("Fullness", pet.state.fullness)
                 meter("Energy", pet.state.energy)
