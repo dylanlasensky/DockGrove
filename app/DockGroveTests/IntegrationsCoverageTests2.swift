@@ -143,18 +143,42 @@ final class IntegrationsEventAccess: EventStoreAccess {
     }
 
     func testStoreChangesAndTimerRefreshOnlyWhileConnected() {
-        let (widget, access, _) = widget()
-        access.calendars = [access.calendar("Home")]
-        NotificationCenter.default.post(name: .EKEventStoreChanged, object: widget.eventStore)
-        widget.timer?.fire()
-        IntegrationsUI.spin(0.05)
-        XCTAssertTrue(widget.calendars.isEmpty)
-        widget.connected = true
-        NotificationCenter.default.post(name: .EKEventStoreChanged, object: widget.eventStore)
-        XCTAssertTrue(IntegrationsUI.wait { widget.calendars.count == 1 })
-        widget.calendars = []
-        widget.timer?.fire()
-        XCTAssertTrue(IntegrationsUI.wait { widget.calendars.count == 1 })
+        for google in [false, true] {
+            let (widget, access, _) = widget(google: google)
+            let home = access.calendar("Home")
+            access.calendars = [home]
+            XCTAssertNil(widget.timer)
+            NotificationCenter.default.post(name: .EKEventStoreChanged, object: widget.eventStore)
+            widget.connect()
+            XCTAssertTrue(IntegrationsUI.wait { widget.connected && !widget.loading })
+            let timer = widget.timer
+            XCTAssertTrue(timer?.isValid == true)
+            XCTAssertGreaterThan(timer?.tolerance ?? 0, 0)
+            widget.connect()
+            XCTAssertTrue(IntegrationsUI.wait { !widget.loading })
+            XCTAssertIdentical(widget.timer, timer, "Refresh reuses the existing schedule")
+
+            widget.calendars = []
+            NotificationCenter.default.post(name: .EKEventStoreChanged, object: widget.eventStore)
+            XCTAssertTrue(IntegrationsUI.wait { widget.calendars.count == 1 })
+            widget.calendars = []
+            timer?.fire()
+            XCTAssertTrue(IntegrationsUI.wait { widget.calendars.count == 1 })
+
+            widget.disconnect()
+            XCTAssertNil(widget.timer)
+            XCTAssertFalse(timer?.isValid ?? true)
+            NotificationCenter.default.post(name: .EKEventStoreChanged, object: widget.eventStore)
+            IntegrationsUI.spin(0.05)
+            XCTAssertTrue(widget.calendars.isEmpty)
+            widget.connect()
+            XCTAssertTrue(IntegrationsUI.wait { widget.connected && !widget.loading })
+            XCTAssertFalse(widget.timer === timer)
+            access.authorized = false
+            widget.timer?.fire()
+            XCTAssertTrue(IntegrationsUI.wait { !widget.connected })
+            XCTAssertNil(widget.timer)
+        }
     }
 
     func testSystemEventStoreAdapterReadsNothingReal() {
@@ -569,11 +593,12 @@ final class IntegrationsAudio: AudioHardware {
         let image = png()
         spotify.fetchArtwork = { artworkRequests.append($0); return image }
         script.replies = [.success(Data("playing\u{1e}Song\u{1e}Artist\u{1e}https://i.scdn.co/image/abc".utf8))]
-        spotify.refresh(command: .toggle)
+        spotify.refresh(command: .pause)
         XCTAssertTrue(spotify.busy)
         spotify.refresh() // Ignored while busy.
         XCTAssertTrue(IntegrationsUI.wait { spotify.artwork != nil })
-        XCTAssertTrue(script.sources[0].contains("playpause") && script.sources[0].contains("artwork url"))
+        XCTAssertTrue(script.sources[0].components(separatedBy: .newlines).contains { $0.trimmingCharacters(in: .whitespaces) == "pause" })
+        XCTAssertTrue(script.sources[0].contains("artwork url"))
         XCTAssertEqual(artworkRequests.map(\.host), ["i.scdn.co"])
         XCTAssertTrue(spotify.connected); XCTAssertEqual(spotify.status, "Connected to Fixture")
         script.replies = [.success(Data("playing\u{1e}Song\u{1e}Artist\u{1e}https://i.scdn.co/image/abc".utf8))]
@@ -626,11 +651,63 @@ final class IntegrationsAudio: AudioHardware {
     func testPollingTimerOnlyWhileConnected() {
         let script = Script()
         let music = player("com.apple.Music", script: script)
+        XCTAssertNil(music.timer, "a disconnected player should have no scheduled timer")
         music.timer?.fire(); IntegrationsUI.spin(0.05)
         XCTAssertTrue(script.sources.isEmpty)
         music.connected = true
         music.timer?.fire()
         XCTAssertTrue(IntegrationsUI.wait { script.sources.count == 1 && !music.busy })
+        let activeTimer = music.timer
+        music.disconnect()
+        XCTAssertEqual(activeTimer?.isValid, false)
+        XCTAssertNil(music.timer)
+    }
+
+    func testNextTrackDuringAnAutomaticRefreshRunsOnceAndCanBeCancelledByDisconnecting() {
+        let script = Script()
+        let music = player("com.spotify.client", script: script)
+        music.connected = true
+        music.refresh()
+        XCTAssertNil(music.requestedCommand, "transport buttons stay available while status is refreshing")
+        music.refresh(command: .next)
+        XCTAssertEqual(music.requestedCommand, .next)
+        music.refresh(command: .next)
+        XCTAssertTrue(IntegrationsUI.wait { !music.busy })
+        XCTAssertEqual(script.sources.filter { $0.contains("next track") }.count, 1)
+
+        music.refresh()
+        music.refresh(command: .next)
+        music.disconnect()
+        IntegrationsUI.spin(0.1)
+        XCTAssertEqual(script.sources.filter { $0.contains("next track") }.count, 1)
+        XCTAssertFalse(music.connected)
+        XCTAssertNil(music.requestedCommand)
+
+        music.connected = true
+        script.replies = [.failure(UsageError.timeout)]
+        music.refresh()
+        music.refresh(command: .previous)
+        XCTAssertTrue(IntegrationsUI.wait { !music.busy })
+        XCTAssertNil(music.requestedCommand)
+        XCTAssertFalse(script.sources.contains { $0.contains("previous track") })
+        XCTAssertNil(music.timer)
+    }
+
+    func testPauseKeepsTheIntentShownOnTheButtonWhenThePlayerChangesElsewhere() {
+        let script = Script()
+        let music = player("com.apple.Music", script: script)
+        music.connected = true
+        music.track = TrackSnapshot(title: "Track", artist: "Artist", playing: true)
+        let actionOnButton = music.playbackCommand
+        script.replies = [.success(Data("paused\u{1e}Track\u{1e}Artist".utf8))]
+        music.refresh()
+        music.refresh(command: actionOnButton)
+        XCTAssertTrue(IntegrationsUI.wait { !music.busy })
+        let commands = script.sources.flatMap { $0.components(separatedBy: .newlines) }.map { $0.trimmingCharacters(in: .whitespaces) }
+        XCTAssertTrue(commands.contains("pause"))
+        XCTAssertFalse(commands.contains("playpause"))
+        XCTAssertEqual(music.playbackCommand, .play)
+        XCTAssertNil(music.requestedCommand)
     }
 
     func testRealArtworkFetcherRejectsUntrustedHosts() async {

@@ -22,7 +22,7 @@ struct ApplicationsStackTile: View {
                 face.frame(width: model.iconSize, height: model.iconSize)
                     .background(StackAnchorView(anchor: anchor))
                     .scaleEffect(interaction.hovered && !reduceMotion ? 1.13 : 1).offset(y: interaction.hovered && !reduceMotion ? -4 : 0)
-            }.buttonStyle(.plain).help("Applications").accessibilityLabel("Applications")
+            }.buttonStyle(.plain).help("Open Applications, or drop apps here from Finder to pin them").accessibilityLabel("Applications")
             Circle().fill(.clear).frame(width: 4, height: 4)
         }
         .onHover { interaction.hovered = $0 }

@@ -29,6 +29,16 @@ struct DockStudioItem: Codable, Transferable, Equatable {
     }
 }
 
+enum DockPinDrop: Transferable {
+    case studio(DockStudioItem)
+    case file(URL)
+
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(importing: { (item: DockStudioItem) in Self.studio(item) })
+        ProxyRepresentation(importing: { (url: URL) in Self.file(url) })
+    }
+}
+
 enum DockStarterSet: String, CaseIterable {
     case study = "Study", projects = "Projects", downtime = "Downtime"
 

@@ -410,18 +410,21 @@ final class DockPanel: NSPanel {
         for window in windows {
             guard let pid = window[kCGWindowOwnerPID as String] as? Int32, pid != ProcessInfo.processInfo.processIdentifier,
                   (window[kCGWindowLayer as String] as? Int) == 0,
-                  let owner = windowOwner(pid), owner.activationPolicy == .regular, !owner.isHidden,
                   (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let data = window[kCGWindowBounds as String] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: data) else { continue }
-            fullscreen = fullscreen || (pid == activePID && DockVisibility.coversScreen(rect, bounds))
-            overlap = overlap || rect.intersects(dock)
+            let coversDisplay = pid == activePID && DockVisibility.coversScreen(rect, bounds)
+            let coversDock = model.toolkit.hideOnOverlap && !overlap && rect.intersects(dock)
+            guard coversDisplay || coversDock,
+                  let owner = windowOwner(pid), owner.activationPolicy == .regular, !owner.isHidden else { continue }
+            if coversDisplay { fullscreen = true; break }
+            overlap = true
         }
         let top = DockVisibility.revealsAtTop(edge: model.toolkit.edge, elevation: model.elevation, replacing: model.replacingDock)
         let show = visibility.visible(now: Date(), enabled: model.visible,
             suppressed: fullscreen || !sessionActive || !screenAwake || Date() < settlingUntil,
             autoHide: model.toolkit.autoHide,
-            overlapping: model.toolkit.hideOnOverlap && overlap,
+            overlapping: overlap,
             pointerInside: panel.isVisible && DockVisibility.hoverRegion(dock: panel.frame, screen: screen.frame, top: top).contains(mouse),
             pointerAtEdge: DockVisibility.atEdge(mouse, screen: screen.frame, dock: panel.frame, top: top),
             interacting: model.keyboard.active || orEmpty(panel.childWindows).contains(where: { $0.isVisible }))

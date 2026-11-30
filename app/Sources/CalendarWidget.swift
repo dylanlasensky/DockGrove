@@ -32,7 +32,11 @@ extension EKEventStore: EventStoreAccess {
     @Published var events: [EKEvent] = []
     @Published var selected: Set<String> { didSet { store.set(Array(selected), forKey: key); refreshIfAuthorized() } }
     @Published var status = "Connect to read calendars configured on this Mac."
-    @Published var connected = false
+    @Published var connected = false {
+        didSet {
+            if connected != oldValue { updateMonitoring() }
+        }
+    }
     @Published var loading = false
     let google: Bool
     private let key: String
@@ -44,10 +48,31 @@ extension EKEventStore: EventStoreAccess {
         self.access = access ?? eventStore
         key = google ? "googleCalendarSelection" : "calendarSelection"
         selected = Set(store.stringArray(forKey: key) ?? [])
-        observer = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: eventStore, queue: .main) { [weak self] _ in Task { @MainActor in if self?.connected == true { self?.refreshIfAuthorized() } } }
-        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in Task { @MainActor in if self?.connected == true { self?.refreshIfAuthorized() } } }
     }
-    deinit { timer?.invalidate(); if let observer { NotificationCenter.default.removeObserver(observer) } }
+    deinit {
+        timer?.invalidate()
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    private func updateMonitoring() {
+        guard connected else {
+            timer?.invalidate()
+            timer = nil
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+            return
+        }
+        observer = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: eventStore, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.refreshIfAuthorized() }
+        }
+        // The seven-day agenda also changes as time passes without an EventKit notification.
+        let refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshIfAuthorized() }
+        }
+        refreshTimer.tolerance = 6
+        timer = refreshTimer
+    }
+
     func connect() {
         guard !loading else { return }; loading = true
         let requestID = generation

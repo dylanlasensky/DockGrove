@@ -855,7 +855,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         card.spin(0.1)
         card.press("Previous track")
         player.connected = true; card.spin()
-        card.press("Play or pause music")
+        card.press("Play music")
         player.connected = true; card.spin()
         card.press("Next track")
         XCTAssertFalse(player.connected, "A player that is not running disconnects instead of running AppleScript")
@@ -949,6 +949,65 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
             defaults.set(0.35, forKey: "widthFraction")
         }
         return model
+    }
+
+    func testFinderDropPinsAppsWithoutOpeningThemAndUndoesTheBatch() throws {
+        let model = dockModel(widgets: [])
+        model.apps = []
+        model.showApplicationsStack = true
+        model.showClock = false
+        model.showUsageCard = false
+        model.toolkit.showRunning = false
+        let harness = DockHarness(DockView(model: model, screenLookup: { _ in nil }))
+        defer { harness.close() }
+        harness.resize(harness.host.fittingSize)
+        var launches = 0
+        model.openApplication = { _, done in launches += 1; done(nil) }
+        let first = scratch.appendingPathComponent("Fern Editor.app", isDirectory: true)
+        let second = scratch.appendingPathComponent("Pine Notes.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        let document = try file("notes.txt")
+        func dropFiles(_ urls: [URL], on id: String) throws {
+            let frame = try XCTUnwrap(model.tileFrames[id])
+            let target = harness.windowPoint(CGPoint(x: frame.midX, y: frame.midY))
+            _ = drop(filePasteboard(urls), at: target, in: harness)
+        }
+        for target in ["add", DockEntry.applicationsID] {
+            try dropFiles([document], on: target)
+            XCTAssertTrue(model.apps.isEmpty)
+            XCTAssertTrue(model.studioHistory.isEmpty)
+            try dropFiles([first, document, second, first], on: target)
+            XCTAssertEqual(model.apps.map(\.id), [first.path, second.path], "Finder application URLs should pin in selection order")
+            XCTAssertEqual(model.defaults.stringArray(forKey: "apps"), [first.path, second.path])
+            XCTAssertEqual(model.studioHistory.count, 1)
+            XCTAssertEqual(launches, 0)
+            try dropFiles([second], on: target)
+            XCTAssertEqual(model.studioHistory.count, 1, "Dropping an existing pin adds no undo step")
+            model.undoStudioLayout()
+            XCTAssertTrue(model.apps.isEmpty)
+            XCTAssertTrue(model.studioHistory.isEmpty)
+            harness.spin()
+        }
+    }
+
+    func testLibraryDropBetweenExistingWidgetsKeepsItsExactPosition() throws {
+        let model = dockModel(widgets: ["focus", "notes"])
+        model.apps = []
+        model.showApplicationsStack = false
+        model.showClock = false
+        model.showUsageCard = false
+        model.toolkit.showRunning = false
+        model.widthFraction = 1
+        let harness = DockHarness(DockView(model: model, screenLookup: { _ in nil }))
+        defer { harness.close() }
+        harness.resize(harness.host.fittingSize)
+        let notes = try XCTUnwrap(model.tileFrames["notes"])
+        let at = harness.windowPoint(CGPoint(x: notes.minX + 8, y: notes.midY))
+        XCTAssertTrue(drop(try studioPasteboard(.init(kind: .clock)), at: at, in: harness))
+        XCTAssertEqual(model.studioEntries.map(\.id), ["focus", "clock", "notes"])
+        model.undoStudioLayout()
+        XCTAssertEqual(model.studioEntries.map(\.id), ["focus", "notes"])
     }
 
     func testLibraryDropOnApplicationsStackStaysAtTheFrontOfAPagedDock() throws {

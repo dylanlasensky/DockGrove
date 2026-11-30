@@ -422,6 +422,70 @@ import SwiftUI
         XCTAssertEqual(state.selection, 6, "Down moves by the visible row")
     }
 
+    func testFinderNamesSurviveScanningSavedHistoryAndAppSelection() throws {
+        let model = model(apps: 1)
+        let root = URL(fileURLWithPath: try XCTUnwrap(model.toolkit.applicationRoots.first))
+        let bundle = root.appendingPathComponent("Spruce.app Studio.app")
+        let fixtures = [(bundle, "Spruce.app Studio"), (root.appendingPathComponent("Name.app.app"), "Name.app"),
+                        (root.appendingPathComponent("Lumen.APP Tools.App"), "Lumen.APP Tools")]
+        for (index, fixture) in fixtures.enumerated() {
+            let contents = fixture.0.appendingPathComponent("Contents")
+            let executable = contents.appendingPathComponent("MacOS/Fixture")
+            try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+            let info = ["CFBundleIdentifier": "test.finderName.\(index)", "CFBundleName": fixture.1, "CFBundlePackageType": "APPL", "CFBundleExecutable": "Fixture"]
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+            XCTAssertEqual(DockApp(url: fixture.0).name, fixture.1, "Finder reported \(FileManager.default.displayName(atPath: fixture.0.path))")
+        }
+
+        let store = AppIndexStore(url: root.appendingPathComponent("Names.yml"))
+        model.toolkit.appIndexStore = store
+        var cached = Toolkit.applicationRecords([root.path])
+        for (url, expected) in fixtures {
+            let index = try XCTUnwrap(cached.firstIndex { $0.path == url.path })
+            XCTAssertEqual(cached[index].name, expected)
+            cached[index].name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        }
+        // A catalog created before the one-time Finder label check has no marker for any app.
+        for index in cached.indices { cached[index].checkedFinderName = false }
+        let studio = try XCTUnwrap(cached.firstIndex { $0.path == bundle.path })
+        cached[studio].aliases = ["design tools"]
+        cached[studio].lookups = ["daily work": 4]
+        let custom = try XCTUnwrap(cached.firstIndex { $0.name == "Sample 00" })
+        cached[custom].name = "Personal label"
+        store.save(cached)
+
+        model.toolkit.scanApplications(force: true)
+        let state = AppsChooserState()
+        var closed = 0
+        let harness = DockHarness(AppsLauncherView(model: model, kit: model.toolkit, state: state, mode: .add) { closed += 1 }, size: AppsLauncher.panelSize)
+        defer { harness.close() }
+        let deadline = Date().addingTimeInterval(6)
+        while model.toolkit.scanningApps && Date() < deadline { harness.spin(0.02) }
+        XCTAssertFalse(model.toolkit.scanningApps)
+        for (url, expected) in fixtures {
+            XCTAssertEqual(model.toolkit.appIndex.record(atPath: url.path)?.name, expected)
+        }
+        let saved = AppSearchIndex(store.load())
+        XCTAssertEqual(saved.record(atPath: bundle.path)?.name, "Spruce.app Studio")
+        XCTAssertEqual(saved.record(atPath: bundle.path)?.checkedFinderName, true)
+        XCTAssertEqual(saved.record(atPath: bundle.path)?.aliases, ["design tools"])
+        XCTAssertEqual(saved.record(atPath: bundle.path)?.lookups, ["daily work": 4])
+        XCTAssertEqual(saved.record(atPath: cached[custom].path)?.name, "Personal label")
+        for term in ["design tools", "daily work", "Spruce.app Studio"] {
+            harness.enter(term)
+            harness.spin(0.12)
+            XCTAssertEqual(state.results(in: model.toolkit.appIndex).map(\.id), [bundle.path], term)
+            XCTAssertTrue(harness.has("Spruce.app Studio"))
+        }
+        harness.press("Spruce.app Studio")
+        XCTAssertEqual(model.apps.map(\.id), [bundle.path])
+        XCTAssertEqual(model.apps.map(\.name), ["Spruce.app Studio"])
+        XCTAssertEqual(closed, 1)
+    }
+
     func testChooserSearchesFiltersAndLaunches() {
         let model = model(apps: 40) // 41 with Finder
         let state = AppsChooserState()
@@ -438,6 +502,9 @@ import SwiftUI
         XCTAssertTrue(harness.has("View and category options"), "\(harness.labels())")
 
         // Search filters at once; the arrow keys move the selection and Return picks it.
+        harness.enter("sam 02")
+        harness.spin(0.15)
+        XCTAssertEqual(state.results(in: index).map { index.name(of: $0) }, ["Sample 02"])
         harness.enter("Sample 0")
         harness.spin(0.3)
         XCTAssertEqual(state.count, 10)
@@ -829,6 +896,23 @@ import SwiftUI
         """)
         XCTAssertEqual(edited.map(\.aliases), [["first", "second", "third"], ["solo"], [], ["\"unterminated"]])
         XCTAssertEqual(edited.last?.name, "", "an unterminated quoted scalar reads as empty")
+    }
+
+    func testAppSearchMatchesPartialWordsAfterLiteralAndLearnedResults() {
+        let index = AppSearchIndex([
+            .init(path: "/Apps/Visual Studio Code.app", name: "Visual Studio Code", bundleIdentifier: nil, modified: nil),
+            .init(path: "/Apps/Transfers.app", name: "Transfers", bundleIdentifier: nil, modified: nil, aliases: ["Google Drive"]),
+            .init(path: "/Apps/Shortcut.app", name: "Shortcut", bundleIdentifier: nil, modified: nil, aliases: ["vis cod"]),
+            .init(path: "/Apps/Favorite.app", name: "Favorite", bundleIdentifier: nil, modified: nil, lookups: ["vis cod": 3])
+        ])
+        XCTAssertEqual(index.search("vis cod").map(\.name), ["Favorite", "Shortcut", "Visual Studio Code"])
+        XCTAssertEqual(index.search("CODE   vIs").map(\.name), ["Visual Studio Code"])
+        XCTAssertEqual(index.search("driv goo").map(\.name), ["Transfers"])
+        XCTAssertTrue(index.search("studio drive").isEmpty)
+        XCTAssertTrue(index.search("vi vis").isEmpty, "two prefixes cannot reuse one word")
+        let external = DockApp(url: URL(fileURLWithPath: "/Volumes/Travel/Pixel Café Studio.app"))
+        XCTAssertEqual(index.search("cafe pix", includingPins: [external], availableOnly: false), [external])
+        XCTAssertTrue(index.search("cafe pix", includingPins: [external], availableOnly: true).isEmpty)
     }
 
     func testIncompleteQuotedIndexFieldsDoNotSwallowFollowingRecords() {

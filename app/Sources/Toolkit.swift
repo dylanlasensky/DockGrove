@@ -541,14 +541,23 @@ struct DockProfile: Codable, Identifiable {
         let records = found.map { url, location -> AppSearchIndex.Record in
             let old = previous.record(atPath: url.path)
             let linkedPaths = links[url] ?? []
+            let app = DockApp(url: url)
             if var old, old.path == url.path, old.modified == location.modified {
+                if !old.checkedFinderName {
+                    // Repair the exact label older versions generated. A custom catalog name survives.
+                    let finderName = app.finderName
+                    if old.name == finderName.replacingOccurrences(of: ".app", with: "") {
+                        old.name = DockApp.name(for: url, finderName: finderName)
+                    }
+                    old.checkedFinderName = true
+                }
                 old.linkedPaths = linkedPaths
                 return old
             }
-            let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+            let name = app.name
             let bundle = Bundle(url: url)?.bundleIdentifier
             let aliases = old?.aliases ?? bundle.flatMap { seeds[AppSearchIndex.fold($0)] } ?? seeds[AppSearchIndex.fold(name)] ?? []
-            return AppSearchIndex.Record(path: url.path, name: name, bundleIdentifier: bundle, modified: location.modified, aliases: aliases, lookups: old?.lookups ?? [:], linkedPaths: linkedPaths)
+            return AppSearchIndex.Record(path: url.path, name: name, bundleIdentifier: bundle, modified: location.modified, aliases: aliases, lookups: old?.lookups ?? [:], linkedPaths: linkedPaths, checkedFinderName: true)
         }
         return records.sorted {
             let comparison = $0.name.localizedCaseInsensitiveCompare($1.name)

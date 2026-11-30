@@ -214,21 +214,36 @@ struct DockView: View {
     private func keyboardTarget(_ id: String) -> DockKeyboardTarget {
         DockKeyboardTarget(id: id, selected: keyboard.selection == id, accessibleTile: $accessibleTile)
     }
-    private func tile(_ item: DockEntry, in entries: [DockEntry]) -> some View {
+    @ViewBuilder private func tile(_ item: DockEntry, in entries: [DockEntry]) -> some View {
         let width = item.width(iconSize: model.iconSize, rich: model.toolkit.richWidgets, shapes: model.toolkit.widgetShapes, tileHeight: model.tileHeight)
-        return UnifiedDockTile(item:item,model:model,targeted:dropTarget == item.id || studioDropTarget == item.id,dragged:draggedID == item.id,content:{ entry(item) })
+        let content = UnifiedDockTile(item: item, model: model,
+            targeted: dropTarget == item.id || studioDropTarget == item.id, dragged: draggedID == item.id) { entry(item) }
             .frame(width: width, height: model.tileHeight)
             .modifier(keyboardTarget(item.id))
-            .dropDestination(for: DockStudioItem.self) { items, point in
-                guard items.count == 1 else { return false }
-                let fromTile = entries.drop(while: { $0.id != item.id })
-                let candidates = point.x < width / 2 ? fromTile : fromTile.dropFirst()
-                let target = item.id == "add" ? nil : firstSavedTile(in: candidates)
-                return placeAndReveal(items[0], before: target)
-            } isTargeted: { active in
-                if active { studioDropTarget = item.id }
-                else if studioDropTarget == item.id { studioDropTarget = nil }
-            }
+        let highlight: (Bool) -> Void = { active in
+            if active { studioDropTarget = item.id }
+            else if studioDropTarget == item.id { studioDropTarget = nil }
+        }
+        let place: (DockStudioItem, CGPoint) -> Bool = { studioItem, point in
+            let fromTile = entries.drop(while: { $0.id != item.id })
+            let candidates = point.x < width / 2 ? fromTile : fromTile.dropFirst()
+            let target = item.id == "add" ? nil : firstSavedTile(in: candidates)
+            return placeAndReveal(studioItem, before: target)
+        }
+        if item.id == "add" || item.id == DockEntry.applicationsID {
+            // Both sources share one destination so Finder and Library drops can reach it.
+            content.dropDestination(for: DockPinDrop.self) { items, point in
+                if items.count == 1, case .studio(let studioItem) = items[0] { return place(studioItem, point) }
+                let files = items.compactMap { if case .file(let url) = $0 { return url }; return nil }
+                guard files.count == items.count, let pin = model.pinDroppedApplications(files) else { return false }
+                revealAfterDrop("app:" + pin.id)
+                return true
+            } isTargeted: { highlight($0) }
+        } else {
+            content.dropDestination(for: DockStudioItem.self) { items, point in
+                items.count == 1 && place(items[0], point)
+            } isTargeted: { highlight($0) }
+        }
     }
     private func acceptStudioPageDrop(_ items: [DockStudioItem], destination: Int, pages: [[DockEntry]]) -> Bool {
         guard items.count == 1, pages.indices.contains(destination) else { return false }
@@ -258,7 +273,7 @@ struct DockView: View {
             }
             .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
             .frame(width: 28, height: model.iconSize)
-            .help("Add an app or a widget to this Dock")
+            .help("Add an app or widget, or drop apps here from Finder")
             .contextMenu { DockAddCommands(model: model) }
         case .usage: UsageTile(model: model)
         case .tool(let kind):

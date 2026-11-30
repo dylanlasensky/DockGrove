@@ -158,7 +158,12 @@ struct RichWidgetCard: View {
         case .water: transport("plus", label: "Log a glass of water") { kit.utilities.drink(1) }
         case .spotify, .appleMusic, .music:
             let player = kind == .appleMusic ? kit.appleMusic : kit.spotify
-            if player.connected { transport(player.track?.playing == true ? "pause.fill" : "play.fill", label: player.track?.playing == true ? "Pause music" : "Play music") { effects(.music(player, .toggle)) }.disabled(player.busy) }
+            if player.connected {
+                let playback = player.playbackCommand
+                transport(playback == .pause ? "pause.fill" : "play.fill", label: playback == .pause ? "Pause music" : "Play music") {
+                    effects(.music(player, playback))
+                }.disabled(player.requestedCommand != nil)
+            }
         default: EmptyView()
         }
     }

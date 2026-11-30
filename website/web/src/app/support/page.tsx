@@ -105,7 +105,8 @@ export default function SupportPage() {
             application or <strong>Browse Widgets…</strong> to open the Library. If your app is in
             a custom folder or on a connected drive, choose <strong>Browse for an app…</strong>
             in the app picker. To pin several apps in one visit, choose <strong>Choose apps…</strong>
-            in the Quick start guide.
+            in the Quick start guide. You can also drag apps from Finder onto <strong>+</strong> or
+            <strong> Applications</strong>. One Undo removes the apps added by that drop.
           </li>
           <li>
             Search for something you want to do, like “set a timer” or “check memory.” Read the
