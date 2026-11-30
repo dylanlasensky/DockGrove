@@ -1,11 +1,81 @@
 import AppKit
+import CoreFoundation
+import CoreTransferable
 import WeatherKit
 import SwiftUI
 import Combine
 import EventKit
 import IOKit.ps
 
+/// A bookmark follows Finder moves. The file number distinguishes an original from a
+/// different document that later takes the same name.
+struct ShelfFileReference: Codable, Equatable, Sendable, Transferable {
+    struct Identity: Codable, Equatable, Sendable {
+        let fileNumber: UInt64
+        let volume: String?
+
+        init?(at url: URL, volumeUUID: (URL) throws -> String? = { try $0.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString }) {
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let number = attrs[.systemFileNumber] as? NSNumber else { return nil }
+            fileNumber = number.uint64Value
+            let uuid = try? volumeUUID(url)
+            volume = uuid ?? (attrs[.systemNumber] as? NSNumber)?.stringValue
+        }
+    }
+
+    let path: String
+    let identity: Identity?
+    let bookmark: Data?
+    let fileReference: String?
+
+    init?(url: URL) {
+        guard url.isFileURL, FileManager.default.fileExists(atPath: url.path) else { return nil }
+        path = url.path
+        identity = Identity(at: url)
+        fileReference = CFURLCreateFileReferenceURL(nil, url as CFURL, nil).map { CFURLGetString($0.takeRetainedValue()) as String }
+        bookmark = try? url.bookmarkData(options: [.withoutImplicitSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
+    }
+
+    func resolve() -> URL? {
+        let lastURL = URL(fileURLWithPath: path)
+        if matches(lastURL) { return lastURL }
+        if let fileReference, let ref = CFURLCreateWithString(nil, fileReference as CFString, nil),
+           let location = CFURLCreateFilePathURL(nil, ref, nil)?.takeRetainedValue() {
+            let found = location as URL
+            if matches(found) { return found }
+        }
+        var stale = false
+        guard let bookmark,
+              let found = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &stale),
+              let current = Identity(at: found) else { return nil }
+        if current == identity { return found }
+        // Editors often save by replacing the underlying file at its original location.
+        return found.standardizedFileURL == lastURL.standardizedFileURL && current.volume == identity?.volume ? found : nil
+    }
+
+    private func matches(_ url: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        guard let identity else { return true }
+        return Identity(at: url) == identity
+    }
+
+    // The system may request a share after its menu opens. Resolve the original at handoff time.
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(exporting: { (reference: Self) -> URL in
+            guard let url = reference.resolve(), reference.matches(url) else { throw CocoaError(.fileNoSuchFile) }
+            return url
+        })
+    }
+}
+
 struct TaskItem: Codable, Identifiable { var id = UUID(); var title: String; var done = false }
+private struct FocusSession: Codable {
+    let duration: Int
+    let remaining: Int
+    let end: Date?
+    let paused: Bool
+    let finished: Bool
+}
 struct DockProfile: Codable, Identifiable {
     static let maximumBackupBytes = 16 * 1024 * 1024
     static let maximumBackupCount = 5_000
@@ -43,7 +113,29 @@ struct DockProfile: Codable, Identifiable {
 @MainActor final class Toolkit: ObservableObject {
     @Published var note: String { didSet { store.set(note, forKey: "quickNote") } }
     @Published var tasks: [TaskItem] { didSet { save(tasks, "tasks") } }
-    @Published var files: [String] { didSet { store.set(files, forKey: "shelfFiles") } }
+    @Published var files: [String] {
+        didSet {
+            store.set(files, forKey: "shelfFiles")
+            let remaining = Set(files)
+            let removed = oldValue.filter { !remaining.contains($0) }
+            if !removed.isEmpty {
+                for key in removed { shelfReferences.removeValue(forKey: key) }
+                save(shelfReferences, "shelfReferences")
+            }
+        }
+    }
+    private(set) var shelfReferences: [String: ShelfFileReference] = [:]
+    @Published private(set) var shelfRelinkRevision = 0
+    private var removedShelfItems: [(index: Int, key: String, reference: ShelfFileReference?)] = []
+    @Published private(set) var shelfUndoTitle: String?
+    var chooseShelfReplacement: (String) -> URL? = { filename in
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.prompt = "Reconnect"
+        panel.message = "Locate the file or folder for “" + filename + "”."
+        return panel.runModal() == .OK ? panel.url : nil
+    }
     @Published var enabled: [String] { didSet { store.set(enabled, forKey: "widgets"); if !enabled.contains("system") { monitor.stop() }; startEnabledUsage(); if !enabled.contains("claudeCodeUsage") && !enabled.contains("anthropicUsage") { claudeCodeUsage.stop() }; if !enabled.contains("geminiUsage") { geminiUsage.stop() } } }
     @Published var profiles: [DockProfile] { didSet { save(profiles, "profiles") } }
     @Published var widgetShapes: [String: String] { didSet { store.set(widgetShapes, forKey: "widgetShapes") } }
@@ -59,6 +151,7 @@ struct DockProfile: Codable, Identifiable {
     /// System side effects, replaceable so tests never show panels or reach Apple Weather.
     var chooseFiles: () -> [URL] = Toolkit.runFilePanel
     var weatherFetch: @MainActor (String) async throws -> WeatherSnapshot = AppleWeatherClient.fetch(city:)
+    var weatherLocale: Locale = .autoupdatingCurrent
     var applicationRoots = ["/Applications", "/System/Applications", NSHomeDirectory() + "/Applications"]
     static func runFilePanel() -> [URL] {
         let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.allowsMultipleSelection = true
@@ -94,6 +187,9 @@ struct DockProfile: Codable, Identifiable {
     @Published var seconds = 25 * 60
     @Published var focusEnd: Date?
     @Published var focusFinished = false
+    @Published private(set) var focusPaused = false
+    private(set) var focusDuration = 25 * 60
+    private let focusClock: () -> Date
     @Published var battery = "Desktop"
     @Published var memory = ""
     @Published var storage = ""
@@ -124,9 +220,10 @@ struct DockProfile: Codable, Identifiable {
     private var ticks = 0
     /// Whether StoreKit tiers gate widgets; a build setting, injectable so both modes are testable.
     let purchasesEnabled: Bool
-    init(store: UserDefaults = .standard, purchasesEnabled: Bool = PurchaseConfiguration.enabled) {
+    init(store: UserDefaults = .standard, purchasesEnabled: Bool = PurchaseConfiguration.enabled, focusClock: @escaping () -> Date = Date.init) {
         self.store = store
         self.purchasesEnabled = purchasesEnabled
+        self.focusClock = focusClock
         pet = Companion(defaults: store)
         groups = AppGroups(defaults: store)
         widgetShapes = WidgetShapeStyle.validated(store.dictionary(forKey: "widgetShapes") as? [String: String] ?? [:])
@@ -139,12 +236,25 @@ struct DockProfile: Codable, Identifiable {
         tasks = Self.decode([TaskItem].self, store: store, key: "tasks") ?? []
         profiles = Self.decode([DockProfile].self, store: store, key: "profiles") ?? []
         files = store.stringArray(forKey: "shelfFiles") ?? []
+        shelfReferences = Self.decode([String: ShelfFileReference].self, store: store, key: "shelfReferences") ?? [:]
         enabled = store.stringArray(forKey: "widgets") ?? ["search", "focus", "tasks"]
         hideOnOverlap = store.object(forKey: "hideOnOverlap") as? Bool ?? true
         autoHide = store.bool(forKey: "autoHide"); showRunning = store.object(forKey: "showRunning") as? Bool ?? true
         edge = store.string(forKey: "edge") ?? "Bottom"; screenIndex = store.integer(forKey: "screenIndex")
         for publisher in [pet.objectWillChange, claudeCodeUsage.objectWillChange, geminiUsage.objectWillChange, monitor.objectWillChange, audio.objectWillChange, currency.objectWillChange, voiceMemo.objectWillChange, groups.objectWillChange, calendar.objectWillChange, googleCalendar.objectWillChange, spotify.objectWillChange, appleMusic.objectWillChange, openaiUsage.objectWillChange, anthropicUsage.objectWillChange, cursorUsage.objectWillChange] {
             publisher.receive(on: RunLoop.main).sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &observers)
+        }
+        NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.formatWeather() }.store(in: &observers)
+        if let saved = Self.decode(FocusSession.self, store: store, key: "focusSession"),
+           (0...86_400).contains(saved.duration), (0...saved.duration).contains(saved.remaining) {
+            focusDuration = saved.duration
+            seconds = saved.remaining
+            focusEnd = saved.end
+            focusPaused = saved.paused
+            focusFinished = saved.finished
+            updateFocus(sound: false)
         }
         sampleSystem()
         tick = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor [weak self] in self?.tickNow() } }
@@ -165,10 +275,7 @@ struct DockProfile: Codable, Identifiable {
     }
     func toggle(_ kind: ToolKind, _ value: Bool) { guard !value || canAccess(kind) else { return }; if value { if !enabled.contains(kind.rawValue) { enabled.append(kind.rawValue) } } else { enabled.removeAll { $0 == kind.rawValue } } }
     func tickNow() {
-        if let end = focusEnd {
-            seconds = max(0, Int(ceil(end.timeIntervalSinceNow)))
-            if seconds == 0 { focusEnd = nil; focusFinished = true; pet.state.reward(); NSSound(named: "Glass")?.play() }
-        }
+        updateFocus(sound: true)
         ticks += 1
         if ticks % 15 == 0 { sampleSystem(); pet.tick() }
         if canAccess(.clipboard) && clipboardEnabled && pasteboard.changeCount != pasteboardChange {
@@ -180,13 +287,150 @@ struct DockProfile: Codable, Identifiable {
         }
     }
     var timerText: String { String(format: "%02d:%02d", seconds / 60, seconds % 60) }
-    func toggleTimer() { focusFinished = false; if focusEnd != nil { focusEnd = nil } else { if seconds == 0 { seconds = 1500 }; focusEnd = Date().addingTimeInterval(Double(seconds)) } }
-    func resetTimer(_ minutes: Int) { focusEnd = nil; seconds = minutes * 60; focusFinished = false }
+    var focusActionTitle: String { focusEnd != nil ? "Pause" : (focusPaused ? "Resume" : "Start") }
+
+    private func saveFocus() {
+        save(FocusSession(duration: focusDuration, remaining: seconds, end: focusEnd, paused: focusPaused, finished: focusFinished), "focusSession")
+    }
+
+    private func updateFocus(sound: Bool) {
+        guard let end = focusEnd else { return }
+        let remaining = Int(min(Double(focusDuration), max(0, ceil(end.timeIntervalSince(focusClock())))))
+        if remaining != seconds { seconds = remaining }
+        if remaining == 0 {
+            focusEnd = nil
+            focusPaused = false
+            focusFinished = true
+            saveFocus()
+            pet.state.reward()
+            if sound { NSSound(named: "Glass")?.play() }
+        }
+    }
+
+    func toggleTimer() {
+        if focusEnd != nil {
+            updateFocus(sound: true)
+            guard focusEnd != nil else { return }
+            focusEnd = nil
+            focusPaused = true
+        } else {
+            if focusDuration == 0 { focusDuration = 25 * 60 }
+            if seconds == 0 { seconds = focusDuration }
+            focusFinished = false
+            focusPaused = false
+            focusEnd = focusClock().addingTimeInterval(Double(seconds))
+        }
+        saveFocus()
+    }
+
+    func resetTimer(_ minutes: Int) {
+        focusEnd = nil
+        focusPaused = false
+        focusFinished = false
+        focusDuration = min(1_440, max(0, minutes)) * 60
+        seconds = focusDuration
+        saveFocus()
+    }
     func addTask() { let text = draftTask.trimmingCharacters(in: .whitespacesAndNewlines); guard !text.isEmpty else { return }; tasks.append(TaskItem(title: text)); draftTask = "" }
     func addFiles() {
         for url in chooseFiles() { addFile(url) }
     }
-    func addFile(_ url: URL) { guard url.isFileURL, !files.contains(url.path) else { return }; files.append(url.path) }
+    func addFile(_ url: URL) {
+        guard url.isFileURL else { return }
+        if files.contains(url.path), let tracked = shelfReferences[url.path],
+           let moved = tracked.resolve(), moved.path != url.path {
+            updateShelfLocation(url.path, to: moved)
+        }
+        guard !files.contains(url.path) else { return }
+        let reference = ShelfFileReference(url: url)
+        if let identity = reference?.identity,
+           shelfReferences.values.contains(where: { $0.identity == identity }) { return }
+        files.append(url.path)
+        remember(reference, for: url.path)
+    }
+
+    func lastKnownShelfURL(_ key: String) -> URL { URL(fileURLWithPath: shelfReferences[key]?.path ?? key) }
+
+    func shelfFile(at key: String) -> URL? {
+        guard files.contains(key) else { return nil }
+        if let reference = shelfReferences[key] { return reference.resolve() }
+        return FileManager.default.fileExists(atPath: key) ? URL(fileURLWithPath: key) : nil
+    }
+
+    /// Resolve visible rows away from the main thread, including legacy path-only shortcuts.
+    func refreshShelfFile(_ key: String) async -> URL? {
+        guard files.contains(key) else { return nil }
+        let previous = shelfReferences[key]
+        let (url, updated) = await Task.detached(priority: .utility) {
+            if let previous {
+                let url = previous.resolve()
+                let updated = url.flatMap { resolved -> ShelfFileReference? in
+                    // Once an editor atomically replaces the file, follow that new file on its next move.
+                    guard resolved.path != previous.path || ShelfFileReference.Identity(at: resolved) != previous.identity else { return nil }
+                    return ShelfFileReference(url: resolved)
+                }
+                return (url, updated)
+            }
+            let original = URL(fileURLWithPath: key)
+            let reference = ShelfFileReference(url: original)
+            return (reference == nil ? nil : original, reference)
+        }.value
+        guard !Task.isCancelled, files.contains(key), shelfReferences[key] == previous else { return shelfFile(at: key) }
+        if let url, let updated, url.path != key {
+            updateShelfLocation(key, to: url, reference: updated)
+        } else { remember(updated, for: key) }
+        return url
+    }
+
+    @discardableResult func reconnectShelfFile(_ key: String, to chosen: URL) -> Bool {
+        guard files.contains(key), let reference = ShelfFileReference(url: chosen) else { return false }
+        if let identity = reference.identity,
+           shelfReferences.contains(where: { $0.key != key && $0.value.identity == identity }) { return false }
+        updateShelfLocation(key, to: chosen, reference: reference)
+        shelfRelinkRevision &+= 1
+        return true
+    }
+
+    func removeShelfFiles(_ keys: Set<String>) {
+        let items = files.enumerated().compactMap { index, key in
+            keys.contains(key) ? (index, key, shelfReferences[key]) : nil
+        }
+        guard !items.isEmpty else { return }
+        removedShelfItems = items
+        shelfUndoTitle = items.count == 1 ? "Undo removal" : "Undo clear"
+        files.removeAll { keys.contains($0) }
+    }
+
+    func undoShelfRemoval() {
+        guard !removedShelfItems.isEmpty else { return }
+        var restored = files
+        var references = shelfReferences
+        for item in removedShelfItems {
+            if restored.contains(item.key) { continue }
+            if let identity = item.reference?.identity, references.values.contains(where: { $0.identity == identity }) { continue }
+            restored.insert(item.key, at: min(item.index, restored.count))
+            references[item.key] = item.reference
+        }
+        shelfReferences = references
+        save(references, "shelfReferences")
+        files = restored
+        removedShelfItems.removeAll()
+        shelfUndoTitle = nil
+    }
+
+    private func updateShelfLocation(_ key: String, to url: URL, reference: ShelfFileReference? = nil) {
+        let next = reference ?? ShelfFileReference(url: url)
+        if key != url.path, let index = files.firstIndex(of: key), !files.contains(url.path) {
+            remember(next, for: url.path)
+            files[index] = url.path
+        } else { remember(next, for: key) }
+    }
+
+    private func remember(_ reference: ShelfFileReference?, for key: String) {
+        guard let reference, reference != shelfReferences[key] else { return }
+        shelfReferences[key] = reference
+        save(shelfReferences, "shelfReferences")
+    }
     @Published private(set) var scanningApps = false
     @Published private(set) var appIndex = AppSearchIndex()
     lazy var appIndexStore = AppIndexStore.shared
@@ -203,14 +447,17 @@ struct DockProfile: Codable, Identifiable {
             // Show the cached catalog at once, then reconcile it with the disk.
             let cached = await Task.detached(priority: .userInitiated) { store.load() }.value
             if applications.isEmpty, !cached.isEmpty { publish(AppSearchIndex(cached)) }
-            let scanned = await Task.detached(priority: .utility) { Self.applicationRecords(roots, cached: cached, seeds: store.seedAliases()) }.value
-            // Lookups learned while the scan ran must survive it.
-            let current = appIndex
-            let records = scanned.map { record -> AppSearchIndex.Record in
-                guard let live = current.record(atPath: record.path) else { return record }
-                var merged = record; merged.aliases = live.aliases; merged.lookups = live.lookups; return merged
-            }
-            if records != cached { store.saveLater(records) }
+            let scanned = await Task.detached(priority: .utility) {
+                Self.applicationRecords(roots, cached: cached, seeds: store.seedAliases())
+            }.value
+            // If the user launched another result while the file was being reconciled, read
+            // through that selection before publishing. All catalog I/O stays off the main actor.
+            var revision: UUID
+            var records: [AppSearchIndex.Record]
+            repeat {
+                revision = appIndex.revision
+                records = await Task.detached(priority: .utility) { store.reconcile(scanned) }.value
+            } while revision != appIndex.revision
             if records != appIndex.records { publish(AppSearchIndex(records)) }
             scanningApps = false
         }
@@ -221,30 +468,64 @@ struct DockProfile: Codable, Identifiable {
     }
     /// Remember that `query` led to `app`, so the next identical search ranks it first.
     func recordLaunch(_ app: DockApp, query: String) {
-        guard let next = appIndex.recordingLaunch(of: app, query: query) else { return }
+        guard let base = appIndex.record(atPath: app.id),
+              let next = appIndex.recordingLaunch(of: app, query: query) else { return }
         appIndex = next
-        appIndexStore.saveLater(next.records)
+        appIndexStore.recordLaunch(of: base, query: query)
     }
     /// Unchanged bundles keep their cached record; new or modified ones are re-read, keeping their aliases and lookups.
     /// New apps start with aliases from the bundled seed, matched by bundle identifier, then name.
     nonisolated static func applicationRecords(_ roots: [String], cached: [AppSearchIndex.Record] = [], seeds: [String: [String]] = [:]) -> [AppSearchIndex.Record] {
-        var found: [URL: Date?] = [:]
+        var found: [URL: (modified: Date?, isLink: Bool)] = [:]
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey]
+        let codePackages: Set<String> = ["appex", "bundle", "framework", "plugin", "xpc"]
+        func include(_ url: URL, values: URLResourceValues?) {
+            guard DockApp(url: url).isAvailable else { return }
+            // The YAML stores Unix seconds. Normalize once to that precision so unchanged
+            // bundles don't get re-read or trigger an index rewrite on every refresh.
+            let modified = values?.contentModificationDate.map { Date(timeIntervalSince1970: $0.timeIntervalSince1970) }
+            found[url.standardizedFileURL] = (modified, values?.isSymbolicLink == true)
+        }
         for root in roots {
-            guard let iterator = FileManager.default.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
-            for case let url as URL in iterator where DockApp(url: url).isAvailable {
-                found[url.standardizedFileURL] = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            guard let iterator = FileManager.default.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
+            for case let url as URL in iterator {
+                let ext = url.pathExtension.lowercased()
+                guard ext == "app" || codePackages.contains(ext) else { continue }
+                let values = try? url.resourceValues(forKeys: keys)
+                if values?.isDirectory == true, values?.isSymbolicLink != true, values?.isPackage != true {
+                    // Only prune a directory the enumerator would actually descend into.
+                    iterator.skipDescendants()
+                }
+                if ext == "app" { include(url, values: values) }
             }
         }
         let finder = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
-        if FileManager.default.fileExists(atPath: finder.path) { found[finder] = try? finder.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+        include(finder, values: try? finder.resourceValues(forKeys: keys))
+        var links: [URL: [String]] = [:]
+        if found.values.contains(where: { $0.isLink }) {
+            let locations = Dictionary(grouping: found.keys) { $0.resolvingSymlinksInPath().standardizedFileURL.path }
+            for group in locations.values where group.count > 1 {
+                let ordered = group.sorted { lhs, rhs in
+                    let leftIsLink = found[lhs]?.isLink == true, rightIsLink = found[rhs]?.isLink == true
+                    return leftIsLink == rightIsLink ? lhs.path < rhs.path : !leftIsLink
+                }
+                let preferred = ordered[0]
+                links[preferred] = ordered.dropFirst().map(\.path)
+                for link in ordered.dropFirst() { found.removeValue(forKey: link) }
+            }
+        }
         let previous = AppSearchIndex(cached)
-        let records = found.map { url, modified -> AppSearchIndex.Record in
+        let records = found.map { url, location -> AppSearchIndex.Record in
             let old = previous.record(atPath: url.path)
-            if let old, old.modified == modified { return old }
+            let linkedPaths = links[url] ?? []
+            if var old, old.path == url.path, old.modified == location.modified {
+                old.linkedPaths = linkedPaths
+                return old
+            }
             let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
             let bundle = Bundle(url: url)?.bundleIdentifier
             let aliases = old?.aliases ?? bundle.flatMap { seeds[AppSearchIndex.fold($0)] } ?? seeds[AppSearchIndex.fold(name)] ?? []
-            return AppSearchIndex.Record(path: url.path, name: name, bundleIdentifier: bundle, modified: modified, aliases: aliases, lookups: old?.lookups ?? [:])
+            return AppSearchIndex.Record(path: url.path, name: name, bundleIdentifier: bundle, modified: location.modified, aliases: aliases, lookups: old?.lookups ?? [:], linkedPaths: linkedPaths)
         }
         return records.sorted {
             let comparison = $0.name.localizedCaseInsensitiveCompare($1.name)
@@ -268,6 +549,13 @@ struct DockProfile: Codable, Identifiable {
         Task { @MainActor in await loadWeather() }
     }
 
+    private func formatWeather() {
+        guard let snapshot = weatherSnapshot else { return }
+        weatherText = WeatherSnapshot.displayTemperature(snapshot.temperature, locale: weatherLocale)
+        let feelsLike = WeatherSnapshot.displayTemperature(snapshot.apparentTemperature, locale: weatherLocale)
+        weatherDetail = "\(snapshot.city) · \(snapshot.condition) · Feels like \(feelsLike) · Updated \(snapshot.date.formatted(date: .omitted, time: .shortened))"
+    }
+
     func loadWeather(using custom: (@MainActor (String) async throws -> WeatherSnapshot)? = nil) async {
         let fetch = custom ?? weatherFetch
         let query = weatherCity
@@ -282,8 +570,7 @@ struct DockProfile: Codable, Identifiable {
             // An in-flight response must never appear under a newly entered city.
             guard weatherRequestRevision == revision else { return }
             weatherSnapshot = snapshot
-            weatherText = WeatherSnapshot.fahrenheit(snapshot.temperature)
-            weatherDetail = "\(snapshot.city) · \(snapshot.condition) · Feels like \(WeatherSnapshot.fahrenheit(snapshot.apparentTemperature)) · Updated \(snapshot.date.formatted(date: .omitted, time: .shortened))"
+            formatWeather()
         } catch {
             guard weatherRequestRevision == revision else { return }
             weatherSnapshot = nil

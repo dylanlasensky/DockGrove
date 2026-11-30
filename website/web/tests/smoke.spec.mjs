@@ -10,7 +10,7 @@ import {webkit} from 'playwright';
 
 const out=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..','out');
 const routes=['/','/privacy','/terms','/purchase','/recover'];
-const types={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.json':'application/json','.txt':'text/plain; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.avif':'image/avif','.svg':'image/svg+xml','.ico':'image/x-icon','.woff2':'font/woff2','.xml':'application/xml'};
+const types={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.json':'application/json','.txt':'text/plain; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.mp4':'video/mp4','.webp':'image/webp','.avif':'image/avif','.svg':'image/svg+xml','.ico':'image/x-icon','.woff2':'font/woff2','.xml':'application/xml'};
 
 assert(fs.existsSync(out),`Missing static export at ${out}; run \`npm run build\` in website/web first`);
 
@@ -36,6 +36,18 @@ const server=http.createServer((req,res)=>{
  // this test server never connects to commerce services or enables checkout.
  const file=resolveFile(req.method==='GET'&&pathname==='/api/product'?'/product.json':pathname);
  const served=file??path.join(out,'404.html');
+ // Safari requests byte ranges when starting a video, as it does on Cloudflare.
+ if(file?.endsWith('.mp4')){
+   const size=fs.statSync(file).size;
+   const range=/^bytes=(\d+)-(\d*)$/.exec(req.headers.range??'');
+   if(range){
+     const start=Number(range[1]),end=range[2]?Math.min(Number(range[2]),size-1):size-1;
+     if(start>end){res.writeHead(416,{'Content-Range':`bytes */${size}`});res.end();return;}
+     res.writeHead(206,{...headers,'Content-Type':'video/mp4','Accept-Ranges':'bytes','Content-Range':`bytes ${start}-${end}/${size}`,'Content-Length':end-start+1});
+     fs.createReadStream(file,{start,end}).pipe(res);
+     return;
+   }
+ }
  res.writeHead(file?200:404,{...headers,'Content-Type':types[path.extname(served)]??'application/octet-stream'});
  fs.createReadStream(served).pipe(res);
 });
@@ -499,5 +511,39 @@ test('phone Dock stays in one row and its windows can be searched, filtered and 
     assert.equal(await dialog.getByRole('button',{name:/A good idea/}).count(),1);
     await page.keyboard.press('Escape');
     assert.equal(await shelfButton.evaluate(el=>document.activeElement===el),true);
+  });
+});
+
+test('the real playroom recording loads on request and returns keyboard focus on close', async () => {
+  for (const width of [320, 1024]) await withHome({width, height: 800}, async page => {
+    await page.emulateMedia({colorScheme: width === 320 ? 'light' : 'dark'});
+    const trigger = page.getByRole('button', {name: 'See inside the playroom'});
+    assert.equal(await page.locator('video').count(), 0);
+    assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').some(r => r.name.includes('companion-room.'))), false);
+    await trigger.click();
+    const dialog = page.getByRole('dialog', {name: 'Inside the playroom'});
+    const video = dialog.locator('video');
+    const bounds = await dialog.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
+    const contrast = await dialog.evaluate(el => {
+      const luminance = color => {
+        const [r,g,b] = color.match(/[\d.]+/g).slice(0,3).map(Number).map(v => v/255)
+          .map(v => v <= 0.04045 ? v/12.92 : ((v+0.055)/1.055)**2.4);
+        return r*0.2126 + g*0.7152 + b*0.0722;
+      };
+      const a = luminance(getComputedStyle(el).backgroundColor);
+      const b = luminance(getComputedStyle(el.querySelector('p')).color);
+      return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05);
+    });
+    assert.ok(contrast >= 4.5, 'the video description has readable contrast in each appearance');
+    assert.equal(await video.evaluate(v => v.paused && v.controls && !v.autoplay), true);
+    await video.evaluate(async v => { v.muted = true; await v.play(); });
+    await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0.1);
+    assert.equal(await video.evaluate(v => Math.round(v.duration)), 17);
+    if (width === 320) await dialog.getByRole('button', {name: 'Close'}).click();
+    else await page.keyboard.press('Escape');
+    await dialog.waitFor({state: 'hidden'});
+    assert.equal(await page.locator('video').count(), 0);
+    assert.equal(await trigger.evaluate(el => document.activeElement === el), true);
   });
 });

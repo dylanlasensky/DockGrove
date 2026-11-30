@@ -7,6 +7,7 @@ import {COMPANIONS} from "@/lib/home/companions";
 import {useReducedMotion} from "@/hooks/useReducedMotion";
 import AppearanceStudio, {accentVars, signature, type Light, type Mood} from "./AppearanceStudio";
 import DockSizeShowcase from "./DockSizeShowcase";
+import CompanionRoomPreview from "./CompanionRoomPreview";
 import LauncherShowcase from "./LauncherShowcase";
 import NotchShowcase from "./NotchShowcase";
 import WindowShelfPreview from "./WindowShelfPreview";
@@ -139,7 +140,7 @@ export default function RefinedLanding(){
       <DockSizeShowcase/>
       <LauncherShowcase/>
       <section id="widgets" className={s.workspace}><div className={s.workspaceInner}><Reveal><h2>Set the tone.</h2><p>Pick a finish and an accent for your Dock, or let it follow your Mac’s appearance.</p><div className={light===null?s.autoAccent:undefined} style={accentVars(accent,light)}><AppearanceStudio mood={mood} onPickMood={setMoodPick} packIndex={packIndex} onPickPack={pickPack} accent={accent} onPickAccent={color => setPalette({packIndex, accent: color})} light={light}/></div></Reveal><Reveal step={1} className={s.workspaceDocks}><DemoDock light={light} graphite={mood==="Graphite"} accent={accent} pet={pet}/><p>{mood}{mood==="Automatic"&&prefersDark!==null?` (${prefersDark?"dark":"light"} right now)`:""} · {accent.name} · {chosen.heading}. Sample data.</p></Reveal></div></section>
-      <section id="companions" className={s.companions}><div className={s.companionIntro}><Reveal><h2>A little company.<br/>A lot of character.</h2><p>Nine companions to make your Dock feel like yours. More room to roam, with care and details just a click away.</p></Reveal>
+      <section id="companions" className={s.companions}><div className={s.companionIntro}><Reveal><h2>A little company.<br/>A lot of character.</h2><p>Choose one of nine companions for your Dock. Open their room to share a snack, toss a ball or tuck them in.</p><CompanionRoomPreview/></Reveal>
         <Reveal step={1}><div className={s.petShow} role="group" aria-label="Choose a companion">
           <div className={s.petSpotlight}><div key={pet} className={s.petHero}><Pet name={pet}/></div><div aria-live="polite" aria-atomic="true"><div key={pet} className={s.petCaption}><b>{chosen.heading}</b><span>{chosen.tagline}</span></div></div></div>
           <div id="companion-choices" className={s.petStrip}>{COMPANIONS.map((c,i)=><button key={c.file} type="button" aria-label={`Show ${c.heading}`} aria-current={i===petIndex} className={i===petIndex?s.selectedPet:""} onClick={()=>setPetIndex(i)} onPointerEnter={()=>preloadSheet(c.file)} onFocus={()=>preloadSheet(c.file)}><div><Image className={s.petThumb} src={`/assets/pets/${c.file}-thumb.webp`} alt="" width={192} height={192} unoptimized/></div></button>)}</div>

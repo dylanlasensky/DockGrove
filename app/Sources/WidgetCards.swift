@@ -130,7 +130,7 @@ struct RichWidgetCard: View {
     }
     @ViewBuilder private var controls: some View {
         switch kind {
-        case .focus: transport(kit.focusEnd == nil ? "play.fill" : "pause.fill", label: kit.focusEnd == nil ? "Start focus" : "Pause focus", action: kit.toggleTimer)
+        case .focus: transport(kit.focusEnd == nil ? "play.fill" : "pause.fill", label: kit.focusActionTitle + " focus", action: kit.toggleTimer)
         case .stopwatch: transport(kit.utilities.stopwatchStart == nil ? "play.fill" : "pause.fill", label: "Start or pause stopwatch") { kit.utilities.toggleStopwatch() }
         case .water: transport("plus", label: "Log a glass of water") { kit.utilities.drink(1) }
         case .spotify, .appleMusic, .music:

@@ -167,11 +167,38 @@ struct WidgetsContentsHost: View {
         focus.press("Start"); XCTAssertNotNil(kit.focusEnd)
         XCTAssertTrue(focus.has("Pause"), "\(focus.labels())")
         focus.press("Pause"); XCTAssertNil(kit.focusEnd)
-        focus.press("Reset"); XCTAssertEqual(kit.seconds, 25 * 60)
+        XCTAssertTrue(focus.has("Resume"))
+        focus.press("Reset"); XCTAssertEqual(kit.seconds, 50 * 60)
         _ = contents(.notes)
         let reminders = contents(.reminders)
         reminders.press("Connection settings")
         XCTAssertEqual(model.connectionSettingsKind, .reminders)
+    }
+
+    func testShelfShowsARecoverableMissingShortcutAndOpensTheLocatedItem() throws {
+        let missing = directory.appendingPathComponent("Draft.txt")
+        let chosen = directory.appendingPathComponent("Current draft.txt")
+        try Data("saved".utf8).write(to: chosen)
+        kit.files = [missing.path]
+        var selection: URL?
+        kit.chooseShelfReplacement = { name in
+            XCTAssertEqual(name, "Draft.txt")
+            return selection
+        }
+        let host = contents(.files)
+        host.pump()
+        XCTAssertTrue(host.has("Locate Draft.txt"))
+        host.press("Locate Draft.txt")
+        XCTAssertEqual(kit.files, [missing.path], "Cancelling keeps the old shortcut")
+        selection = chosen
+        host.press("Locate Draft.txt")
+        XCTAssertEqual(kit.files, [chosen.path])
+        host.press("Current draft.txt")
+        XCTAssertTrue(log.names.contains("open:" + chosen.absoluteString))
+        host.press("Remove Current draft.txt from shelf")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: chosen.path))
+        host.press("Undo removal")
+        XCTAssertEqual(kit.files, [chosen.path])
     }
 
     func testFilesContents() throws {
@@ -180,13 +207,45 @@ struct WidgetsContentsHost: View {
         kit.files = [file.path]
         let host = contents(.files)
         host.press("report.txt")
-        host.press("Reveal in Finder")
+        host.press("Reveal report.txt in Finder")
         host.press("Add files…"); host.press("Downloads")
-        if let point = host.center(of: "Drop files here to keep shortcuts handy.") { host.drop([dropped], at: point) }
-        XCTAssertTrue(widgetsWait { kit.files.contains(dropped.path) })
-        host.press("Remove shortcut")
+        XCTAssertTrue(model.canAccess(.files))
+        let dropPoint = try XCTUnwrap(host.center(of: "Drop files here to keep shortcuts handy."))
+        XCTAssertTrue(host.drop([dropped], at: dropPoint))
+        // An existing /private/var URL from Finder can be published as /var by Foundation.
+        // Assert the actual item the user can open and remove.
+        let target = dropped.standardizedFileURL
+        XCTAssertTrue(widgetsWait { kit.files.contains { URL(fileURLWithPath: $0).standardizedFileURL == target } })
+        host.press("dropped.txt")
+        guard case .open(let opened)? = log.effects.last else { return XCTFail("The dropped shortcut must open its file") }
+        XCTAssertEqual(opened.standardizedFileURL, target)
+        host.press("Remove dropped.txt from shelf")
+        XCTAssertEqual(kit.files, [file.path])
+        XCTAssertEqual(try Data(contentsOf: dropped), Data("y".utf8))
+        host.press("Remove report.txt from shelf")
         XCTAssertFalse(kit.files.contains(file.path))
         XCTAssertEqual(Array(log.names.prefix(4)), ["open:" + file.absoluteString, "reveal:" + file.path, "addFiles", "open:" + FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads").absoluteString])
+    }
+
+    func testVisibleShelfRefreshesAfterFinderChangesAndOffersOnlyAvailableDrags() throws {
+        let file = directory.appendingPathComponent("Reconnected.txt")
+        kit.files = [file.path]
+        let row = ShelfShortcutRow(kit: kit, key: file.path, open: { _ in true }, reveal: { _ in })
+        let host = contents(.files)
+        XCTAssertTrue(widgetsWait { host.has("Locate Reconnected.txt") })
+        XCTAssertTrue(row.dragItem().registeredTypeIdentifiers.isEmpty)
+
+        try Data("available".utf8).write(to: file)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didMountNotification, object: nil)
+        XCTAssertTrue(widgetsWait { host.has("Reveal Reconnected.txt in Finder") })
+        XCTAssertTrue(row.dragItem().canLoadObject(ofClass: NSURL.self))
+
+        try FileManager.default.removeItem(at: file)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didUnmountNotification, object: nil)
+        XCTAssertTrue(widgetsWait { host.has("Locate Reconnected.txt") })
+        try Data("available again".utf8).write(to: file)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertTrue(widgetsWait { host.has("Reveal Reconnected.txt in Finder") })
     }
 
     func testClipboardAndWeatherContents() {

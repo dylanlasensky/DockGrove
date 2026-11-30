@@ -50,6 +50,110 @@ extension EnvironmentValues {
     var widgetEffects: WidgetEffects { get { self[WidgetEffectsKey.self] } set { self[WidgetEffectsKey.self] = newValue } }
 }
 
+struct ShelfShortcutRow: View {
+    @ObservedObject var kit: Toolkit
+    let key: String
+    var inNotch = false
+    var open: (URL) -> Bool
+    var reveal: (URL) -> Void
+    var removed: () -> Void = {}
+    @State private var file: URL?
+    @State private var checked = false
+    @State private var icon: NSImage?
+    @State private var failure: String?
+    private var name: String { (file ?? kit.lastKnownShelfURL(key)).lastPathComponent }
+
+    var body: some View {
+        HStack(spacing: inNotch ? 14 : 8) {
+            Button(action: openFile) {
+                HStack(spacing: 8) {
+                    Group {
+                        if let icon { Image(nsImage: icon).resizable() }
+                        else { Image(systemName: "doc").resizable().scaledToFit() }
+                    }.frame(width: inNotch ? 36 : 24, height: inNotch ? 36 : 24)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(name).lineLimit(1).truncationMode(.middle)
+                        if let failure { Text(failure).font(.caption).foregroundStyle(.secondary) }
+                        else if checked && file == nil { Text("File unavailable").font(.caption).foregroundStyle(.secondary) }
+                        else if let file {
+                            Text(file.deletingLastPathComponent().lastPathComponent)
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel(name)
+                .accessibilityValue(file?.deletingLastPathComponent().path ?? "File unavailable")
+                .help(file?.path ?? "Reconnect this shortcut with Locate")
+            if checked && file == nil {
+                Button("Locate…", action: locate).help("Reconnect this shortcut")
+                    .accessibilityLabel("Locate " + name)
+            } else if !inNotch {
+                Button(action: revealFile) { Image(systemName: "folder") }.help("Reveal in Finder").accessibilityLabel("Reveal " + name + " in Finder")
+            }
+            if !inNotch {
+                Button(action: remove) { Image(systemName: "xmark") }.help("Remove shortcut").accessibilityLabel("Remove " + name + " from shelf")
+            }
+        }
+        .onDrag(dragItem)
+        .contextMenu {
+            Button("Reveal in Finder", action: revealFile).disabled(file == nil)
+            if file != nil, let reference = kit.shelfReferences[key] {
+                ShareLink(item: reference, preview: SharePreview(name)) { Label("Share file", systemImage: "square.and.arrow.up") }
+            }
+            if checked && file == nil { Button("Locate file…", action: locate) }
+            Button("Remove shortcut", action: remove)
+        }
+        .accessibilityAction(named: Text("Remove shortcut"), remove)
+        .task(id: kit.shelfRelinkRevision) { await refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await refresh() } }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in Task { await refresh() } }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in Task { await refresh() } }
+    }
+
+    private func refresh() async {
+        let target = await kit.refreshShelfFile(key)
+        guard !Task.isCancelled else { return }
+        if let target, target != file || icon == nil { icon = NSWorkspace.shared.icon(forFile: target.path) }
+        if target == nil { icon = nil }
+        file = target
+        checked = true
+        if target != nil { failure = nil }
+    }
+
+    func dragItem() -> NSItemProvider {
+        guard let url = kit.shelfFile(at: key) else { return NSItemProvider() }
+        return NSItemProvider(object: url as NSURL)
+    }
+
+    private func openFile() {
+        file = kit.shelfFile(at: key)
+        checked = true
+        if let file { failure = open(file) ? nil : "Couldn’t open this item." }
+    }
+
+    private func revealFile() {
+        file = kit.shelfFile(at: key)
+        checked = true
+        if let file { reveal(file) }
+    }
+
+    private func locate() {
+        guard let chosen = kit.chooseShelfReplacement(name) else { return }
+        if kit.reconnectShelfFile(key, to: chosen) {
+            file = chosen
+            failure = nil
+        } else { failure = "Choose an available item that isn’t already on the shelf." }
+    }
+
+    private func remove() {
+        kit.removeShelfFiles([key])
+        removed()
+    }
+}
+
 struct ToolTile: View {
     let kind: ToolKind
     @ObservedObject var model: DockModel
@@ -156,7 +260,8 @@ struct ToolTileContents: View {
             Text(kit.weatherText).font(.system(size: 40, weight: .light, design: .rounded))
             Text(kit.weatherDetail).font(.callout).foregroundStyle(.secondary)
             TextField("City name", text: $kit.weatherCity).textFieldStyle(.roundedBorder).onSubmit { effects(.fetchWeather(kit)) }
-            Button(kit.weatherLoading ? "Loading…" : "Get weather") { effects(.fetchWeather(kit)) }.disabled(kit.weatherLoading)
+            Button(kit.weatherLoading ? "Loading…" : "Get weather") { effects(.fetchWeather(kit)) }
+                .disabled(kit.weatherLoading || kit.weatherCity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Text("Your entered city is sent to Apple when you refresh. Your device location is not used.").font(.caption).foregroundStyle(.secondary)
             if let snapshot = kit.weatherSnapshot { WeatherAttributionView(snapshot: snapshot) }
         case .music:
@@ -186,24 +291,35 @@ struct ToolTileContents: View {
             Text(kit.timerText).font(.system(size: 54, weight: .light, design: .rounded)).monospacedDigit().frame(maxWidth: .infinity)
             if kit.focusFinished { Label("Session complete", systemImage: "checkmark.circle").foregroundStyle(model.color) }
             HStack { ForEach([5, 15, 25, 50], id: \.self) { minutes in Button("\(minutes)m") { kit.resetTimer(minutes) } } }
-            HStack { Button(action: kit.toggleTimer) { FontAwesomeLabel(kit.focusEnd == nil ? "Start" : "Pause", icon: kit.focusEnd == nil ? .play : .pause) }.buttonStyle(.bordered); Button("Reset") { kit.resetTimer(25) } }
+            HStack {
+                Button(action: kit.toggleTimer) {
+                    FontAwesomeLabel(kit.focusActionTitle, icon: kit.focusEnd == nil ? .play : .pause)
+                }.buttonStyle(.bordered)
+                Button("Reset") { kit.resetTimer(kit.focusDuration / 60) }
+            }
             Text("Choose a short break or a focused session. A sound plays when time is up.").font(.caption).foregroundStyle(.secondary)
         case .files:
             Text("Drop files here to keep shortcuts handy.").foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity).padding(20).background(model.color.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
                 .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-                    for provider in providers { _ = provider.loadObject(ofClass: URL.self) { url, _ in if let url = url { Task { @MainActor in kit.addFile(url) } } } }; return !providers.isEmpty
+                    guard model.canAccess(.files) else { return false }
+                    return NotchFileIntake.receive(providers) { urls in
+                        guard model.canAccess(.files) else { return }
+                        for url in urls { kit.addFile(url) }
+                    }
                 }
-            ScrollView { VStack(spacing: 10) { ForEach(kit.files, id: \.self) { path in
-                HStack {
-                    Button { effects(.open(URL(fileURLWithPath: path))) } label: {
-                        HStack { Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: 24, height: 24); Text(URL(fileURLWithPath: path).lastPathComponent).lineLimit(1); Spacer() }
-                    }.buttonStyle(.plain).onDrag { NSItemProvider(object: URL(fileURLWithPath: path) as NSURL) }
-                    Button { effects(.reveal([URL(fileURLWithPath: path)])) } label: { Image(systemName: "folder") }.help("Reveal in Finder")
-                    Button { kit.files.removeAll { $0 == path } } label: { Image(systemName: "xmark") }.help("Remove shortcut")
+            ScrollView {
+                LazyVStack(spacing: 10) {
+                    ForEach(kit.files, id: \.self) { key in
+                        ShelfShortcutRow(kit: kit, key: key, open: { effects(.open($0)) }, reveal: { effects(.reveal([$0])) })
+                    }
                 }
-            } }}.frame(maxHeight: 230)
-            HStack { Button("Add files…") { effects(.addFiles(kit)) }; Button("Downloads") { effects(.open(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads"))) } }
+            }.frame(maxHeight: 230)
+            HStack {
+                Button("Add files…") { effects(.addFiles(kit)) }
+                Button("Downloads") { effects(.open(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads"))) }
+                if let undo = kit.shelfUndoTitle { Button(undo, action: kit.undoShelfRemoval) }
+            }
             Text("Removing a shortcut leaves the original file in place.").font(.caption).foregroundStyle(.secondary)
         case .system: SystemDetailView(monitor: kit.monitor, kit: kit)
         case .calendar: CalendarAgendaView(calendar: kit.calendar)

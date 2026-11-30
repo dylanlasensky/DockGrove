@@ -138,9 +138,10 @@ export default function PrivacyPage() {
         <ul className={listClass}>
           <li>
             <strong>Preferences.</strong> Notes, tasks, habits, water count, bookmarks, world clocks,
-            app groups, layouts, shortcuts, widget choices, companion progress, selected calendars,
-            your GitHub repository name and your Codex executable path. Shortcuts keep a file’s
-            path, not its contents. These are saved in macOS preferences.
+            app groups, layouts, shortcuts, widget choices, Focus timer progress, companion progress,
+            selected calendars, your GitHub repository name and your Codex executable path are saved
+            in macOS preferences. File Shelf stores the path and a local reference so a shortcut
+            can follow its original file when you move or rename it.
           </li>
           <li>
             <strong>Voice memos.</strong> Recording starts only when you press Record. Audio is saved

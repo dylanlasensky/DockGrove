@@ -23,7 +23,7 @@ Unavailable pinned apps keep their saved position, including when restoring a la
 
 To use the Dock with a keyboard, choose **Focus DockGrove** in its menu bar menu. Control-F8 (or Fn-Control-F8) reaches the Mac’s status menus. Left and Right or Tab and Shift-Tab select a tile across pages. Return or Space opens it, and Escape leaves the Dock.
 
-The overlapping-windows button at the side of every Dock page opens **Your windows**, a resizable overview grouped by app. Search open and minimized windows, filter by state, and click to restore. Slow apps no longer prevent later apps from appearing. Accessibility permission is required; no Screen Recording permission is needed. Browser tabs are represented by their containing windows. Mission Control is available for macOS’s live window previews.
+The overlapping-windows button at the side of every Dock page opens **Your windows**, a resizable overview grouped by app. Type to filter, choose a window with Up or Down and press Return to bring it forward. You can also click a card. Escape closes the overview. For a browser tab, open its browser window and select the tab there. Restoring and focusing windows uses Accessibility permission. Mission Control opens macOS’s live window previews.
 
 If macOS cannot open an app, DockGrove explains how to recover without removing the app or changing your saved layout. Its Window menu also lets you minimize, zoom, and return to DockGrove’s own open controls.
 
@@ -97,12 +97,12 @@ The DockGrove menu-bar icon always gives access to Settings, show/hide, usage re
 | App search | Installed-app discovery, filtering and location disambiguation; refresh for installed, moved or removed apps |
 | Saved layouts | Save/apply/remove layouts; JSON export and import |
 | ChatGPT plan usage | Actual returned Codex allowance buckets, percentages remaining, reset times, manual or five-minute refresh |
-| Focus timer | 5, 15, 25, and 50 minute presets; pause, resume, reset, completion sound |
+| Focus timer | Choose 5, 15, 25, or 50 minutes. Pause, resume, or reset to the selected duration. The timer remembers your session when you reopen DockGrove. |
 | Quick note | Editable note saved automatically on this Mac |
 | Tasks | Local tasks, completion toggles, individual removal, clear completed |
 | File shelf | Add files and folders, drop file shortcuts, drag out, open, reveal, and open Downloads |
 | System information | Live CPU sparkline, active/wired/compressed memory use, network throughput, battery/charging state, installed RAM and available disk space |
-| Calendar | Opt-in access to the next seven days of Mac calendar events; manual refresh |
+| Calendar | See the next seven days of Mac calendar events. A connected calendar updates each minute and when events change. |
 | Clipboard | Opt-in text history, up to 20 entries in memory, click to copy, clear history |
 | Weather | Apple WeatherKit current conditions, feels-like temperature, and manual city search |
 | GitHub | Public repositories or existing `gh` sign-in; stars/forks, open issues and PRs, latest Actions run, optional five-minute refresh, stale/error states |
@@ -198,7 +198,7 @@ Latest build status distinguishes queued/running/completed states. A failed refr
 - **Clipboard:** disabled on every launch until explicitly enabled. Text history stays in memory and clears when you quit. Copies marked concealed, transient, or automatically generated are skipped. Apps do not all mark sensitive text, so disable capture when copying sensitive information.
 - **Weather:** city search uses Apple geocoding, then WeatherKit’s native Swift API for current conditions. Requests happen only when you refresh; the device’s location is not requested. Apple Weather attribution and data-source links appear with the results. Live access requires WeatherKit-enabled signing; see [WeatherKit setup](docs/WEATHERKIT.md).
 - **Notes, tasks, shelf paths, layouts, preferences:** stored locally in DockGrove's macOS preferences. Layout exports contain app paths and appearance settings, not notes, tasks, credentials, or clipboard history.
-- **File shelf:** stores shortcuts to originals. Removing a shelf item does not delete the file. Moved/deleted original files need to be re-added.
+- **File shelf:** stores shortcuts to originals. Removing a shelf item does not delete the file. The shelf follows a tracked file or folder when Finder moves or renames it. If the item is unavailable, reconnect its drive or choose **Locate…** to reconnect the shortcut. Undo restores removed shortcuts and their order, including after clearing the notch tray.
 - **Telemetry:** no DockGrove analytics or tracking server.
 
 ## Apple Dock restoration
@@ -232,8 +232,8 @@ The Swift `CodexFixture` tool runs locally without credentials or network calls.
 The current version has these limits:
 
 - Up to four independent docks, each selecting a display. Left/right vertical layout and automatic profile switching are not implemented.
-- Connected calendars refresh every minute and on Calendar changes. Weather refreshes manually and currently uses the first matching city and Fahrenheit.
-- Tasks are DockGrove-local; Apple Reminders is a separate opt-in widget. Focus sessions and stopwatch laps do not survive quitting the app.
+- Weather refreshes when you request it and uses the first matching city. Include a state or country for names shared by several places. Temperatures follow your Mac’s regional settings.
+- Tasks and Focus sessions are saved on this Mac. A running Focus timer keeps its deadline while DockGrove is closed. If it finishes while you’re away, your companion receives the session credit when you return. Stopwatch laps last until you quit. Apple Reminders is a separate opt-in widget.
 - System monitoring samples while enabled; CPU history is limited to the current session. Hardware temperature and peripheral battery telemetry are not implemented.
 - No native minimized-window tiles, arbitrary third-party notification badges, Handoff, or system-wide workspace reservation. Public-API window controls and document drops improve everyday use but do not provide full native Dock parity.
 - No automatic update service, Apple notarization, or App Store distribution yet. Login startup needs an installed app and may require macOS approval.

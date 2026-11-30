@@ -735,8 +735,12 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertTrue(harness.has("File tray · 2 files"), "\(harness.labels())")
         harness.act("Clear tray")
         XCTAssertTrue(model.toolkit.files.isEmpty)
-        XCTAssertEqual(controller.trayMessage, "Original files are unchanged.")
+        XCTAssertEqual(controller.trayMessage, "Tray cleared.")
+        XCTAssertEqual(model.toolkit.shelfUndoTitle, "Undo clear")
         XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path))
+        harness.press("Undo clear")
+        XCTAssertEqual(controller.trayMessage, "Shortcuts restored.")
+        XCTAssertEqual(model.toolkit.files.first, kept.path)
         controller.showingFiles = false
         harness.spin(0.1)
 
@@ -1122,6 +1126,15 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         let harness = DockHarness(AppTile(app: app, model: model), size: CGSize(width: 80, height: 80))
         defer { harness.close() }
         let point = CGPoint(x: 40, y: 45)
+        func hoverVisibleTile(_ tile: DockHarness) {
+            // AppKit need not maintain SwiftUI hover regions for an offscreen window.
+            tile.window.center()
+            tile.window.acceptsMouseMovedEvents = true
+            tile.window.orderFrontRegardless()
+            tile.spin(0.1)
+            tile.hover(CGPoint(x: 200, y: 200), entering: false)
+            tile.hover(point, entering: true)
+        }
         harness.click(point)
         XCTAssertEqual(launched, [app.url])
         DockSystemEffect.modifiers = { .command }
@@ -1129,8 +1142,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertEqual(launched, [app.url], "Command-click must not launch the tile")
         if case .reveal(let urls)? = effects.last { XCTAssertEqual(urls, [app.url]) } else { XCTFail("Command-click should reveal the app") }
         DockSystemEffect.modifiers = { [] }
-        harness.window.acceptsMouseMovedEvents = true
-        harness.hover(point, entering: true)
+        hoverVisibleTile(harness)
         wait { !model.toolkit.windows.loading }
         harness.hover(CGPoint(x: 200, y: 200), entering: false)
 
@@ -1159,7 +1171,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         DockSystemEffect.modifiers = { .option }
         harness.choose("Quit", inMenuAt: point)
         if case .forceTerminate? = effects.last {} else { XCTFail("Option held while choosing Quit force quits") }
-        harness.hover(point, entering: true)
+        hoverVisibleTile(harness)
         harness.hover(CGPoint(x: 200, y: 200), entering: false)
         harness.choose("Force Quit", inMenuAt: point)
         if case .forceTerminate(let running)? = effects.last { XCTAssertEqual(running.processIdentifier, getpid()) } else { XCTFail("Force Quit should go through effects") }
@@ -1248,7 +1260,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         var reads = 0
         AppLoginItems.read = { done in reads += 1; done(["/Applications/Elsewhere.app/", idle.url.path]) }
         AppLoginItems.lastRead = nil
-        idleTile.hover(point, entering: true)
+        hoverVisibleTile(idleTile)
         idleTile.hover(CGPoint(x: 200, y: 200), entering: false)
         XCTAssertEqual(reads, 1)
         XCTAssertEqual(model.appLoginItems, ["/Applications/Elsewhere.app", idle.id])
@@ -1747,20 +1759,31 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         let model = dockModel(widgets: [])
         let app = hostApp
         let fixture = try file("Doc.txt")
+        let second = try file("Second.txt")
         XCTAssertFalse(model.acceptFiles([NSItemProvider(object: "text" as NSString)], for: app))
         let data = NSItemProvider()
-        data.registerDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier, visibility: .all) { done in done(fixture.dataRepresentation, nil); return nil }
+        data.registerDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier, visibility: .all) { done in
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) { done(second.dataRepresentation, nil) }
+            return nil
+        }
         let remote = NSItemProvider()
         remote.registerDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier, visibility: .all) { done in done(URL(string: "https://example.com/a")!.dataRepresentation, nil); return nil }
-        XCTAssertTrue(model.acceptFiles([NSItemProvider(contentsOf: fixture)!, data, remote], for: app))
-        wait { openFileEffects.count >= 2 }
-        let opens = openFileEffects
-        XCTAssertEqual(opens.count, 2)
-        if case .openFiles(let urls, let application, _)? = effects.first { XCTAssertEqual(urls.map(\.path), [fixture.path]); XCTAssertEqual(application, app.url) }
-        opens.first?(nil, nil)
-        opens.last?(nil, NSError(domain: NSCocoaErrorDomain, code: 1))
+        let duplicate = NSItemProvider(object: fixture as NSURL)
+        XCTAssertTrue(model.acceptFiles([data, NSItemProvider(contentsOf: fixture)!, remote, duplicate], for: app))
+        wait { !openFileEffects.isEmpty }
+        XCTAssertEqual(openFileEffects.count, 1)
+        if case .openFiles(let urls, let application, _)? = effects.first {
+            XCTAssertEqual(urls.map(\.path), [second.standardizedFileURL.path, fixture.standardizedFileURL.path])
+            XCTAssertEqual(application, app.url)
+        }
+        openFileEffects.first?(nil, nil)
+        openFileEffects.first?(nil, NSError(domain: NSCocoaErrorDomain, code: 1))
         wait { model.systemError != nil }
-        XCTAssertEqual(model.systemError, "This app could not open the dropped file.")
+        XCTAssertEqual(model.systemError, "This app could not open the dropped files.")
+        XCTAssertTrue(model.acceptFiles([duplicate], for: app))
+        wait { openFileEffects.count == 2 }
+        openFileEffects.last?(nil, NSError(domain: NSCocoaErrorDomain, code: 1))
+        wait { model.systemError == "This app could not open the dropped file." }
 
         model.showAppWindows(app)
         model.showAppWindows(app)

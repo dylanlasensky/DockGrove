@@ -10,14 +10,14 @@ import AppKit
     let window: NSWindow
     let host: NSView
     private var menuGuard: NSObjectProtocol?
-    init<V: View>(_ view: V, width: CGFloat = 1080, height: CGFloat = 1400) {
+    init<V: View>(_ view: V, width: CGFloat = 1080, height: CGFloat = 1400, keyWindow: Bool = false) {
         // A synthesized click that lands on a pop-up or menu button starts modal menu tracking,
         // which waits for a real mouse forever. Cancel any menu the moment it opens.
         menuGuard = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
             (note.object as? NSMenu)?.cancelTrackingWithoutAnimation()
         }
         let frame = NSRect(x: -12000, y: -12000, width: width, height: height)
-        window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window = NSWindow(contentRect: frame, styleMask: keyWindow ? [.titled, .resizable] : [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let rooted = view.environment(\.openURL, OpenURLAction { _ in .handled })
         let hosting = NSHostingView(rootView: rooted)
@@ -26,7 +26,7 @@ import AppKit
         window.contentView = host
         window.setFrame(frame, display: false)
         host.setFrameSize(NSSize(width: width, height: height))
-        window.orderFrontRegardless()
+        if keyWindow { window.makeKeyAndOrderFront(nil) } else { window.orderFrontRegardless() }
         WidgetHost.enableAccessibility()
         settle(0.2)
     }

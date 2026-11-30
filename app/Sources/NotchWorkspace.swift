@@ -1,7 +1,31 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum NotchFileIntake {
+    /// Request every URL while the drop is active. Finder can deliver them in a different order.
+    @MainActor static func receive(_ providers: [NSItemProvider], completion: @escaping @MainActor ([URL]) -> Void) -> Bool {
+        let identifier = UTType.fileURL.identifier
+        let supported = providers.filter { $0.hasItemConformingToTypeIdentifier(identifier) }
+        guard !supported.isEmpty else { return false }
+        var urls = [URL?](repeating: nil, count: supported.count)
+        var remaining = supported.count
+        for (index, provider) in supported.enumerated() {
+            provider.loadDataRepresentation(forTypeIdentifier: identifier) { data, _ in
+                let url = data.flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                Task { @MainActor in
+                    urls[index] = url
+                    remaining -= 1
+                    guard remaining == 0 else { return }
+                    let ordered = urls.compactMap { $0 }
+                    let existing = await Task.detached(priority: .userInitiated) { existingURLs(ordered) }.value
+                    completion(existing)
+                }
+            }
+        }
+        return true
+    }
+
     static func urls(from pasteboard: NSPasteboard) -> [URL] {
         guard let objects = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) else { return [] }
         return objects.compactMap { $0 as? URL }
@@ -136,7 +160,7 @@ struct NotchHomeView: View {
                     Text(kit.timerText).font(.system(size: 21, weight: .light, design: .rounded)).monospacedDigit()
                 }
                 Button(action: kit.toggleTimer) { Image(systemName: kit.focusEnd == nil ? "play.fill" : "pause.fill").padding(4) }
-                    .buttonStyle(.plain).accessibilityLabel(kit.focusEnd == nil ? "Start focus" : "Pause focus")
+                    .buttonStyle(.plain).accessibilityLabel(kit.focusActionTitle + " focus")
             }.frame(width: 188, height: 64).padding(10).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
         }
     }
@@ -263,26 +287,13 @@ struct NotchTrayView: View {
         }.frame(height: 84).help(controller.trayMessage ?? "File shortcuts: removing them leaves the originals unchanged.")
     }
     private func trayItem(_ path: String) -> some View {
-        let url = URL(fileURLWithPath: path)
-        let exists = FileManager.default.fileExists(atPath: path)
-        return Button { if exists { DockSystemEffect.handler(.open(url)) } } label: {
-            HStack(spacing: 14) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: 36, height: 36)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(url.lastPathComponent).font(.callout).lineLimit(1).truncationMode(.middle)
-                    Text(exists ? "Drag to use · right-click for actions" : "File unavailable")
-                        .font(.system(size: 10)).foregroundStyle(exists ? Color.secondary : .orange)
-                }
-                Spacer(minLength: 0)
-            }.padding(.horizontal, 16).frame(maxWidth: .infinity).frame(height: 84)
-                .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
-        }.buttonStyle(.plain).onDrag { exists ? NSItemProvider(object: url as NSURL) : NSItemProvider() }
-            .contextMenu {
-                Button("Reveal in Finder") { DockSystemEffect.handler(.reveal([url])) }.disabled(!exists)
-                ShareLink(item: url) { Label("Share file", systemImage: "square.and.arrow.up") }.disabled(!exists)
-                Button("Remove shortcut") { kit.files.removeAll { $0 == path }; controller.trayMessage = "Shortcut removed. Original file is unchanged." }
-            }
-            .accessibilityAction(named: Text("Remove shortcut")) { kit.files.removeAll { $0 == path } }
-
+        ShelfShortcutRow(kit: kit, key: path, inNotch: true, open: {
+            DockSystemEffect.handler(.open($0))
+            return true
+        }, reveal: { DockSystemEffect.handler(.reveal([$0])) }, removed: {
+            controller.trayMessage = "Shortcut removed. Original file is unchanged."
+        })
+        .padding(.horizontal, 16).frame(maxWidth: .infinity).frame(height: 84)
+        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
     }
 }

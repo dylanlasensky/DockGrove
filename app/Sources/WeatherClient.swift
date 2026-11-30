@@ -12,8 +12,9 @@ struct WeatherSnapshot {
     let lightMarkURL: URL
     let darkMarkURL: URL
 
-    static func fahrenheit(_ value: Measurement<UnitTemperature>) -> String {
-        "\(Int(value.converted(to: .fahrenheit).value.rounded()))°F"
+    static func displayTemperature(_ value: Measurement<UnitTemperature>, locale: Locale) -> String {
+        value.formatted(.measurement(width: .abbreviated, usage: .weather, hidesScaleName: false,
+                                     numberFormatStyle: .number.precision(.fractionLength(0))).locale(locale))
     }
 }
 
@@ -43,7 +44,7 @@ enum AppleWeatherClient {
         let places: [CLPlacemark]
         do { places = try await geocode(city) }
         catch let error as CLError where error.code == .geocodeFoundNoResult { throw WeatherLookupError.cityNotFound }
-        guard let place = places.first, let location = place.location else {
+        guard let place = places.first(where: { $0.location != nil }), let location = place.location else {
             throw WeatherLookupError.cityNotFound
         }
         let weather = try await current(location)

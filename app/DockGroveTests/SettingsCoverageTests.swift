@@ -78,6 +78,45 @@ import AppKit
         XCTAssertEqual(Companion.displayName("Fox"), "Fox")
     }
 
+    func testFirstRunGuideOpensTheNamedLibraryAndAcceptsTyping() throws {
+        let domain = "DockGrove.FreshGuide." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let model = DockModel(defaults: defaults, purchasesEnabled: false)
+        widgetsIsolate(model)
+        let app = try tempApp("Preview App")
+        model.toolkit.appIndexStore = AppIndexStore(url: nil)
+        model.toolkit.applicationRoots = [app.deletingLastPathComponent().path]
+        let initial = model.studioEntries.map(\.id)
+        let view = SettingsView(model: model, section: .library, purchases: store, terminate: { _ in }, showQuickStart: true)
+            .environment(\.studioAccess, .fixed(tier: .full))
+        let harness = SettingsHarness(view, width: 960, height: 690, keyWindow: true)
+        defer { harness.close() }
+        let tabs = try XCTUnwrap(harness.segments().first { $0.label(forSegment: 0) == "Widgets" })
+        harness.select(1, in: tabs)
+        let apps = try XCTUnwrap(harness.textFields().first { $0.placeholderString == "Find an app" })
+        harness.type("Old search", into: apps)
+        harness.press("In my Dock")
+        harness.press("Browse widgets")
+        func typeInDestination(_ placeholder: String, text: String) throws {
+            harness.settle(0.15)
+            let field = try XCTUnwrap(harness.textFields().first { $0.placeholderString == placeholder })
+            XCTAssertEqual(field.stringValue, "")
+            let editor = try XCTUnwrap(field.currentEditor() as? NSTextView,
+                "Expected to type into \(placeholder), key=\(harness.window.isKeyWindow) responder=\(String(describing: harness.window.firstResponder))")
+            XCTAssertTrue(harness.window.firstResponder === editor)
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            harness.settle()
+            XCTAssertEqual(field.stringValue, text)
+        }
+        try typeInDestination("Search widgets or tasks", text: "timer")
+        XCTAssertNotNil(harness.element("library.category.All"))
+        harness.press("Quick start guide")
+        harness.press("Choose apps…")
+        try typeInDestination("Find an app", text: "Preview")
+        XCTAssertEqual(model.studioEntries.map(\.id), initial, "Browsing leaves the factory layout intact")
+    }
+
     func testFindSettingOpensExactPaneAndCanSearchWidgetLibrary() throws {
         let model = makeSettingsModel(self)
         let harness = settings(model, .library, width: 960, height: 690)

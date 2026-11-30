@@ -1,4 +1,5 @@
 import Foundation
+import XCTest
 @testable import DockGrove
 
 @MainActor func runAppIndexTests() throws {
@@ -74,7 +75,7 @@ import Foundation
     precondition(store.load().isEmpty && store.seedAliases() == ["alpha": ["first"]])
     store.save(learned.records)
     precondition(store.load() == learned.records)
-    store.saveLater(index.records); precondition(store.load() == index.records)
+    store.save(index.records)
 
     let apps = root.appendingPathComponent("Apps")
     for name in ["Beta", "Alpha"] { try FileManager.default.createDirectory(at: apps.appendingPathComponent(name + ".app"), withIntermediateDirectories: true) }
@@ -84,4 +85,166 @@ import Foundation
     let second = Toolkit.applicationRecords([apps.path], cached: edited, seeds: store.seedAliases()).filter { $0.path.hasPrefix(apps.standardizedFileURL.path) }
     precondition(second.map(\.name) == ["Beta", "Cached Alpha"] && second[1].aliases == ["mine"] && second[1].lookups == ["al": 1])
     print("PASS: YAML app index lookups by path/bundle/name/alias, learned search ranking and cap, YAML round-trip and hand-edited files, seed aliases, incremental rescan")
+}
+
+@MainActor final class AppIndexPersistenceTests: XCTestCase {
+    func testExternalAliasEditsAndLaunchesFromTwoDocksSurviveRefreshAndRestart() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let apps = root.appendingPathComponent("Apps")
+        let url = root.appendingPathComponent("AppIndex.yml")
+        try FileManager.default.createDirectory(at: apps.appendingPathComponent("Postal.app"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func dock() -> Toolkit {
+            let kit = Toolkit(store: defaults)
+            kit.applicationRoots = [apps.path]
+            kit.appIndexStore = AppIndexStore(url: url, seedURL: nil)
+            return kit
+        }
+        func refresh(_ kit: Toolkit) async throws {
+            kit.scanApplications(force: true)
+            let deadline = ContinuousClock.now + .seconds(8)
+            while kit.scanningApps && .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertFalse(kit.scanningApps)
+        }
+        let first = dock(), second = dock()
+        try await refresh(first)
+        try await refresh(second)
+        let app = try XCTUnwrap(first.appIndex.apps(named: "Postal").first)
+        func editAliases(_ aliases: [String]) throws {
+            var manual = first.appIndexStore.load()
+            let index = try XCTUnwrap(manual.firstIndex { $0.path == app.id })
+            manual[index].aliases = aliases
+            try Data(AppIndexYAML.encode(manual).utf8).write(to: url, options: .atomic)
+        }
+        try editAliases(["post office"])
+        try await refresh(first)
+        XCTAssertEqual(first.appIndex.apps(named: "post office"), [app])
+        try editAliases(["mailroom"])
+        first.recordLaunch(app, query: "Shared")
+        first.recordLaunch(app, query: "alpha")
+        second.recordLaunch(app, query: " shared ")
+        second.recordLaunch(app, query: "beta")
+        let saved = try XCTUnwrap(second.appIndexStore.load().first { $0.path == app.id })
+        XCTAssertEqual(saved.aliases, ["mailroom"])
+        XCTAssertEqual(saved.lookups, ["shared": 2, "alpha": 1, "beta": 1])
+        try await refresh(first)
+        XCTAssertEqual(first.appIndex.apps(named: "mailroom"), [app])
+        XCTAssertTrue(first.appIndex.apps(named: "post office").isEmpty)
+
+        try editAliases([])
+        second.recordLaunch(app, query: "beta")
+        let restarted = dock()
+        try await refresh(restarted)
+        let latest = try XCTUnwrap(restarted.appIndex.record(atPath: app.id))
+        XCTAssertEqual(latest.aliases, [])
+        XCTAssertEqual(latest.lookups, ["shared": 2, "alpha": 1, "beta": 2])
+        XCTAssertEqual(restarted.appIndex.search("alpha"), [app])
+        XCTAssertTrue(restarted.appIndex.search("mailroom").isEmpty)
+    }
+
+    func testScanReconcilesWithLatestLearningAndKeepsDistinctAppPaths() throws {
+        let store = AppIndexStore(url: nil, seedURL: nil)
+        let upper = AppSearchIndex.Record(path: "/Apps/Tool.app", name: "Studio", aliases: ["design"])
+        let lower = AppSearchIndex.Record(path: "/Apps/tool.app", name: "Audio", aliases: ["mix"])
+        let index = AppSearchIndex([upper, lower])
+        XCTAssertEqual(index.record(atPath: upper.path), upper)
+        XCTAssertEqual(index.record(atPath: lower.path), lower)
+        XCTAssertNil(index.record(atPath: "/Apps/TOOL.app"))
+        let app = try XCTUnwrap(index.app(atPath: upper.path))
+        let ranked = try XCTUnwrap(index.recordingLaunch(of: app, query: "work"))
+        XCTAssertEqual(ranked.records[0].lookups, ["work": 1])
+        XCTAssertEqual(ranked.records[1].lookups, [:])
+        store.recordLaunch(of: upper, query: " ")
+        XCTAssertTrue(store.load().isEmpty)
+        store.recordLaunch(of: upper, query: "work")
+        let staleScan = [upper, lower]
+        var latest = try XCTUnwrap(store.load().first)
+        latest.aliases = ["draw"]
+        latest.lookups["work"] = .max
+        store.save([latest])
+        store.recordLaunch(of: upper, query: "work")
+        let committed = store.reconcile(staleScan)
+        XCTAssertEqual(committed, [latest, lower])
+        XCTAssertEqual(store.load(), committed)
+    }
+
+    func testUnreadableCatalogIsPreservedWhileInstalledAppsRemainAvailable() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".yml")
+        let original = Data([0x80, 0x81, 0xC0])
+        try original.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = AppIndexStore(url: file)
+        let app = AppSearchIndex.Record(path: "/Apps/Postal.app", name: "Postal")
+        XCTAssertTrue(store.load().isEmpty)
+        store.recordLaunch(of: app, query: "mail")
+        XCTAssertEqual(store.reconcile([app]), [app])
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+
+    func testVendorFoldersDiscoverAppsOnceAndKeepOldLinkedPinsAndSearchHistory() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let apps = root.appendingPathComponent("Applications")
+        let vendor = apps.appendingPathComponent("Design Tools/Acme")
+        let studio = vendor.appendingPathComponent("Studio.app")
+        let shortcut = apps.appendingPathComponent("Painter.app")
+        let external = root.appendingPathComponent("External/Lab.app")
+        let externalLink = apps.appendingPathComponent("My Lab.app")
+        defer { try? files.removeItem(at: root) }
+        for url in [studio.appendingPathComponent("Contents/Helpers/Invisible.app"), external,
+                    apps.appendingPathComponent("Suite.localized/Notes.app"),
+                    apps.appendingPathComponent("Vendor.bundle/Contents/Private.app"),
+                    apps.appendingPathComponent(".hidden/Secret.app")] {
+            try files.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+        try files.createSymbolicLink(at: shortcut, withDestinationURL: studio)
+        try files.createSymbolicLink(at: externalLink, withDestinationURL: external)
+        try files.createSymbolicLink(at: vendor.appendingPathComponent("Loop"), withDestinationURL: apps)
+        try Data("file".utf8).write(to: apps.appendingPathComponent("Fake.app"))
+        let found = Toolkit.applicationRecords([apps.path, vendor.path]).filter { $0.path.hasPrefix(apps.path) }
+        XCTAssertEqual(found.map(\.name), ["My Lab", "Notes", "Studio"])
+        var original = try XCTUnwrap(found.first { $0.name == "Studio" })
+        XCTAssertEqual(original.linkedPaths, [shortcut.path])
+
+        let store = AppIndexStore(url: root.appendingPathComponent("AppIndex.yml"))
+        original.linkedPaths = []
+        original.aliases = ["draw"]
+        original.lookups = ["art": 2]
+        let oldLink = AppSearchIndex.Record(path: shortcut.path, name: "Painter", aliases: ["paint"], lookups: ["art": 3, "canvas": 1])
+        store.save([original, oldLink])
+        _ = store.reconcile(found)
+        store.recordLaunch(of: oldLink, query: "art") // A different dock still holds the old link.
+        let index = AppSearchIndex(store.reconcile(found))
+        let primary = try XCTUnwrap(index.record(atPath: studio.path))
+        XCTAssertEqual(primary.lookups, ["art": 6, "canvas": 1])
+        XCTAssertEqual(primary.aliases, ["draw", "paint"])
+        XCTAssertEqual(index.search("Painter").map(\.id), [studio.path])
+        XCTAssertEqual(index.search("paint").map(\.id), [studio.path])
+        let pinnedLink = DockApp(url: shortcut)
+        XCTAssertEqual(index.search("Studio", includingPins: [pinnedLink]), [pinnedLink])
+        XCTAssertEqual(index.search("Studio", includingPins: [pinnedLink], availableOnly: false), [pinnedLink])
+        XCTAssertEqual(index.search("", includingPins: [pinnedLink, DockApp(url: studio)]).filter { $0.id == shortcut.path || $0.id == studio.path }.count, 2)
+        XCTAssertEqual(index.record(atPath: shortcut.path), primary)
+        XCTAssertEqual(AppIndexYAML.decode(AppIndexYAML.encode(index.records)), index.records)
+
+        // The real bundle moves outside Applications, but the user's installed link survives.
+        let moved = root.appendingPathComponent("External/Studio.app")
+        try files.moveItem(at: studio, to: moved)
+        try files.removeItem(at: shortcut)
+        try files.createSymbolicLink(at: shortcut, withDestinationURL: moved)
+        let rescanned = Toolkit.applicationRecords([apps.path], cached: index.records)
+        store.recordLaunch(of: primary, query: "edit")
+        let afterMove = AppSearchIndex(store.reconcile(rescanned))
+        let relocated = try XCTUnwrap(afterMove.record(atPath: shortcut.path))
+        XCTAssertEqual(relocated.path, shortcut.path)
+        XCTAssertEqual(relocated.aliases, ["draw", "paint"])
+        XCTAssertEqual(relocated.lookups, ["art": 6, "canvas": 1, "edit": 1])
+        store.recordLaunch(of: primary, query: "edit") // A stale chooser selects the surviving link.
+        let refreshed = AppSearchIndex(store.load())
+        XCTAssertNil(refreshed.record(atPath: studio.path))
+        XCTAssertEqual(refreshed.record(atPath: shortcut.path)?.lookups["edit"], 2)
+    }
 }

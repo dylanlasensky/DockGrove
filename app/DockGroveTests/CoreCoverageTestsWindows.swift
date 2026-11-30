@@ -1026,6 +1026,125 @@ private func winWakeAccessibility() async {
         XCTAssertEqual(dismissed, beforeSubmit + 1, "Return with no results must not activate another app")
     }
 
+    private func sendOverviewKey(_ code: UInt16, _ characters: String, in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+        window.sendEvent(event)
+    }
+    private func descendant<T: NSView>(_ type: T.Type, in view: NSView, matching predicate: (T) -> Bool = { _ in true }) -> T? {
+        if let match = view as? T, predicate(match) { return match }
+        for child in view.subviews {
+            if let match = descendant(type, in: child, matching: predicate) { return match }
+        }
+        return nil
+    }
+
+    func testWindowOverviewArrowSelectionRestoresTheChosenSearchResult() async throws {
+        let owner = WindowOwnerFixture()
+        fake.apps = [owner]
+        let elements = (1...15).map { winElement(pid_t(77400 + $0)) }
+        fake.put(winElement(owner.processIdentifier), kAXWindowsAttribute, Array(elements.reversed()) as CFArray)
+        for (index, element) in elements.enumerated() {
+            fake.put(element, kAXSubroleAttribute, kAXStandardWindowSubrole as CFString)
+            fake.put(element, kAXTitleAttribute, "Document \(index + 1)" as CFString)
+            fake.put(element, kAXMinimizedAttribute, kCFBooleanTrue)
+        }
+        let manager = WindowManager()
+        let previous = DockSystemEffect.handler
+        DockSystemEffect.handler = { if case .present(let window) = $0 { window.makeKeyAndOrderFront(nil) } }
+        defer { manager.overviewWindow?.close(); DockSystemEffect.handler = previous }
+        manager.showOverview(visibleFrame: CGRect(x: 40, y: 40, width: 640, height: 480))
+        let window = try XCTUnwrap(manager.overviewWindow)
+        await winWait { manager.windows.count == elements.count && window.firstResponder is NSTextView }
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        editor.insertText("Document", replacementRange: editor.selectedRange())
+        await winSettle()
+        // Keep typing in the search field while moving through the same order as the grid.
+        for _ in 0..<10 { sendOverviewKey(125, "\u{f701}", in: window) }
+        sendOverviewKey(126, "\u{f700}", in: window)
+        await winSettle()
+        let scroll = try XCTUnwrap(descendant(NSScrollView.self, in: try XCTUnwrap(window.contentView)))
+        XCTAssertGreaterThan(scroll.contentView.bounds.minY, 0, "The chosen card scrolls into view")
+        XCTAssertTrue(window.firstResponder === editor)
+        XCTAssertEqual(editor.string, "Document")
+        XCTAssertEqual(fake.activations, 0)
+        // A closed result may reappear after a background refresh. It should not steal
+        // the selection back when the user has already seen the highlight move away.
+        let disappearing = try XCTUnwrap(manager.windows.first(where: { $0.menuTitle == "Document 10" }))
+        manager.windows.removeAll { $0.id == disappearing.id }
+        await winSettle()
+        manager.windows.append(disappearing)
+        await winSettle()
+        for _ in 0..<9 { sendOverviewKey(125, "\u{f701}", in: window) }
+        sendOverviewKey(36, "\r", in: window)
+        await winWait { manager.overviewWindow == nil }
+        XCTAssertNil(manager.overviewWindow, "Return should restore the selection and dismiss the overview")
+        XCTAssertEqual(fake.get(elements[9], kAXMinimizedAttribute) as? Bool, false, "Return must restore Document 10")
+        XCTAssertEqual(fake.get(elements[0], kAXMinimizedAttribute) as? Bool, true, "The first alphabetical match must stay minimized")
+    }
+
+    func testWindowOverviewKeepsWindowSearchEditingAndFiltersNativeWithReducedMotion() async throws {
+        let owner = WindowOwnerFixture()
+        fake.apps = [owner]
+        let ids = [winElement(77501), winElement(77502), winElement(77503)]
+        fake.put(winElement(owner.processIdentifier), kAXWindowsAttribute, ids as CFArray)
+        for (index, element) in ids.enumerated() {
+            fake.put(element, kAXSubroleAttribute, kAXStandardWindowSubrole as CFString)
+            fake.put(element, kAXTitleAttribute, "Document \(index + 1)" as CFString)
+            fake.put(element, kAXMinimizedAttribute, index == 0 ? kCFBooleanFalse : kCFBooleanTrue)
+        }
+        let manager = WindowManager()
+        let previous = DockSystemEffect.handler
+        DockSystemEffect.handler = { if case .present(let window) = $0 { window.makeKeyAndOrderFront(nil) } }
+        defer { manager.overviewWindow?.close(); DockSystemEffect.handler = previous }
+        manager.showOverview()
+        let window = try XCTUnwrap(manager.overviewWindow)
+        let original = try XCTUnwrap(window.contentView as? NSHostingView<WindowShelfView>)
+        let host = NSHostingView(rootView: original.rootView.transformEnvironment(\.self) { $0._accessibilityReduceMotion = true })
+        let harness = DockHarness(view: host, size: original.frame.size, window: window)
+        await winWait { manager.windows.count == 3 }
+        let field = try XCTUnwrap(descendant(NSTextField.self, in: host) { $0.placeholderString == "Search apps or window titles" })
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("Doc", replacementRange: editor.selectedRange())
+        await winSettle()
+        // Switch from the third match to Minimized. The first new match is Document 2.
+        sendOverviewKey(125, "\u{f701}", in: window)
+        sendOverviewKey(125, "\u{f701}", in: window)
+        let open = try XCTUnwrap(manager.windows.first { $0.menuTitle == "Document 1" }).title + ", open. Restore window"
+        XCTAssertTrue(harness.has(open), "Document 1 is initially visible")
+        harness.press("Minimized")
+        XCTAssertFalse(harness.has(open), "The Open card should disappear when the Minimized segment is pressed")
+        let filter = try XCTUnwrap(descendant(NSSegmentedControl.self, in: host))
+        XCTAssertEqual(filter.label(forSegment: filter.selectedSegment), "Minimized")
+        XCTAssertTrue(window.makeFirstResponder(field))
+        editor.setMarkedText("Doc", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: 0, length: 3))
+        XCTAssertTrue(editor.hasMarkedText())
+        sendOverviewKey(125, "\u{f701}", in: window)
+        editor.unmarkText()
+        sendOverviewKey(125, "\u{f701}", in: window, modifiers: .shift)
+        sendOverviewKey(36, "\r", in: window)
+        await winWait { manager.overviewWindow == nil }
+        XCTAssertEqual(fake.get(ids[1], kAXMinimizedAttribute) as? Bool, false, "Expected Document 2, selected \(manager.selected?.menuTitle ?? "none")")
+        XCTAssertEqual(fake.get(ids[2], kAXMinimizedAttribute) as? Bool, true, "IME and modified arrows must not move the selected result")
+
+        manager.showOverview()
+        let second = try XCTUnwrap(manager.overviewWindow)
+        await winWait { second.firstResponder is NSTextView }
+        let search = try XCTUnwrap(second.firstResponder as? NSTextView)
+        search.insertText("Absent title", replacementRange: search.selectedRange())
+        await winSettle()
+        sendOverviewKey(125, "\u{f701}", in: second)
+        sendOverviewKey(36, "\r", in: second)
+        await winSettle()
+        XCTAssertNotNil(manager.overviewWindow)
+        XCTAssertEqual(fake.activations, 1, "An empty result has no action")
+        sendOverviewKey(53, "\u{1b}", in: second)
+        await winWait { manager.overviewWindow == nil }
+        XCTAssertNil(manager.overviewWindow, "Escape dismisses the overview")
+    }
+
     func testWindowOverviewGroupsAndSortsTitles() throws {
         var a = try managed(74901, frame: nil), b = try managed(74902, frame: nil)
         a = ManagedWindow(id: a.id, owner: a.owner, element: a.element, title: WindowManager.windowTitle(app: a.owner.localizedName, window: "Window 12", fallback: ""))
@@ -1039,6 +1158,17 @@ private func winWakeAccessibility() async {
         XCTAssertEqual(multiple.count, 2)
         XCTAssertEqual(multiple.map(\.name), multiple.map(\.name).sorted { $0.localizedStandardCompare($1) == .orderedAscending })
         XCTAssertEqual(multiple.first { $0.id == a.owner.processIdentifier }?.windows.map(\.id), [b.id, a.id])
+
+        let left = WindowOwnerFixture(), right = WindowOwnerFixture()
+        left.fixturePID = 77801; right.fixturePID = 77802
+        let first = ManagedWindow(id: "a", owner: left, element: winElement(77803), title: "Untitled")
+        let second = ManagedWindow(id: "b", owner: left, element: winElement(77804), title: "Untitled")
+        let third = ManagedWindow(id: "c", owner: right, element: winElement(77805), title: "Untitled")
+        for input in [[third, second, first], [first, second, third]] {
+            let stable = WindowShelfGroup.make(from: input)
+            XCTAssertEqual(stable.map(\.id), [left.fixturePID, right.fixturePID])
+            XCTAssertEqual(stable.flatMap { $0.windows.map(\.id) }, ["a", "b", "c"], "Return should keep the same first result when AX enumeration order changes")
+        }
     }
 
     func testWindowOverviewRefreshOnlyWhileVisible() async throws {

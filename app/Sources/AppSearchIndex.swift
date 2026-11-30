@@ -15,6 +15,28 @@ struct AppSearchIndex {
         var aliases: [String] = []
         /// Folded query → number of launches that followed it.
         var lookups: [String: Int] = [:]
+        /// Other installed links that open this same bundle.
+        var linkedPaths: [String] = []
+
+        fileprivate var searchNames: [String] {
+            aliases + linkedPaths.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent }
+        }
+
+        mutating func learn(_ term: String) {
+            let count = lookups[term, default: 0]
+            lookups[term] = count == .max ? count : count + 1
+            trimLookups(keeping: term)
+        }
+
+        fileprivate mutating func trimLookups(keeping term: String? = nil) {
+            let excess = lookups.count - AppSearchIndex.maxLookupsPerApp
+            if excess > 0 {
+                let weakest = lookups.filter { $0.key != term }.sorted {
+                    $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value
+                }
+                for lookup in weakest.prefix(excess) { lookups.removeValue(forKey: lookup.key) }
+            }
+        }
     }
 
     static let maxLookupsPerApp = 40
@@ -28,6 +50,7 @@ struct AppSearchIndex {
     private let foldedPaths: [String]
     private let foldedAliases: [[String]]
     private var byPath: [String: Int] = [:]
+    private var byFoldedPath: [String: [Int]] = [:]
     private var byBundle: [String: Int] = [:]
     private var byTerm: [String: [Int]] = [:]
     private var abbreviations: [String: [Int]] = [:]
@@ -52,9 +75,13 @@ struct AppSearchIndex {
         apps = records.map { DockApp(url: URL(fileURLWithPath: $0.path)) }
         foldedNames = records.map { Self.fold($0.name) }
         foldedPaths = records.map { Self.fold($0.path) }
-        foldedAliases = records.map { $0.aliases.map(Self.fold).filter { !$0.isEmpty } }
+        foldedAliases = records.map { $0.searchNames.map(Self.fold).filter { !$0.isEmpty } }
         for (index, record) in records.enumerated() {
-            byPath[foldedPaths[index]] = index
+            for path in [record.path] + record.linkedPaths {
+                if path == record.path || byPath[path] == nil { byPath[path] = index }
+                let folded = Self.fold(path)
+                if byFoldedPath[folded]?.last != index { byFoldedPath[folded, default: []].append(index) }
+            }
             if let bundle = record.bundleIdentifier { byBundle[Self.fold(bundle)] = index }
             let terms = Set([foldedNames[index]] + foldedAliases[index])
             for term in terms { byTerm[term, default: []].append(index) }
@@ -67,8 +94,13 @@ struct AppSearchIndex {
 
     var count: Int { records.count }
     func name(of app: DockApp) -> String { record(atPath: app.id)?.name ?? app.name }
-    func record(atPath path: String) -> Record? { byPath[Self.fold(path)].map { records[$0] } }
-    func app(atPath path: String) -> DockApp? { byPath[Self.fold(path)].map { apps[$0] } }
+    private func index(atPath path: String) -> Int? {
+        if let exact = byPath[path] { return exact }
+        guard let matches = byFoldedPath[Self.fold(path)], matches.count == 1 else { return nil }
+        return matches[0]
+    }
+    func record(atPath path: String) -> Record? { index(atPath: path).map { records[$0] } }
+    func app(atPath path: String) -> DockApp? { index(atPath: path).map { apps[$0] } }
     func app(bundleIdentifier: String) -> DockApp? { byBundle[Self.fold(bundleIdentifier)].map { apps[$0] } }
     /// Apps whose name or any alias equals `term`.
     func apps(named term: String) -> [DockApp] { (byTerm[Self.fold(term)] ?? []).map { apps[$0] } }
@@ -78,11 +110,20 @@ struct AppSearchIndex {
     /// can also include a disconnected drive's pins so the user can remove them.
     func search(_ query: String, includePaths: Bool = false, includingPins pins: [DockApp] = [], availableOnly: Bool = true) -> [DockApp] {
         let folded = Self.fold(query)
-        let external = pins.filter { pin in app(atPath: pin.id) == nil && (!availableOnly || pin.isAvailable) }
-        guard !folded.isEmpty else { return apps + external }
+        var displayed = apps
+        var represented = Set<Int>()
+        var external: [DockApp] = []
+        for pin in pins {
+            let path = pin.id
+            if let index = index(atPath: path), represented.insert(index).inserted {
+                // Show the user's actual pin so the Library can remove it even when it is a link.
+                if records[index].path != path { displayed[index] = pin }
+            } else if !availableOnly || pin.isAvailable { external.append(pin) }
+        }
+        guard !folded.isEmpty else { return displayed + external }
         let compact = Self.compact(folded)
         var seen = Set<Int>(), ranked: [DockApp] = []
-        func take(_ index: Int) { if seen.insert(index).inserted { ranked.append(apps[index]) } }
+        func take(_ index: Int) { if seen.insert(index).inserted { ranked.append(displayed[index]) } }
         (learned[folded] ?? []).forEach { take($0.index) }
         (byTerm[folded] ?? []).forEach(take)
         if compact != folded { (byTerm[compact] ?? []).forEach(take) }
@@ -99,23 +140,21 @@ struct AppSearchIndex {
         for index in records.indices where !seen.contains(index) {
             let terms = [foldedNames[index]] + foldedAliases[index]
             if terms.contains(where: { $0.hasPrefix(folded) }) { take(index) }
-            else if terms.contains(where: { $0.contains(folded) }) || (includePaths && foldedPaths[index].contains(folded)) { others.append(apps[index]) }
+            else if terms.contains(where: { $0.contains(folded) }) || (includePaths && foldedPaths[index].contains(folded)) { others.append(displayed[index]) }
         }
         return ranked + pinnedPrefixes + others + pinnedSubstrings
     }
 
     /// The catalog after `app` was opened from a search for `query`, or nil when nothing should be learned.
     func recordingLaunch(of app: DockApp, query: String) -> AppSearchIndex? {
-        let folded = String(Self.fold(query).prefix(40))
-        guard !folded.isEmpty, let index = byPath[Self.fold(app.id)] else { return nil }
+        let term = Self.learnedTerm(for: query)
+        guard !term.isEmpty, let index = index(atPath: app.id) else { return nil }
         var updated = records
-        updated[index].lookups[folded, default: 0] += 1
-        if updated[index].lookups.count > Self.maxLookupsPerApp,
-           let weakest = updated[index].lookups.filter({ $0.key != folded }).min(by: { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value })?.key {
-            updated[index].lookups.removeValue(forKey: weakest)
-        }
+        updated[index].learn(term)
         return AppSearchIndex(updated)
     }
+
+    static func learnedTerm(for query: String) -> String { String(fold(query).prefix(40)) }
 }
 
 /// Reads and writes the small YAML subset used by `AppIndex.yml` and the bundled `AppAliases.yml`.
@@ -130,6 +169,7 @@ enum AppIndexYAML {
             if let bundle = record.bundleIdentifier { lines.append("    bundle: " + quote(bundle)) }
             if let modified = record.modified { lines.append("    modified: \(modified.timeIntervalSince1970)") }
             lines.append("    aliases: [" + record.aliases.map(quote).joined(separator: ", ") + "]")
+            if !record.linkedPaths.isEmpty { lines.append("    links: [" + record.linkedPaths.map(quote).joined(separator: ", ") + "]") }
             if record.lookups.isEmpty { lines.append("    lookups: {}") }
             else {
                 lines.append("    lookups:")
@@ -171,6 +211,7 @@ enum AppIndexYAML {
             case "bundle": current?.bundleIdentifier = scalar(value)
             case "modified": current?.modified = Double(value).map(Date.init(timeIntervalSince1970:))
             case "aliases": current?.aliases = list(value)
+            case "links": current?.linkedPaths = list(value)
             case "lookups": inLookups = value.isEmpty
             default: break
             }
@@ -231,7 +272,7 @@ final class AppIndexStore: @unchecked Sendable {
     static let shared = AppIndexStore(url: TestEnvironment.isXCTest ? nil : BrandStorage.supportDirectory.appendingPathComponent("AppIndex.yml"))
     private let url: URL?
     private let seedURL: URL?
-    private let queue = DispatchQueue(label: "DockGrove.AppIndexStore")
+    private static let queue = DispatchQueue(label: "DockGrove.AppIndexStore", qos: .utility)
     private var memory = ""
 
     /// Pass `nil` to keep the file in memory, for tests.
@@ -240,14 +281,81 @@ final class AppIndexStore: @unchecked Sendable {
     }
 
     func load() -> [AppSearchIndex.Record] {
-        queue.sync {
-            let text = url.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? memory
-            return AppIndexYAML.decode(text).filter { !$0.path.isEmpty && !$0.name.isEmpty }
+        Self.queue.sync { read() ?? [] }
+    }
+
+    /// A new catalog starts empty. An existing file that can't be read must survive until its
+    /// owner can reopen it; a launch should never replace it with a partial catalog.
+    private func read() -> [AppSearchIndex.Record]? {
+        let text: String
+        if let url {
+            do {
+                text = try String(contentsOf: url, encoding: .utf8)
+            } catch CocoaError.fileReadNoSuchFile {
+                return []
+            } catch {
+                return nil
+            }
+        } else { text = memory }
+        return AppIndexYAML.decode(text).filter { !$0.path.isEmpty && !$0.name.isEmpty }
+    }
+
+    func save(_ records: [AppSearchIndex.Record]) { Self.queue.sync { write(records) } }
+
+    /// A scan owns the installed paths and bundle metadata. The user and all docks share the
+    /// aliases and usage counts in the file, which may have changed since the scan began.
+    func reconcile(_ scanned: [AppSearchIndex.Record]) -> [AppSearchIndex.Record] {
+        Self.queue.sync {
+            guard let latest = read() else { return scanned }
+            var byPath: [String: AppSearchIndex.Record] = [:]
+            for record in latest {
+                byPath[record.path] = record
+                for link in record.linkedPaths where byPath[link] == nil { byPath[link] = record }
+            }
+            let records = scanned.map { found in
+                // Older catalogs could index an application and its symbolic link separately.
+                // Fold those actual saved histories together once when the paths are consolidated.
+                var seen = Set<String>()
+                let saved = ([found.path] + found.linkedPaths).compactMap { byPath[$0] }.filter { seen.insert($0.path).inserted }
+                guard let first = saved.first else { return found }
+                var merged = found
+                merged.aliases = first.aliases
+                merged.lookups = first.lookups
+                for other in saved.dropFirst() {
+                    for alias in other.aliases where !merged.aliases.contains(alias) { merged.aliases.append(alias) }
+                    for (term, count) in other.lookups {
+                        let old = merged.lookups[term, default: 0]
+                        merged.lookups[term] = count > Int.max - old ? .max : old + count
+                    }
+                }
+                if saved.count > 1 { merged.trimLookups() }
+                return merged
+            }
+            if records != latest { write(records) }
+            return records
         }
     }
 
-    func save(_ records: [AppSearchIndex.Record]) { queue.sync { write(records) } }
-    func saveLater(_ records: [AppSearchIndex.Record]) { queue.async { self.write(records) } }
+    /// Persist one selection against the latest file, preserving changes made by other docks or
+    /// a text editor. The caller can immediately rank the selection in its in-memory catalog.
+    func recordLaunch(of app: AppSearchIndex.Record, query: String) {
+        let term = AppSearchIndex.learnedTerm(for: query)
+        guard !term.isEmpty else { return }
+        Self.queue.async {
+            guard var records = self.read() else { return }
+            let index = records.firstIndex { $0.path == app.path } ?? records.firstIndex { saved in
+                saved.linkedPaths.contains(app.path) || app.linkedPaths.contains(saved.path)
+            }
+            if let index {
+                records[index].learn(term)
+            } else {
+                var added = app
+                added.learn(term)
+                records.append(added)
+            }
+            self.write(records)
+        }
+    }
 
     /// Starter aliases from the bundled seed, keyed by folded bundle identifier and folded name.
     func seedAliases() -> [String: [String]] {
