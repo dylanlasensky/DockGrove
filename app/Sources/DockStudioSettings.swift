@@ -162,10 +162,18 @@ struct SettingsView<Store: PurchaseStore>: View {
     }
 
     private func goToSetting(_ task: StudioSettingsTask) {
-        navigate(to: task.section, library: task.library)
-        appearancePane = task.appearance
-        showLayoutEditor = task.arrange
-        behaviorAnchor = task.anchor
+        findingSetting = false
+        switch task.command {
+        case .renameCompanion:
+            model.showCompanionPlayroom(editName: true)
+        case .showWindows:
+            model.toolkit.windows.showOverview()
+        case nil:
+            navigate(to: task.section, library: task.library)
+            appearancePane = task.appearance
+            showLayoutEditor = task.arrange
+            behaviorAnchor = task.anchor
+        }
     }
 
     @ViewBuilder private var sectionContent: some View {
@@ -237,13 +245,31 @@ struct StudioSettingsTask: Identifiable {
     var arrange = false
     var anchor: BehaviorAnchor?
     var primaryOnly = false
+    enum Command { case renameCompanion, showWindows }
+    var command: Command?
     var id: String { title }
+    var icon: String {
+        switch command {
+        case .renameCompanion: "pawprint"
+        case .showWindows: "macwindow.on.rectangle"
+        case nil: section.icon
+        }
+    }
+    func destination(storeKit: Bool) -> String {
+        switch command {
+        case .renameCompanion: "Playroom"
+        case .showWindows: "Window overview"
+        case nil: section.title(storeKit: storeKit)
+        }
+    }
 
     static let all = [
         Self(title: "Size & position", section: .appearance, keywords: "resize dock height width length fit icon size edge floating alignment position", appearance: .position),
         Self(title: "Theme & color", section: .appearance, keywords: "light dark mode appearance automatic accent colours colors glass graphite pearl palette"),
         Self(title: "Choose apps", section: .library, keywords: "add pin unpin remove installed applications bulk favorites favourites manage", library: .apps),
         Self(title: "Arrange Dock items", section: .library, keywords: "reorder move rearrange drag remove tile order undo layout", arrange: true),
+        Self(title: "Rename companion", section: .library, keywords: "edit pet name nickname animal playroom cream black white tuxedo orange cat kitten golden retriever dog fox dragon rabbit cow husky", command: .renameCompanion),
+        Self(title: "Open and minimized windows", section: .library, keywords: "show all overview switch between restore find minimised running app windows", command: .showWindows),
         Self(title: "Saved layouts", section: .layouts, keywords: "save switch restore undo import export backup layout profiles"),
         Self(title: "Widget shapes", section: .appearance, keywords: "square round circle pill rich cards album art colors style", appearance: .widgets),
         Self(title: "Notch", section: .appearance, keywords: "shelf camera top of screen hover tray", appearance: .notch, primaryOnly: true),
@@ -254,13 +280,23 @@ struct StudioSettingsTask: Identifiable {
         Self(title: "License & access", section: .purchases, keywords: "activate activation purchase paid purchases restore upgrade unlock license licence")
     ]
 
-    static func matches(_ query: String, primary: Bool, activated: Bool) -> [Self] {
+    static func matches(_ query: String, primary: Bool, activated: Bool, companionAccess: Bool = true) -> [Self] {
         let words = AppSearchIndex.fold(query).split { !$0.isLetter && !$0.isNumber }
-        let filler: Set<Substring> = ["a", "an", "change", "do", "dock", "dockgrove", "how", "i", "in", "my", "of", "on", "set", "the", "to", "turn"]
+        let filler: Set<Substring> = ["a", "an", "can", "change", "do", "dock", "dockgrove", "how", "i", "in", "my", "of", "on", "set", "the", "to", "turn"]
         let terms = words.filter { !filler.contains($0) }
+        let naming = terms.contains { ["rename", "name", "nickname"].contains($0) }
+        let arranging = terms.contains { ["move", "reorder", "rearrange", "arrange", "sort", "order", "drag"].contains($0) }
+        let windows = terms.contains { ["window", "windows"].contains($0) }
+        let overview = terms.contains { ["open", "show", "overview", "switch", "restore", "minimized", "minimised", "find"].contains($0) }
         return all.filter { task in
             guard (primary || !task.primaryOnly) && (activated || task.section == .purchases) else { return false }
-            let text = AppSearchIndex.fold(task.title + " " + task.section.rawValue + " " + task.keywords)
+            if task.command == .renameCompanion && (!companionAccess || (!terms.isEmpty && !naming)) { return false }
+            if task.command == .showWindows && !terms.isEmpty && !(windows && overview) { return false }
+            // Plain “apps” and widget names should still lead to their existing search results.
+            let items = task.arrange && arranging ? " widgets apps applications icons pinned positions sort" : ""
+            let text = AppSearchIndex.fold(task.title + " " + task.section.rawValue + " " + task.keywords + items)
+            // “Move an app” and “remove an app” lead to different controls.
+            if terms.contains("move") && !text.split(separator: " ").contains("move") { return false }
             return terms.allSatisfy { text.contains($0) }
         }
     }
@@ -276,7 +312,8 @@ private struct StudioSettingsSearch: View {
 
     var body: some View {
         let activated = access.canUseFeatures(model)
-        let matches = StudioSettingsTask.matches(query, primary: !model.isAdditionalDock, activated: activated)
+        let matches = StudioSettingsTask.matches(query, primary: !model.isAdditionalDock, activated: activated,
+                                                companionAccess: access.canAccess(model, .pet))
         let offersLibrary = activated && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !StudioLibraryWidget.search(query, category: "All").isEmpty
         VStack(alignment: .leading, spacing: 12) {
@@ -297,9 +334,10 @@ private struct StudioSettingsSearch: View {
                     ForEach(matches) { task in
                         Button { choose(task) } label: {
                             HStack {
-                                Label(task.title, systemImage: task.section.icon)
+                                Label(task.title, systemImage: task.icon)
                                 Spacer()
-                                Text(task.section.title(storeKit: access.purchasesEnabled)).font(.caption).foregroundStyle(.secondary)
+                                Text(task.destination(storeKit: access.purchasesEnabled))
+                                    .font(.caption).foregroundStyle(.secondary)
                             }.padding(10).contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityLabel(task.title)
                     }
@@ -311,7 +349,11 @@ private struct StudioSettingsSearch: View {
                     }
                 }
             }
-        }.onAppear { focused = true }
+        }.task {
+            // The search overlay must join the window before it can accept the next keystroke.
+            await Task.yield()
+            if !Task.isCancelled { focused = true }
+        }
     }
 }
 
@@ -726,10 +768,10 @@ struct StudioAppearance: View {
         StudioPanel(title: "Position") {
             TextField("Dock name", text: $model.dockName).textFieldStyle(.roundedBorder)
             StudioNumberControl(title: "Horizontal position", value: $model.alignment, range: 0...1, step: 0.01, scale: 100, unit: "%")
-            Picker("Edge", selection: $kit.edge) {
+            Picker("Edge", selection: model.edgeSelection) {
                 Text("Bottom").tag("Bottom"); Text("Top").tag("Top"); Text("Floating").tag("Floating")
             }.pickerStyle(.segmented).disabled(model.replacingDock)
-            if kit.edge == "Floating" { StudioNumberControl(title: "Vertical position", value: $model.elevation, range: 0...1, step: 0.01, scale: 100, unit: "%") }
+            if model.effectiveEdge == "Floating" { StudioNumberControl(title: "Vertical position", value: $model.elevation, range: 0...1, step: 0.01, scale: 100, unit: "%") }
             Toggle("Automatically hide and show the Dock", isOn: Binding(get: { kit.autoHide }, set: { kit.autoHide = $0; model.visibilityAction?() }))
             Text("Press ⌥⌘D anywhere to turn hiding on or off. While hidden, move the pointer to the screen edge to show the Dock.").font(.caption).foregroundStyle(.secondary)
         }

@@ -1040,6 +1040,53 @@ private func winWakeAccessibility() async {
         return nil
     }
 
+    func testSettingsSearchOpensWindowOverviewAndRestoresTheSelectedWindow() async throws {
+        let model = makeSettingsModel(self)
+        let manager = model.toolkit.windows
+        let settings = SettingsView(model: model, section: .layouts, purchases: SettingsFakePurchaseStore(), terminate: { _ in })
+            .environment(\.studioAccess, .fixed(tier: .plus))
+        let studio = SettingsHarness(settings, width: 960, height: 690, keyWindow: true)
+        let previous = DockSystemEffect.handler
+        DockSystemEffect.handler = { effect in
+            if case .present(let window) = effect {
+                window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+                window.makeKeyAndOrderFront(nil)
+            }
+        }
+        defer { manager.overviewWindow?.close(); studio.close(); DockSystemEffect.handler = previous }
+
+        fake.trusted = false
+        try await studio.submitSettingsSearch("open windows", expecting: "Open and minimized windows")
+        let denied = try XCTUnwrap(manager.overviewWindow)
+        XCTAssertEqual(denied.title, "Your windows")
+        XCTAssertEqual(fake.prompts, 0, "Finding the overview should leave the permission decision to the user")
+        XCTAssertGreaterThan(winPress(try XCTUnwrap(denied.contentView), "Allow Accessibility"), 0)
+        XCTAssertEqual(fake.prompts, 1)
+        denied.close()
+
+        fake.trusted = true
+        let owner = WindowOwnerFixture()
+        fake.apps = [owner]
+        let elements = [winElement(77501), winElement(77502)]
+        fake.put(winElement(owner.processIdentifier), kAXWindowsAttribute, elements as CFArray)
+        for (index, element) in elements.enumerated() {
+            fake.put(element, kAXSubroleAttribute, kAXStandardWindowSubrole as CFString)
+            fake.put(element, kAXTitleAttribute, "Draft \(index + 1)" as CFString)
+            fake.put(element, kAXMinimizedAttribute, kCFBooleanTrue)
+        }
+        try await studio.submitSettingsSearch("minimized windows", expecting: "Open and minimized windows")
+        let overview = try XCTUnwrap(manager.overviewWindow)
+        await winWait { manager.windows.count == 2 && overview.firstResponder is NSTextView }
+        XCTAssertEqual(manager.windows.count, 2)
+        sendOverviewKey(125, "\u{f701}", in: overview)
+        await winSettle()
+        sendOverviewKey(36, "\r", in: overview)
+        await winWait { manager.overviewWindow == nil }
+        XCTAssertNil(manager.overviewWindow)
+        XCTAssertEqual(fake.get(elements[1], kAXMinimizedAttribute) as? Bool, false)
+        XCTAssertEqual(fake.get(elements[0], kAXMinimizedAttribute) as? Bool, true)
+    }
+
     func testWindowOverviewArrowSelectionRestoresTheChosenSearchResult() async throws {
         let owner = WindowOwnerFixture()
         fake.apps = [owner]

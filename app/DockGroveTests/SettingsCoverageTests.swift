@@ -262,12 +262,100 @@ import AppKit
         XCTAssertNotNil(harness.element("Browse for an app"))
     }
 
+    func testFindAndRenameCompanionEntirelyFromTheKeyboard() async throws {
+        let model = makeSettingsModel(self)
+        let view = SettingsView(model: model, section: .layouts, purchases: store, terminate: { _ in })
+            .environment(\.studioAccess, .fixed(tier: .full))
+        let settings = SettingsHarness(view, width: 960, height: 690, keyWindow: true)
+        let present = DockSystemEffect.handler
+        DockSystemEffect.handler = { effect in
+            if case .present(let window) = effect {
+                window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+                window.makeKeyAndOrderFront(nil)
+            }
+        }
+        defer { DockSystemEffect.handler = present; model.companionWindow?.close(); settings.close() }
+
+        func focusedName(in room: NSWindow) async throws -> NSTextView {
+            let deadline = Date().addingTimeInterval(2)
+            while !(room.firstResponder is NSTextView) && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            return try XCTUnwrap(room.firstResponder as? NSTextView, "The name field should accept typing when the playroom opens")
+        }
+        try await settings.submitSettingsSearch("rename my pet", expecting: "Rename companion")
+        let room = try XCTUnwrap(model.companionWindow)
+        let name = try await focusedName(in: room)
+        XCTAssertEqual(name.string, model.toolkit.pet.displayName)
+        XCTAssertEqual(name.selectedRange(), NSRange(location: 0, length: (name.string as NSString).length),
+                       "Typing a replacement should start with the existing name selected")
+        name.insertText("Luna", replacementRange: name.selectedRange())
+        model.toolkit.pet.tick()
+        try await settings.submitSettingsSearch("change cat name", expecting: "Rename companion")
+        XCTAssertTrue(model.companionWindow === room)
+        let existing = try await focusedName(in: room)
+        XCTAssertEqual(existing.string, "Luna", "Returning to the same window should preserve an unfinished draft")
+        room.sendEvent(try settings.key(36, "\r", in: room))
+        settings.settle()
+        XCTAssertEqual(model.toolkit.pet.displayName, "Luna")
+        XCTAssertEqual(Companion(defaults: model.defaults).displayName, "Luna")
+        XCTAssertTrue(model.toolkit.enabled.isEmpty, "Looking up a companion should preserve the Dock layout")
+    }
+
+    func testFindArrangeDockItemsByNamingAppsOrWidgets() async throws {
+        let model = makeSettingsModel(self) { $0.set(["focus", "notes"], forKey: "widgets") }
+        let view = SettingsView(model: model, section: .appearance, purchases: store, terminate: { _ in })
+            .environment(\.studioAccess, .fixed(tier: .full))
+        let studio = SettingsHarness(view, width: 960, height: 690, keyWindow: true)
+        defer { studio.close() }
+        let order = model.studioEntries.map(\.id)
+        try await studio.submitSettingsSearch("move my widgets", expecting: "Arrange Dock items")
+        studio.press("Focus, Dock preview tile")
+        studio.press("Move later")
+        XCTAssertNotEqual(model.studioEntries.map(\.id), order)
+        try await studio.submitSettingsSearch("reorder apps", expecting: "Arrange Dock items")
+        studio.press("Undo layout")
+        XCTAssertEqual(model.studioEntries.map(\.id), order)
+    }
+
     func testFindSettingFiltersUnavailableDestinations() {
+        for query in ["move widgets", "reorder apps", "sort my applications", "move an app"] {
+            XCTAssertEqual(StudioSettingsTask.matches(query, primary: false, activated: true).map(\.title), ["Arrange Dock items"])
+        }
+        for query in ["open windows", "minimized windows", "restore a minimized window", "switch between windows"] {
+            XCTAssertEqual(StudioSettingsTask.matches(query, primary: false, activated: true, companionAccess: false).map(\.title), ["Open and minimized windows"])
+        }
+        for query in ["move widgets", "open windows", "minimized windows"] {
+            XCTAssertTrue(StudioSettingsTask.matches(query, primary: true, activated: false).isEmpty)
+        }
+        for query in ["widgets", "apps", "window", "windows", "restore", "pomodoro"] {
+            let tasks = StudioSettingsTask.matches(query, primary: true, activated: true)
+            XCTAssertFalse(tasks.contains { $0.command == .showWindows || $0.arrange }, query)
+        }
+        XCTAssertEqual(StudioSettingsTask.matches("pin apps", primary: true, activated: true).first?.title, "Choose apps")
+        XCTAssertEqual(StudioSettingsTask.matches("snap windows", primary: true, activated: true).first?.title, "Window snapping")
+        XCTAssertTrue(StudioSettingsTask.matches("rename pet", primary: true, activated: true, companionAccess: false).isEmpty)
+        XCTAssertEqual(StudioSettingsTask.matches("how can I rename my cat", primary: false, activated: true).map(\.title), ["Rename companion"])
+        XCTAssertEqual(StudioSettingsTask.matches("edit tuxedo cat name", primary: true, activated: true).map(\.title), ["Rename companion"])
+        XCTAssertTrue(StudioSettingsTask.matches("pet", primary: true, activated: true).isEmpty, "A generic pet search should still take Return to the widget library")
         XCTAssertEqual(StudioSettingsTask.matches("dark mode", primary: true, activated: true).first?.title, "Theme & color")
         XCTAssertEqual(StudioSettingsTask.matches("log in", primary: true, activated: true).first?.title, "Display & login")
         XCTAssertTrue(StudioSettingsTask.matches("notch", primary: false, activated: true).isEmpty)
         XCTAssertTrue(StudioSettingsTask.matches("snap windows", primary: false, activated: true).isEmpty)
         XCTAssertEqual(StudioSettingsTask.matches("", primary: true, activated: false).map(\.section), [.purchases])
+    }
+
+    func testRenameSearchHonorsCompanionAccessAndPreservesPetWidgetSearch() throws {
+        let model = makeSettingsModel(self)
+        let studio = settings(model, .library, access: .fixed(tier: .plus))
+        defer { studio.close() }
+        studio.press("Find a setting")
+        let search = try XCTUnwrap(studio.textFields().first { $0.placeholderString == "Search settings" })
+        studio.type("rename my pet", into: search, submit: true)
+        XCTAssertNil(studio.element("Rename companion"))
+        XCTAssertNil(model.companionWindow)
+        studio.type("pet", into: search, submit: true)
+        let library = try XCTUnwrap(studio.textFields().first { $0.placeholderString == "Search widgets or tasks" })
+        XCTAssertEqual(library.stringValue, "pet")
+        XCTAssertNil(model.companionWindow)
     }
 
     func testSectionMetadata() {

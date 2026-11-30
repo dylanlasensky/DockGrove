@@ -61,6 +61,13 @@ final class DockPanel: NSPanel {
         if !systemProvidesMenuShortcut, modifiers == .control, event.keyCode == 36 {
             return showFocusedTileMenu()
         }
+        if modifiers == .option && (event.keyCode == 123 || event.keyCode == 124) {
+            if let feedback = keys.reorderSelection(earlier: event.keyCode == 123, in: model) {
+                NSAccessibility.post(element: self, notification: .announcementRequested,
+                                     userInfo: [.announcement: feedback, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+            }
+            return true
+        }
         guard modifiers.isEmpty || (modifiers == .shift && event.keyCode == 48) else { return false }
         switch event.keyCode {
         case 123: keys.move(-1)
@@ -365,12 +372,12 @@ final class DockPanel: NSPanel {
     func layout(_ panel: DockPanel, model: DockModel) {
         guard let screen=model.selectedScreen, let view=panel.contentView else { return }
         view.invalidateIntrinsicContentSize()
-        panel.setFrame(DockGeometry.frame(size:view.fittingSize,screen:screen.frame,visible:screen.visibleFrame,edge:model.replacingDock ? "Bottom" : model.toolkit.edge,alignment:model.alignment,elevation:model.elevation,replacing:model.replacingDock),display:true)
+        panel.setFrame(DockGeometry.frame(size:view.fittingSize,screen:screen.frame,visible:screen.visibleFrame,edge:model.effectiveEdge,alignment:model.alignment,elevation:model.elevation,replacing:model.replacingDock),display:true)
     }
     func usableFrame(_ screen:NSScreen) -> CGRect {
         var rects:[CGRect]=[]
-        if let panel, let model, model.visible && !model.toolkit.autoHide && model.toolkit.edge != "Floating" { rects.append(panel.frame) }
-        for dock in orEmpty(workspace?.docks) where dock.model.visible && !dock.model.toolkit.autoHide && dock.model.toolkit.edge != "Floating" { rects.append(dock.panel.frame) }
+        if let panel, let model, model.visible && !model.toolkit.autoHide && model.effectiveEdge != "Floating" { rects.append(panel.frame) }
+        for dock in orEmpty(workspace?.docks) where dock.model.visible && !dock.model.toolkit.autoHide && dock.model.effectiveEdge != "Floating" { rects.append(dock.panel.frame) }
         let usable=DockGeometry.reserve(screen.visibleFrame,docks:rects)
         return CGRect(x:usable.minX,y:primaryScreenTop()-usable.maxY,width:usable.width,height:usable.height)
     }
@@ -451,7 +458,6 @@ final class DockPanel: NSPanel {
             if !testing { if enabled { try SystemDock.hide() } else { try SystemDock.restore() } }
             model.replacingDock = enabled; model.systemError = nil
             model.defaults.set(enabled, forKey: "replacementEnabled")
-            if enabled { model.toolkit.edge = "Bottom" }
             layoutDock(); checkAutoHide()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.layoutDock() }
         } catch { model.systemError = "Could not change Apple's Dock setting. Your saved original setting is retained for recovery." }

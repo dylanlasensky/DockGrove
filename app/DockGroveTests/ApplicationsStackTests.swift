@@ -37,7 +37,7 @@ import SwiftUI
 
     /// A model whose catalog is `count` fake bundles plus Finder, scanned and ready.
     /// Sample 00-09 declare the Utilities category and 10-19 Games; the rest declare none.
-    private func model(apps count: Int) -> DockModel {
+    private func model(apps count: Int, scan: Bool = true) -> DockModel {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("AppsStack-" + UUID().uuidString)
         folders.append(folder)
         for index in 0..<count {
@@ -56,6 +56,8 @@ import SwiftUI
         model.openApplication = { [unowned self] url, completion in self.launched.append(url); completion(nil) }
         model.fetchUsage = { _ in throw UsageError.service }
         model.toolkit.applicationRoots = [folder.path]
+        model.toolkit.appIndexStore = AppIndexStore(url: nil)
+        guard scan else { return model }
         model.toolkit.scanApplications(force: true)
         let deadline = Date().addingTimeInterval(10)
         while model.toolkit.appIndex.records.filter({ $0.path.hasPrefix(folder.path) }).count < count || model.toolkit.scanningApps, Date() < deadline {
@@ -944,6 +946,148 @@ import SwiftUI
         XCTAssertTrue(StackCalloutShape(arrowOnBottom: false, arrowX: 100).path(in: CGRect(x: 0, y: 0, width: 200, height: 120)).contains(CGPoint(x: 100, y: 4)))
     }
 
+    func testFirstOpenStackShowsDiscoveredAppsWithoutReopeningAndKeepsKeyboardSelection() async throws {
+        let model = model(apps: StackPopoverLayout.fanLimit + 2, scan: false)
+        let kit = model.toolkit
+        let stack = AppsStackPopover.shared
+        var presentations = 0
+        stack.present = { _ in presentations += 1 }
+        func waitForScan() async {
+            let finished = expectation(description: "Application discovery has published the reconciled catalog")
+            let observation = kit.$scanningApps.first(where: { !$0 }).sink { _ in finished.fulfill() }
+            await fulfillment(of: [finished], timeout: 30)
+            observation.cancel()
+            XCTAssertFalse(kit.scanningApps)
+        }
+
+        XCTAssertTrue(kit.appIndex.records.isEmpty)
+        stack.show(model: model, anchor: bottomTile, visible: visible)
+        let panel = try XCTUnwrap(stack.panel)
+        let host = try XCTUnwrap(panel.contentView)
+        await waitForScan()
+        XCTAssertTrue(stack.panel === panel)
+        XCTAssertTrue(panel.contentView === host)
+        XCTAssertEqual(presentations, 1)
+        XCTAssertEqual(stack.style, .grid)
+        XCTAssertNotNil(stack.navigator.names.firstIndex(of: "Sample 00"))
+        XCTAssertTrue(stack.navigator.handleKey(typed("s", code: 1, at: 10)))
+        let originalIndex = try XCTUnwrap(stack.navigator.selection)
+        let selected = stack.apps[originalIndex]
+        XCTAssertEqual(selected.name, "Sample 00")
+        kit.recordLaunch(selected, query: "sample")
+        XCTAssertEqual(stack.navigator.selection, originalIndex, "Search history alone does not move a stack selection")
+
+        let root = URL(fileURLWithPath: try XCTUnwrap(kit.applicationRoots.first))
+        let newApp = root.appendingPathComponent("Aardvark.app")
+        try FileManager.default.createDirectory(at: newApp.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        kit.scanApplications(force: true)
+        await waitForScan()
+        XCTAssertEqual(stack.apps.first, DockApp(url: newApp))
+        let movedIndex = try XCTUnwrap(stack.navigator.selection)
+        XCTAssertGreaterThan(movedIndex, originalIndex)
+        XCTAssertEqual(stack.apps[movedIndex], selected)
+        XCTAssertTrue(stack.navigator.handleKey(typed("a", code: 0, at: 10.1)))
+        XCTAssertEqual(stack.navigator.selection, movedIndex, "An in-flight refresh should preserve the typed prefix")
+        XCTAssertTrue(panel.contentView === host)
+        XCTAssertEqual(presentations, 1)
+        try XCTUnwrap(panel as? AppsStackPopover.Panel).keyDown(with: key(36))
+        XCTAssertEqual(launched, [selected.url])
+        XCTAssertNil(stack.panel)
+
+        let lastContents = stack.apps
+        kit.applications = []
+        XCTAssertEqual(stack.apps, lastContents, "Closing the stack detaches it from later catalog changes")
+    }
+
+    func testRemovedStackSelectionCannotLaunchTheNextAppAtItsOldIndex() throws {
+        let model = model(apps: 3)
+        let root = URL(fileURLWithPath: try XCTUnwrap(model.toolkit.applicationRoots.first))
+        let original = DockApp(url: root.appendingPathComponent("Sample 01.app"))
+        let duplicate = DockApp(url: root.appendingPathComponent("Vendor/Sample 01.app"))
+        try FileManager.default.createDirectory(at: duplicate.url, withIntermediateDirectories: true)
+        model.toolkit.applications.append(duplicate)
+        let stack = AppsStackPopover.shared
+        stack.show(model: model, anchor: bottomTile, visible: visible)
+        let panel = try XCTUnwrap(stack.panel as? AppsStackPopover.Panel)
+        XCTAssertEqual(stack.navigator.names.filter { $0 == "Sample 01" }.count, 2)
+        let index = try XCTUnwrap(stack.apps.firstIndex(of: original))
+        stack.navigator.selection = index
+        model.toolkit.applications.removeAll { $0 == original }
+        XCTAssertFalse(stack.apps.contains(original))
+        XCTAssertTrue(stack.apps.contains(duplicate))
+        XCTAssertNil(stack.navigator.selection)
+        panel.keyDown(with: key(36))
+        XCTAssertTrue(launched.isEmpty)
+        XCTAssertTrue(stack.panel === panel)
+        stack.navigator.move(1)
+        let chosen = try XCTUnwrap(stack.apps.first)
+        panel.keyDown(with: key(36))
+        XCTAssertEqual(launched, [chosen.url])
+    }
+
+    func testFanKeepsNamesAndIconsInsideThePanelAtEitherScreenEdge() throws {
+        let model = model(apps: 20)
+        let root = URL(fileURLWithPath: try XCTUnwrap(model.toolkit.applicationRoots.first))
+        let longName = "Sample 03 Audio Workstation and Session Organizer"
+        let longApp = DockApp(url: root.appendingPathComponent(longName + ".app"))
+        try FileManager.default.createDirectory(at: longApp.url, withIntermediateDirectories: true)
+        model.toolkit.applications.append(longApp)
+        model.applicationsStackStyle = .fan
+        let stack = AppsStackPopover.shared
+        let display = CGRect(x: 0, y: 0, width: 1440, height: 1000)
+        for tileX in [6.0, display.midX - 32, display.maxX - 70] {
+            stack.show(model: model, anchor: CGRect(x: tileX, y: 24, width: 64, height: 64), visible: display)
+            let panel = try XCTUnwrap(stack.panel)
+            let host = try XCTUnwrap(panel.contentView)
+            panel.setFrameOrigin(CGPoint(x: -20000, y: -20000))
+            let harness = DockHarness(view: host, size: panel.frame.size, window: panel)
+            defer { stack.close(); harness.close() }
+
+            XCTAssertEqual(stack.navigator.names.count, StackPopoverLayout.fanLimit)
+            XCTAssertTrue(stack.navigator.names.contains(longName))
+            for name in stack.navigator.names + ["Open in Finder"] {
+                let frame = try XCTUnwrap(harness.frame(name))
+                XCTAssertGreaterThanOrEqual(frame.minX, -1, "\(name) near \(tileX)")
+                XCTAssertLessThanOrEqual(frame.maxX, panel.frame.width + 1, "\(name) near \(tileX)")
+                XCTAssertGreaterThanOrEqual(frame.minY, -1, "\(name) near \(tileX)")
+                XCTAssertLessThanOrEqual(frame.maxY, panel.frame.height + 1, "\(name) near \(tileX)")
+                XCTAssertGreaterThan(frame.width, 66, "The row includes its icon and label")
+            }
+            let firstApp = try XCTUnwrap(stack.apps.first)
+            harness.press(firstApp.name)
+            XCTAssertEqual(launched.last, firstApp.url)
+        }
+    }
+
+    func testShortDisplayFanKeepsTheFinderButtonAndKeyboardTargetsInsideThePanel() throws {
+        let model = model(apps: 20)
+        model.applicationsStackStyle = .fan
+        let stack = AppsStackPopover.shared
+        let screen = CGRect(x: 0, y: 0, width: 800, height: 600)
+        stack.show(model: model, anchor: CGRect(x: 360, y: 24, width: 64, height: 64), visible: screen)
+        let panel = try XCTUnwrap(stack.panel as? AppsStackPopover.Panel)
+        let host = try XCTUnwrap(panel.contentView)
+        XCTAssertTrue(screen.contains(panel.frame))
+        XCTAssertEqual(stack.style, .fan)
+        let shown = stack.navigator.names.count
+        XCTAssertGreaterThan(shown, 0)
+        XCTAssertLessThan(shown, StackPopoverLayout.fanLimit)
+        panel.setFrameOrigin(CGPoint(x: -20000, y: -20000))
+        let harness = DockHarness(view: host, size: panel.frame.size, window: panel)
+        defer { harness.close() }
+        for name in [try XCTUnwrap(stack.navigator.names.last), "Open in Finder"] {
+            let item = try XCTUnwrap(harness.frame(name), name)
+            XCTAssertGreaterThan(item.midY, 0, name)
+            XCTAssertLessThan(item.midY, panel.frame.height, name)
+        }
+        XCTAssertFalse(harness.has(stack.apps[shown].name))
+        for _ in 0..<20 { panel.keyDown(with: key(126)) }
+        XCTAssertEqual(stack.navigator.selection, shown - 1)
+        let accessibleApp = stack.apps[shown - 1]
+        panel.keyDown(with: key(36))
+        XCTAssertEqual(launched, [accessibleApp.url])
+    }
+
     func testStackPopoverAnchorsToTheDockEdgeAndPicksItsStyle() {
         let model = model(apps: 3)
         let stack = AppsStackPopover.shared
@@ -1005,8 +1149,41 @@ import SwiftUI
         XCTAssertNil(first?.contentView)
     }
 
-    private func typed(_ text: String, code: UInt16) -> NSEvent {
-        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+    private func typed(_ text: String, code: UInt16, at timestamp: TimeInterval = 0) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: timestamp, windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+    }
+
+    func testStackSelectsTypedNameAndStartsFreshAfterNavigationOrPause() {
+        let nav = StackNavigator()
+        nav.reset(names: ["Dictionary", "Discord", "Image Capture", "Safari", "Éditeur"], columns: 1)
+        for (offset, letter) in ["d", "i", "s"].enumerated() {
+            XCTAssertTrue(nav.handleKey(typed(letter, code: 0, at: 1 + Double(offset) * 0.12)))
+        }
+        XCTAssertEqual(nav.selection, 1)
+        XCTAssertFalse(nav.handleKey(key(125, flags: .control)))
+        XCTAssertEqual(nav.selection, 1)
+        XCTAssertTrue(nav.handleKey(typed("s", code: 1, at: 3)))
+        XCTAssertEqual(nav.selection, 3)
+        nav.move(-1)
+        XCTAssertTrue(nav.handleKey(typed("e", code: 14, at: 3.1)))
+        XCTAssertEqual(nav.selection, 4)
+        nav.reset(names: ["Espresso"], columns: 1)
+        XCTAssertTrue(nav.handleKey(typed("Ｅ", code: 14, at: 3.2)))
+        XCTAssertEqual(nav.selection, 0)
+    }
+
+    func testFanKeyboardSelectionStaysOnVisibleApplications() {
+        let model = model(apps: StackPopoverLayout.fanLimit + 3)
+        model.applicationsStackStyle = .fan
+        let stack = AppsStackPopover.shared
+        stack.show(model: model, anchor: bottomTile, visible: visible)
+        XCTAssertEqual(stack.style, .fan)
+        XCTAssertGreaterThan(stack.apps.count, StackPopoverLayout.fanLimit)
+        XCTAssertEqual(stack.navigator.names.count, StackPopoverLayout.fanLimit)
+        for _ in stack.apps { stack.panel?.keyDown(with: key(126)) }
+        XCTAssertEqual(stack.navigator.selection, StackPopoverLayout.fanLimit - 1)
+        stack.panel?.keyDown(with: key(36))
+        XCTAssertEqual(launched.last, stack.apps[StackPopoverLayout.fanLimit - 1].url)
     }
 
     func testKeyboardNavigatesAndLaunches() {
@@ -1030,7 +1207,10 @@ import SwiftUI
         XCTAssertTrue(nav.names[nav.selection!].lowercased().hasPrefix("s"))
         XCTAssertFalse(nav.handleKey(typed("§", code: 10)))
         XCTAssertFalse(nav.handleKey(typed("q", code: 12)), "no app starts with q")
-        nav.selection = nav.names.firstIndex(of: "Sample 02")
+        for (offset, character) in "Sample 02".enumerated() {
+            stack.panel?.keyDown(with: typed(String(character), code: 0, at: 2 + Double(offset) * 0.1))
+        }
+        XCTAssertEqual(nav.selection, nav.names.firstIndex(of: "Sample 02"))
         stack.panel?.keyDown(with: key(36))
         XCTAssertEqual(launched.last?.lastPathComponent, "Sample 02.app", "Return launches the selection")
         XCTAssertNil(stack.panel, "launching closes the stack")
@@ -1046,8 +1226,8 @@ import SwiftUI
 
     func testStackViewsLaunchAndOpenInFinder() {
         let model = model(apps: 3)
-        let items = AppsStackPopover.contents(of: model.toolkit)
-        let byKind = AppsStackPopover.contents(of: model.toolkit, sort: .kind)
+        let items = AppsStackPopover.contents(of: model.toolkit.appIndex)
+        let byKind = AppsStackPopover.contents(of: model.toolkit.appIndex, sort: .kind)
         XCTAssertEqual(Set(byKind.map(\.app.url)), Set(items.map(\.app.url)), "Sort by reorders the stack without dropping apps")
         XCTAssertEqual(byKind.map(\.app.url), StackSortOrder.kind.sorted(items.map(\.app.url)), "the stack follows the Sort by choice")
         for style in [StackViewStyle.grid, .list, .fan] {
@@ -1086,18 +1266,28 @@ import SwiftUI
         XCTAssertEqual(harness.labels(), ["Applications stack", "Open in Finder"], "no app buttons in an empty stack")
     }
 
-    func testOpenInFinderAndLaunchFromTheController() {
+    func testOpenInFinderAndLaunchFromTheController() throws {
         let model = model(apps: 1)
         let stack = AppsStackPopover.shared
+        func hostedPanel() throws -> DockHarness {
+            let panel = try XCTUnwrap(stack.panel)
+            let host = try XCTUnwrap(panel.contentView)
+            panel.setFrameOrigin(CGPoint(x: -20000, y: -20000))
+            return DockHarness(view: host, size: panel.frame.size, window: panel)
+        }
         stack.show(model: model, anchor: bottomTile, visible: visible)
-        stack.openInFinder()
+        let folder = try hostedPanel()
+        folder.press("Open in Finder")
+        folder.close()
         XCTAssertNil(stack.panel)
         if case .open(let url)? = effects.last { XCTAssertEqual(url.path, "/Applications") } else { XCTFail("Open in Finder goes through effects") }
         stack.show(model: model, anchor: bottomTile, visible: visible)
         stack.navigator.activate(99) // out of range: ignored
         XCTAssertNotNil(stack.panel)
-        stack.launch(stack.apps[0])
+        let picker = try hostedPanel()
+        picker.press("Sample 00")
+        picker.close()
         XCTAssertNil(stack.panel)
-        XCTAssertEqual(launched.count, 1)
+        XCTAssertEqual(launched.map(\.lastPathComponent), ["Sample 00.app"])
     }
 }

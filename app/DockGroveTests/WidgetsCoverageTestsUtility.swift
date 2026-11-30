@@ -220,6 +220,71 @@ final class WidgetsUntitledReminder: EKReminder {
         XCTAssertTrue(saved.has("Apply Study (2)"))
     }
 
+    func testDisplaySettingShowsTheDockFallbackWhenTheSavedMonitorIsDisconnected() throws {
+        let model = DockModel(defaults: defaults)
+        widgetsIsolate(model)
+        model.screenID = UUID().uuidString
+        model.toolkit.screenIndex = NSScreen.screens.count + 3
+        let fallback = try XCTUnwrap(model.selectedScreen)
+        let host = WidgetHost(WorkspaceSettings(model: model, kit: model.toolkit), width: 500, height: 400)
+        defer { host.close() }
+        XCTAssertTrue(host.has("Display: " + fallback.localizedName), "Settings should name the display actually hosting the Dock. Received \(host.labels())")
+    }
+
+    func testOpenDisplayPickerTracksReorderDisconnectAndReconnectPerDock() {
+        let builtIn = StudioChoice(value: "display-A", title: "Built-in test display", icon: "display")
+        let studio = StudioChoice(value: "display-B", title: "Studio test display", icon: "display")
+        var connected = [builtIn, studio]
+        let primary = DockModel(defaults: defaults)
+        let dock = DockModel(defaults: widgetDefaults())
+        widgetsIsolate(primary)
+        widgetsIsolate(dock)
+        dock.isAdditionalDock = true
+        primary.toolkit.screenIndex = 1
+        XCTAssertEqual(primary.selectedDisplayIndex(in: connected) { _ in
+            XCTFail("The default index-based preference should not resolve hardware identifiers during Dock visibility checks.")
+            return ""
+        }, 1)
+        primary.screenID = builtIn.value
+        dock.screenID = studio.value
+        dock.toolkit.screenIndex = 1
+        let host = WidgetHost(WorkspaceSettings(model: dock, kit: dock.toolkit, connectedDisplays: { connected }), width: 600, height: 540)
+        defer { host.close() }
+
+        func updateDisplays(_ screens: [StudioChoice]) {
+            connected = screens
+            NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+            host.pump()
+        }
+
+        XCTAssertTrue(host.has("Display: " + studio.title))
+        updateDisplays([studio, builtIn])
+        XCTAssertTrue(host.has("Display: " + studio.title))
+        XCTAssertEqual(dock.toolkit.screenIndex, 1)
+        updateDisplays([builtIn])
+        XCTAssertTrue(host.has("Display: " + builtIn.title))
+        XCTAssertEqual(dock.screenID, studio.value)
+        updateDisplays([])
+        XCTAssertTrue(host.has("No displays connected"), "\(host.labels())")
+        updateDisplays([builtIn, studio])
+        XCTAssertTrue(host.has("Display: " + studio.title))
+        host.press("Display: " + studio.title)
+        host.press(builtIn.title, index: 0)
+        XCTAssertEqual(dock.screenID, builtIn.value)
+        XCTAssertEqual(dock.toolkit.screenIndex, 0)
+
+        // A display can vanish between opening the choices and clicking its card.
+        connected = [builtIn]
+        host.press(studio.title, index: 0)
+        XCTAssertEqual(dock.screenID, builtIn.value)
+        XCTAssertTrue(host.has("Display: " + builtIn.title))
+        updateDisplays([studio, builtIn])
+        host.press(studio.title, index: 0)
+        XCTAssertEqual(dock.screenID, studio.value)
+        XCTAssertEqual(dock.toolkit.screenIndex, 0)
+        XCTAssertEqual(primary.screenID, builtIn.value)
+    }
+
     func testLoginAndWorkspaceSettings() {
         let model = DockModel(defaults: defaults)
         widgetsIsolate(model)

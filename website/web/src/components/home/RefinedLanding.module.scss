@@ -2123,6 +2123,13 @@ button.tile:active {
   text-align: left;
   min-height: 52px;
 }
+.windowRows[hidden] {
+  display: none;
+}
+.windowPreview:has(input:focus) .windowRows [aria-selected="true"] {
+  outline: 2px solid #8dbaff;
+  outline-offset: -2px;
+}
 .windowRows b {
   display: block;
   font-size: 12px;
@@ -2202,6 +2209,29 @@ button.tile:active {
 .workspaceDocks .windowPreview {
   top: auto;
   bottom: calc(100% + 16px);
+}
+.windowPreview:popover-open {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  inset: var(--shelf-center-y) auto auto var(--shelf-center-x);
+  translate: -50% -50%;
+  margin: 0;
+  width: min(340px, calc(var(--shelf-width) - 24px));
+  max-height: calc(var(--shelf-height) - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.windowPreview:popover-open > :not(.windowRows) {
+  flex: none;
+}
+.windowPreview:popover-open .windowRows {
+  overflow-y: auto;
+  min-height: 52px;
+}
+.windowPreview::backdrop {
+  background: rgb(9 18 30 / 16%);
+  pointer-events: none;
 }
 @media (max-width: 360px) {
   .workspaceDocks .apps img:nth-child(n + 2) {

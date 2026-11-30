@@ -21,13 +21,13 @@ Unavailable pinned apps keep their saved position, including when restoring a la
 
 ## Windows and companions
 
-To use the Dock with a keyboard, choose **Focus DockGrove** in its menu bar menu. Control-F8 (or Fn-Control-F8) reaches the Mac’s status menus. Left and Right or Tab and Shift-Tab select a tile across pages. Return or Space opens it. Control-Return opens the selected tile’s shortcut menu. On macOS 15 and later, use your configured contextual menu shortcut if you’ve changed it, or use the Menu key on a supported keyboard. With VoiceOver, press VO-Shift-M on the tile. Escape closes the menu, then Escape again leaves the Dock.
+To use the Dock with a keyboard, choose **Focus DockGrove** in its menu bar menu. Control-F8 (or Fn-Control-F8) reaches the Mac’s status menus. Left and Right or Tab and Shift-Tab select a tile across pages. Option–Left or Option–Right moves the selected pinned app or widget one position. Return or Space opens it. Control-Return opens the selected tile’s shortcut menu. On macOS 15 and later, use your configured contextual menu shortcut if you’ve changed it, or use the Menu key on a supported keyboard. With VoiceOver, press VO-Shift-M on the tile. Escape closes the menu, then Escape again leaves the Dock.
 
 The overlapping-windows button at the side of every Dock page opens **Your windows**, a resizable overview grouped by app. Type to filter, choose a window with Up or Down and press Return to bring it forward. You can also click a card. Escape closes the overview. For a browser tab, open its browser window and select the tab there. Restoring and focusing windows uses Accessibility permission. Mission Control opens macOS’s live window previews.
 
 If macOS cannot open an app, DockGrove explains how to recover without removing the app or changing your saved layout. Its Window menu also lets you minimize, zoom, and return to DockGrove’s own open controls.
 
-Click a companion to open its **Playroom**. Its cottage has a bed, a food bowl, a water bowl and a ribbon ball. Click a furnishing or use the care buttons below the room. Click open floor to explore. Details opens the name field, species picker and care meters. The room supports full screen and preserves an unfinished name edit when reopened.
+Click a companion to open its **Playroom**. Its cottage has a bed, a food bowl, a water bowl and a ribbon ball. Click a furnishing or use the care buttons below the room. Click open floor to explore. Details opens the name field, species picker and care meters. To rename by keyboard, open Settings, press ⌘K, type “rename my pet” and press Return. Enter the new name and press Return to save. The room supports full screen and preserves an unfinished name edit when reopened.
 
 New docks hide when ordinary app windows overlap them, including floating docks. Move to the nearest screen edge to reveal the Dock. Existing saved visibility choices remain yours to control in Behavior. See the [interaction audit](docs/INTERACTION_AUDIT_2026-11-21.md) for fixes, regression cases, and testing boundaries.
 
@@ -84,7 +84,7 @@ The **Development** configuration builds a universal, ad-hoc-signed app with a s
 6. Open **Saved layouts** in the sidebar to save or apply a layout. When a name is already in use, choose the layout to update or save a numbered copy. Export saves all your layouts together. Import adds every layout in the backup and keeps your existing layouts. Each backup supports up to 5,000 layouts and 16 MiB. Use **Manage docks…** to manage extra bars.
 7. In the direct-license build, use **Access** to activate your license or deactivate this Mac. In the StoreKit build, **Purchases** contains the Plus and Full Access offers and Restore Purchases.
 
-In Settings, choose **Find a setting** (⌘K) to jump straight to a control. Try “dock width,” “dark mode” or “window snapping.” Choose **Set up…** on a pinned account widget to open its connection settings.
+In Settings, choose **Find a setting** (⌘K) to jump straight to a control. Search “move widgets” or “reorder apps” to arrange the Dock. Search “open windows” or “minimized windows” to open the window overview. Use the arrow keys to choose a window and press Return to bring it forward. Choose **Set up…** on a pinned account widget to open its connection settings.
 
 The DockGrove menu-bar icon always gives access to Settings, show/hide, usage refresh, Apple Dock restoration, and Quit. **Done** closes Settings. ⌘W closes Settings and ⌘Q quits while DockGrove is active.
 

@@ -197,7 +197,7 @@ struct ToolTile: View {
         }
         .contextMenu { DockWidgetMenu(kind: kind, model: model) }
         .onReceive(model.keyboard.open) { if $0 == kind.rawValue, kind != .pet { open() } }
-        .popover(isPresented: $interaction.expanded, arrowEdge: kit.edge == "Top" ? .bottom : .top) {
+        .popover(isPresented: $interaction.expanded, arrowEdge: model.effectiveEdge == "Top" ? .bottom : .top) {
             VStack(alignment: .leading, spacing: 15) {
                 HStack { Label(kind.title, systemImage: kind.icon).font(.headline); Spacer(); BrandIcon().frame(width: 23, height: 23) }
                 Divider()
@@ -349,10 +349,27 @@ struct ToolTileContents: View {
 struct WorkspaceSettings: View {
     @ObservedObject var model: DockModel
     @ObservedObject var kit: Toolkit
+    @State private var displays: [StudioChoice]
+    private let connectedDisplays: @MainActor () -> [StudioChoice]
+
+    init(model: DockModel, kit: Toolkit, connectedDisplays: @escaping @MainActor () -> [StudioChoice] = {
+        NSScreen.screens.map { StudioChoice(value: DockModel.displayID($0), title: $0.localizedName, icon: "display") }
+    }) {
+        self.model = model
+        self.kit = kit
+        self.connectedDisplays = connectedDisplays
+        _displays = State(initialValue: connectedDisplays())
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Label("Display & visibility", systemImage: "display").font(.headline)
-            StudioChoiceControl(title: "Display", selection: Binding(get: { String(kit.screenIndex) }, set: { if let index = Int($0), NSScreen.screens.indices.contains(index) { kit.screenIndex = index; model.screenID = DockModel.displayID(NSScreen.screens[index]) } }), options: NSScreen.screens.enumerated().map { StudioChoice(value: String($0.offset), title: $0.element.localizedName, icon: "display") })
+            if let index = model.selectedDisplayIndex(in: displays, identifiedBy: \.value) {
+                let selectedID = displays[index].value
+                StudioChoiceControl(title: "Display", selection: Binding(get: { selectedID }, set: selectDisplay), options: displays)
+            } else {
+                LabeledContent("Display", value: "No displays connected")
+            }
             Toggle("Automatically hide and show the Dock", isOn: $kit.autoHide)
             Toggle("Hide when windows overlap", isOn: $kit.hideOnOverlap)
             Toggle("Include unpinned running apps", isOn: $kit.showRunning)
@@ -361,6 +378,17 @@ struct WorkspaceSettings: View {
             LoginSettings(utility: kit.utilities)
 
         }.padding(18).background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 16))
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+                displays = connectedDisplays()
+            }
+    }
+
+    private func selectDisplay(_ id: String) {
+        let connected = connectedDisplays()
+        displays = connected
+        guard let index = connected.firstIndex(where: { $0.value == id }) else { return }
+        model.screenID = id
+        kit.screenIndex = index
     }
 }
 

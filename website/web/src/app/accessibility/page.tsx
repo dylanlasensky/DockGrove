@@ -64,6 +64,7 @@ export default function AccessibilityPage() {
             Press Control-F8 (or Fn-Control-F8) to reach the Mac’s status menus. Use the arrow keys to
             reach DockGrove and choose <strong>Focus DockGrove</strong>. If you use more than one Dock,
             choose its name. Left and Right or Tab and Shift-Tab move between tiles, including across pages.
+            Option–Left or Option–Right moves the selected pinned app or widget one position.
             Return or Space opens the selection. Control-Return opens an app or widget’s shortcut menu.
             On macOS 15 and later, use your chosen contextual menu shortcut if you’ve changed it, or
             use the Menu key on a supported keyboard. With VoiceOver, press VO-Shift-M on the tile.
@@ -83,8 +84,8 @@ export default function AccessibilityPage() {
             the result, and Esc closes the launcher.
           </li>
           <li>
-            App stacks accept arrow keys, Return, Esc, and typing a letter or number to jump to a
-            name.
+            In the Applications stack, type the first few letters of an app’s name to select it.
+            Use the arrow keys to move, Return to open the app, or Esc to close the stack.
           </li>
           <li>
             Esc closes Settings and the app windows panel. It also closes the open notch when that
@@ -97,6 +98,7 @@ export default function AccessibilityPage() {
           Select <strong>In my Dock</strong> to find its <strong>Remove from Dock</strong> button.
           In <strong>Arrange items on your Dock</strong>, select a tile and choose <strong>Move earlier</strong> or <strong>Move later</strong>.
           In Settings, <strong>⌘K</strong> opens <strong>Find a setting</strong>. Return opens the first match and Escape goes back.
+          Search “rename my pet” to open the name field in the companion’s Playroom. Press Return to save the name.
           The Windows widget also offers
           buttons to place a selected window on a screen edge.
         </p>

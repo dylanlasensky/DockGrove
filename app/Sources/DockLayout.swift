@@ -48,6 +48,7 @@ enum DockEntry: Identifiable {
 @MainActor final class DockKeyboardNavigation: ObservableObject {
     static let windows = "dock:windows", settings = "dock:settings", activation = "dock:activation"
     @Published private(set) var selection: String?
+    @Published private(set) var reorderFeedback: String?
     private(set) var active = false
     let open = PassthroughSubject<String, Never>()
     private var pages = [[String]]()
@@ -71,6 +72,7 @@ enum DockEntry: Identifiable {
 
     private func selectInitial() {
         pending = nil
+        reorderFeedback = nil
         if pages.indices.contains(currentPage), let first = pages[currentPage].first { selection = first }
         else { selection = ordered.first }
     }
@@ -78,11 +80,34 @@ enum DockEntry: Identifiable {
     func move(_ offset: Int) {
         let items = ordered
         guard pending == nil, let selection, let i = items.firstIndex(of: selection) else { return }
+        reorderFeedback = nil
         self.selection = items[(i + offset + items.count) % items.count]
+    }
+
+    func reorderSelection(earlier: Bool, in model: DockModel) -> String? {
+        guard active, pending == nil, let selection, model.canUseFeatures else { return nil }
+        let items = model.studioEntries
+        let feedback: String
+        if let index = items.firstIndex(where: { $0.id == selection }) {
+            let title = items[index].title
+            let offset = earlier ? -1 : 1
+            if model.moveStudioEntry(selection, by: offset) {
+                feedback = "\(title), position \(index + offset + 1) of \(items.count) pinned items."
+            } else if items.count == 1 {
+                feedback = "\(title) is the only pinned item."
+            } else {
+                feedback = earlier ? "\(title) is already the first pinned item." : "\(title) is already the last pinned item."
+            }
+        } else {
+            feedback = selection.hasPrefix("app:") ? "Pin this app to move it with the keyboard." : "This Dock control stays in place."
+        }
+        reorderFeedback = feedback
+        return feedback
     }
 
     func end() {
         pending = nil
+        reorderFeedback = nil
         active = false
         selection = nil
     }
