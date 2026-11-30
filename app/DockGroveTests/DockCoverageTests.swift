@@ -1819,15 +1819,30 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         var dismissTimer: Timer?
         var escapeTimeout: Timer?
         var escapeTimedOut = false
+        var focusChanges: [String] = []
+        let observations = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                            NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { note in
+                MainActor.assumeIsolated {
+                    let window = note.object as? NSWindow
+                    let sender = window === panel ? "Dock" : window.map { NSStringFromClass(type(of: $0)) } ?? "test app"
+                    focusChanges.append("\(name.rawValue) from \(sender), Dock key=\(panel.isKeyWindow)")
+                }
+            }
+        }
+        defer { observations.forEach(NotificationCenter.default.removeObserver) }
         let watch = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
             MainActor.assumeIsolated {
                 guard trackedMenu == nil, let menu = note.object as? NSMenu else { return }
                 trackedMenu = menu
                 opened.append(menu.items.map(\.title))
-                let dismiss = Timer(timeInterval: 0.08, repeats: false) { _ in
+                // Queue the user's key on AppKit's first tracking turn. Waiting a fixed
+                // number of milliseconds can leave the event behind a later focus change.
+                let dismiss = Timer(timeInterval: 0, repeats: false) { _ in
                     MainActor.assumeIsolated {
                         guard trackedMenu === menu else { return }
                         if sendEscape {
+                            XCTAssertEqual(RunLoop.current.currentMode, .eventTracking)
                             let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
                                 characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
@@ -1839,7 +1854,6 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
                     }
                 }
                 dismissTimer = dismiss
-                RunLoop.main.add(dismiss, forMode: .common)
                 RunLoop.main.add(dismiss, forMode: .eventTracking)
                 if sendEscape {
                     let timeout = Timer(timeInterval: 0.8, repeats: false) { _ in
@@ -1875,7 +1889,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
             panel.contextMenuKeyDown(event)
             escapeTimeout?.invalidate()
             sendEscape = false
-            XCTAssertTrue(sentEscape, "Escape must be sent during the menu's own tracking session")
+            XCTAssertTrue(sentEscape, "Escape must be sent during the menu's own tracking session. \(focusChanges)")
             XCTAssertFalse(escapeTimedOut, "A real Escape event closes AppKit's tracking menu")
             XCTAssertTrue(opened.last?.contains("Replace app…") == true, "The system shortcut or hardware Menu key opens the app menu")
             XCTAssertTrue(model.keyboard.active, "Cancelling the system menu should keep the Dock selection; panel key=\(panel.isKeyWindow)")
