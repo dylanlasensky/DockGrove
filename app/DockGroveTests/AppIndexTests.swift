@@ -184,6 +184,29 @@ import XCTest
         XCTAssertEqual(try Data(contentsOf: file), original)
     }
 
+    func testDiscoverySkipsPrivateAppsInsideBothFrameworksAndOpaquePackages() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: root) }
+        let framework = root.appendingPathComponent("BuildKit.framework")
+        let package = root.appendingPathComponent("Preview.bundle")
+        let editor = root.appendingPathComponent("Vendor/Editor.app")
+        for app in [framework.appendingPathComponent("Versions/A/Resources/Build Helper.app"),
+                    package.appendingPathComponent("Contents/Helpers/Preview Helper.app"), editor] {
+            try files.createDirectory(at: app, withIntermediateDirectories: true)
+        }
+
+        // Foundation descends into frameworks, but automatically skips opaque packages.
+        let directory = try framework.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey])
+        XCTAssertEqual(directory.isDirectory, true)
+        XCTAssertEqual(directory.isSymbolicLink, false)
+        XCTAssertEqual(directory.isPackage, false)
+        XCTAssertEqual(try package.resourceValues(forKeys: [.isPackageKey]).isPackage, true)
+
+        let paths = Toolkit.applicationRecords([root.path]).map(\.path).filter { $0.hasPrefix(root.path + "/") }
+        XCTAssertEqual(paths, [editor.path], "Private helpers must stay out of search while neighboring apps remain discoverable")
+    }
+
     func testVendorFoldersDiscoverAppsOnceAndKeepOldLinkedPinsAndSearchHistory() throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
