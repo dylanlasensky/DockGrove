@@ -9,8 +9,11 @@ final class TileInteraction: ObservableObject {
 }
 
 struct DockView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: DockModel
     @State private var page = 0
+    @ObservedObject private var keyboard: DockKeyboardNavigation
+    @AccessibilityFocusState private var accessibleTile: String?
     @State private var lastDrag = CGSize.zero
     @State private var draggedID: String?
     @State private var dragPoint = CGPoint.zero
@@ -26,6 +29,7 @@ struct DockView: View {
     init(model: DockModel, screenLookup: @escaping @MainActor (DockModel) -> NSScreen? = { $0.selectedScreen }) {
         self.model = model
         self.screenLookup = screenLookup
+        self.keyboard = model.keyboard
         _dragging = GestureState(initialValue: false)
         dragClock = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
     }
@@ -40,8 +44,15 @@ struct DockView: View {
             indices.map { entries[$0] }
         }
         let current = min(page, pages.count - 1)
+        let keyboardPages = pages.map { page in
+            page.compactMap { entry -> String? in
+                if case .tool(let kind) = entry, kind == .separator || kind == .spacer { return nil }
+                return entry.id
+            }
+        }
         HStack(spacing: 8) {
             DockActivateButton(model: model, locked: !model.canUseFeatures)
+                .modifier(keyboardTarget(DockKeyboardNavigation.activation))
             Button { page = max(0, current - 1) } label: { Image(systemName: "chevron.left").frame(width: 24, height: 46) }
                 .background(arrowGeometry(-1))
                 .foregroundStyle(dwell.direction == -1 ? model.color : .primary)
@@ -53,8 +64,7 @@ struct DockView: View {
                 ForEach(pages[current]) { item in
                     tile(item)
                 }
-                Spacer(minLength: 0)
-            }.frame(width: max(1, width - DockPageLayout.chrome), height: model.tileHeight).clipped()
+            }.frame(width: max(1, width - DockPageLayout.chrome), height: model.tileHeight, alignment: .leading).clipped()
             VStack(spacing: 3) {
                 Button { page = min(pages.count - 1, current + 1) } label: { Image(systemName: "chevron.right").frame(width: 24, height: 26) }
                     .background(arrowGeometry(1))
@@ -65,9 +75,11 @@ struct DockView: View {
                     }
                 Text("\(current + 1)/\(pages.count)").font(.system(size: 9)).monospacedDigit().foregroundStyle(.secondary)
             }.frame(width: 32)
-            WindowShelfButton(manager: model.toolkit.windows, enabled: model.canUseFeatures)
+            WindowShelfButton(manager: model.toolkit.windows, enabled: model.canUseFeatures, dockIconSize: model.iconSize)
+                .modifier(keyboardTarget(DockKeyboardNavigation.windows))
             Button { model.settingsAction?() } label: { Image(systemName: "slider.horizontal.3").frame(width: 26, height: 46) }
                 .help("DockGrove settings").accessibilityLabel("DockGrove settings")
+                .modifier(keyboardTarget(DockKeyboardNavigation.settings))
         }
         .contentShape(Rectangle())
         .dropDestination(for: DockStudioItem.self) { items, _ in
@@ -89,7 +101,7 @@ struct DockView: View {
                 defer { clearDrag() }
                 guard let source = draggedID else { return }
                 if let target = model.tileFrames.first(where: { $0.key != source && $0.value.contains(value.location) })?.key {
-                    withAnimation(.easeInOut(duration:0.18)) { model.moveEntry(source,onto:target) }
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { model.moveEntry(source, onto: target) }
                 } else if let direction = arrowFrames.first(where: { $0.value.insetBy(dx:-5,dy:-8).contains(value.location) })?.key {
                     let destination = turnedDuringDrag ? current : current + direction
                     guard pages.indices.contains(destination), destination != current || turnedDuringDrag else { return }
@@ -140,14 +152,51 @@ struct DockView: View {
             if let source = entries.first(where: { $0.id == draggedID }) {
                 Text("Moving " + source.title).font(.system(size:9,weight:.medium)).padding(.horizontal,8).padding(.vertical,2)
                     .background(.regularMaterial,in:Capsule()).allowsHitTesting(false)
+            } else if let id = keyboard.selection, let title = keyboardTitle(id, entries: entries) {
+                HStack(spacing: 6) {
+                    Text(title).fontWeight(.semibold)
+                    Text("← → to move · Return to open · Esc to leave").foregroundStyle(.secondary)
+                }
+                .font(.system(size: 10)).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 2)
+                .background(.regularMaterial, in: Capsule()).allowsHitTesting(false).accessibilityHidden(true)
             }
         }
         .foregroundStyle(.primary).preferredColorScheme(model.scheme)
         .onChange(of: entries.map(\.id)) { page = min(page, pages.count - 1) }
+        .onAppear { keyboard.layout(pages: keyboardPages, currentPage: current, unlocked: model.canUseFeatures) }
+        .onChange(of: keyboardPages) { updated in
+            keyboard.layout(pages: updated, currentPage: current, unlocked: model.canUseFeatures)
+            showSelectedPage(keyboard.selection, in: updated)
+        }
+        .onChange(of: current) { keyboard.layout(pages: keyboardPages, currentPage: $0, unlocked: model.canUseFeatures) }
+        .onChange(of: keyboard.selection) { selected in
+            showSelectedPage(selected, in: keyboardPages)
+            accessibleTile = selected
+        }
+        .onReceive(keyboard.open) { id in
+            if id == DockKeyboardNavigation.settings || id == DockKeyboardNavigation.activation { model.settingsAction?() }
+            else if id == DockKeyboardNavigation.windows, model.canUseFeatures { model.toolkit.windows.showOverview() }
+            else if case .app(let app) = entries.first(where: { $0.id == id }) { model.activateFromDock(app) }
+        }
+    }
+    private func showSelectedPage(_ id: String?, in pages: [[String]]) {
+        if let id, let destination = pages.firstIndex(where: { $0.contains(id) }) { page = destination }
+    }
+    private func keyboardTitle(_ id: String, entries: [DockEntry]) -> String? {
+        switch id {
+        case DockKeyboardNavigation.windows: return "Your windows"
+        case DockKeyboardNavigation.settings: return "Settings"
+        case DockKeyboardNavigation.activation: return "Activate DockGrove"
+        default: return entries.first(where: { $0.id == id })?.title
+        }
+    }
+    private func keyboardTarget(_ id: String) -> DockKeyboardTarget {
+        DockKeyboardTarget(id: id, selected: keyboard.selection == id, accessibleTile: $accessibleTile)
     }
     private func tile(_ item: DockEntry) -> some View {
         UnifiedDockTile(item:item,model:model,targeted:dropTarget == item.id || studioDropTarget == item.id,dragged:draggedID == item.id,content:{ entry(item) })
             .frame(width:item.width(iconSize:model.iconSize,rich:model.toolkit.richWidgets,shapes:model.toolkit.widgetShapes,tileHeight:model.tileHeight),height:model.tileHeight)
+            .modifier(keyboardTarget(item.id))
             .dropDestination(for: DockStudioItem.self) { items, point in
                 guard items.count == 1 else { return false }
                 let next = model.studioEntries.drop(while: { $0.id != item.id }).dropFirst().first?.id
@@ -183,6 +232,7 @@ struct DockView: View {
             .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
             .frame(width: 28, height: model.iconSize)
             .help("Add an app or a widget to this Dock")
+            .contextMenu { DockAddCommands(model: model) }
         case .usage: UsageTile(model: model)
         case .tool(let kind):
             if kind == .spacer { Color.clear.contentShape(Rectangle()).contextMenu { DockWidgetLayoutCommands(kind: kind, model: model) } }
@@ -201,6 +251,22 @@ struct DockView: View {
                 Button("Remove from Dock") { model.removeStudioItem(DockStudioItem(kind: .clock)) }
             }
         }
+    }
+}
+
+private struct DockKeyboardTarget: ViewModifier {
+    let id: String
+    let selected: Bool
+    let accessibleTile: AccessibilityFocusState<String?>.Binding
+
+    func body(content: Content) -> some View {
+        content.accessibilityFocused(accessibleTile, equals: id)
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: 9).strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 3)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
     }
 }
 
@@ -380,6 +446,7 @@ struct UsageTile: View {
             Divider()
             Button("Remove from Dock") { model.removeStudioItem(DockStudioItem(kind: .usage)) }
         }
+        .onReceive(model.keyboard.open) { if $0 == "usage" { interaction.expanded = true } }
         .popover(isPresented: $interaction.expanded, arrowEdge: model.toolkit.edge == "Top" ? .bottom : .top) { UsageDetails(model: model).padding(22).frame(width: 335).preferredColorScheme(model.scheme) }
     }
 }
@@ -457,7 +524,10 @@ struct UnifiedDockTile<Content:View>: View {
         content().contentShape(Rectangle())
             .overlay(RoundedRectangle(cornerRadius:14).stroke(targeted ? model.color : .clear,lineWidth:2))
             .background(GeometryReader { geometry in
-                Color.clear.onAppear { model.tileFrames[item.id]=geometry.frame(in:.global) }
+                Color.clear.onAppear {
+                    model.tileFrames[item.id] = geometry.frame(in: .global)
+                    model.keyboard.tileAppeared(item.id)
+                }
                     .onChange(of:geometry.frame(in:.global)) { model.tileFrames[item.id]=$0 }
             })
             .opacity(dragged ? 0.45 : 1)

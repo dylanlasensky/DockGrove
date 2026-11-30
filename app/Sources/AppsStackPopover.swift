@@ -1,6 +1,35 @@
 import SwiftUI
 import AppKit
 
+@MainActor extension NSPanel {
+    func showAppChoices(duration: TimeInterval, reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                        present: (NSPanel) -> Void) {
+        alphaValue = reduceMotion ? 1 : 0
+        present(self)
+        if !reduceMotion {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = duration
+                animator().alphaValue = 1
+            }
+        }
+    }
+
+    func dismissAppChoices(duration: TimeInterval, reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
+        let finish = { @MainActor in
+            self.orderOut(nil)
+            self.contentView = nil
+        }
+        if reduceMotion {
+            finish()
+        } else {
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = duration
+                animator().alphaValue = 0
+            }) { MainActor.assumeIsolated { finish() } }
+        }
+    }
+}
+
 /// The Dock's "View Content As" choices for a stack. Fan rises from a bottom Dock only, as on macOS
 /// where docks on other edges lose Fan; Automatic picks Fan for small stacks and Grid otherwise.
 enum StackViewStyle: String, CaseIterable, Identifiable {
@@ -236,9 +265,7 @@ struct StackCalloutShape: Shape {
             .preferredColorScheme(model.scheme)
         panel.contentView = NSHostingView(rootView: root)
         panel.setFrame(placement.frame, display: false)
-        panel.alphaValue = 0
-        present(panel)
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.14; panel.animator().alphaValue = 1 }
+        panel.showAppChoices(duration: 0.14, present: present)
         self.panel = panel
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         monitors.append(NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
@@ -268,9 +295,7 @@ struct StackCalloutShape: Shape {
         monitors.forEach(NSEvent.removeMonitor); monitors = []
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         resignObserver = nil
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.1; panel.animator().alphaValue = 0 }) {
-            MainActor.assumeIsolated { panel.orderOut(nil); panel.contentView = nil }
-        }
+        panel.dismissAppChoices(duration: 0.1)
     }
 
     func launch(_ app: DockApp) {

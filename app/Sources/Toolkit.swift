@@ -7,10 +7,38 @@ import IOKit.ps
 
 struct TaskItem: Codable, Identifiable { var id = UUID(); var title: String; var done = false }
 struct DockProfile: Codable, Identifiable {
+    static let maximumBackupBytes = 16 * 1024 * 1024
+    static let maximumBackupCount = 5_000
     var showClock: Bool? = nil
     var showUsageCard: Bool? = nil
     var showApplicationsStack: Bool? = nil
     var id = UUID(); var name: String; var apps: [String]; var widgets: [String]; var accent: String; var size: Double; var richWidgets: Bool? = nil; var theme: String? = nil; var widthFraction: Double? = nil; var alignment: Double? = nil; var elevation: Double? = nil; var edge: String? = nil; var albumColors: Bool? = nil; var entryOrder: [String]? = nil; var widgetShapes: [String: String]? = nil; var toolbarHeight: Double? = nil; var fitToolbarToContent: Bool? = nil
+
+    static func nameKey(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).folding(options: .caseInsensitive, locale: nil)
+    }
+
+    struct Row: Identifiable {
+        let profile: DockProfile
+        let title: String
+        var id: UUID { profile.id }
+    }
+
+    static func rows(for profiles: [DockProfile]) -> [Row] {
+        var rows = profiles.map { Row(profile: $0, title: $0.name.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let groups = Dictionary(grouping: rows.indices, by: { nameKey(rows[$0].title) })
+        for group in groups.values where group.count > 1 {
+            for (ordinal, index) in group.enumerated() {
+                let row = rows[index]
+                rows[index] = Row(profile: row.profile, title: "\(row.title) · \(ordinal + 1) of \(group.count)")
+            }
+        }
+        return rows
+    }
+
+    var detail: String {
+        [theme, accent, apps.count == 1 ? "1 app" : "\(apps.count) apps"].compactMap { $0 }.joined(separator: " · ")
+    }
 }
 @MainActor final class Toolkit: ObservableObject {
     @Published var note: String { didSet { store.set(note, forKey: "quickNote") } }
@@ -162,8 +190,12 @@ struct DockProfile: Codable, Identifiable {
     @Published private(set) var scanningApps = false
     @Published private(set) var appIndex = AppSearchIndex()
     lazy var appIndexStore = AppIndexStore.shared
-    func scanApplications(force: Bool = false) {
-        guard !scanningApps, force || applications.isEmpty else { return }
+    private var lastApplicationScan: TimeInterval?
+    /// Reopening a picker can reuse a recent discovery pass. Refresh is always immediate.
+    func scanApplications(force: Bool = false, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard !scanningApps else { return }
+        if !force, let lastApplicationScan, now - lastApplicationScan < 15 { return }
+        lastApplicationScan = now
         scanningApps = true
         let roots = applicationRoots
         let store = appIndexStore

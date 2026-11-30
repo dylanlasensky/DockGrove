@@ -27,6 +27,23 @@ import SpriteKit
     view.allowsTransparency = true
     for animal in Companion.animals {
         precondition(CompanionArtwork.frames(animal).count == 6, "Missing legacy sheet")
+        let atlas = CompanionDrawing.rig(animal)!
+        let bounds = atlas.frames.prefix(12).map { frame -> CGRect in
+            let bitmap = NSBitmapImageRep(cgImage: frame)
+            var minX = frame.width, maxX = -1, maxY = -1
+            for y in 0..<frame.height { for x in 0..<frame.width {
+                if (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.08 {
+                    minX = min(minX, x); maxX = max(maxX, x); maxY = max(maxY, y)
+                }
+            } }
+            return CGRect(x: minX, y: 0, width: maxX - minX + 1, height: maxY + 1)
+        }
+        let centers = bounds.prefix(8).map(\.midX), idleFeet = bounds.suffix(4).map(\.maxY)
+        precondition(centers.max()! - centers.min()! <= 1, "Walking frames must not jump sideways: \(animal)")
+        precondition(idleFeet.max()! - idleFeet.min()! <= 1, "Stationary paws must share a floor: \(animal)")
+        if animal == "Rabbit" {
+            precondition(bounds[6].maxY + 2 < bounds[7].maxY, "Preserve the rabbit's airborne stride")
+        }
         let textures = CompanionSpriteScene.textures(for: animal)
         precondition(textures.count == 16 && textures.allSatisfy { $0.filteringMode == .nearest })
         precondition(textures[0] === CompanionSpriteScene.textures(for: animal)[0], "Textures must be reused")

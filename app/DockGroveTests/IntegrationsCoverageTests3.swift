@@ -287,6 +287,65 @@ import ServiceManagement
         XCTAssertEqual(fullscreenRequests, 1)
     }
 
+    func testRibbonBallArcStartsAndLandsAtItsVisibleStations() {
+        let lane = CompanionSceneGeometry(spriteSize: CGSize(width: 130, height: 90), travel: 560, floor: 45, muzzleReach: 0)
+        let toss = CompanionBallToss(from: 0.88)
+        let start = toss.point(progress: 0, lane: lane, floorY: 250, height: 300)
+        let high = toss.point(progress: 0.5, lane: lane, floorY: 250, height: 300)
+        let end = toss.point(progress: 1, lane: lane, floorY: 250, height: 300)
+        XCTAssertEqual(start.x, lane.x(at: 0.88))
+        XCTAssertEqual(end.x, lane.x(at: toss.to), accuracy: 0.001)
+        XCTAssertEqual(start.y, end.y)
+        XCTAssertLessThan(high.y, start.y)
+        XCTAssertGreaterThan(high.x, end.x)
+        XCTAssertLessThan(high.x, start.x)
+    }
+
+    func testUnrenamedCompanionsShowTheirSpeciesAndChosenNamesSurvive() {
+        let store = IntegrationsUI.defaults(self)
+        let pet = Companion(defaults: store)
+        pet.animal = "Fox"
+        XCTAssertEqual(pet.displayName, "Fox")
+        pet.state.name = "Miso"
+        XCTAssertEqual(Companion(defaults: store).displayName, "Fox", "Legacy factory names follow the selected species")
+        pet.rename("Cream cat")
+        pet.animal = "Dragon"
+        XCTAssertEqual(Companion(defaults: store).displayName, "Cream cat", "An intentionally chosen name survives a species change")
+        pet.rename("Moon")
+        XCTAssertEqual(Companion(defaults: store).displayName, "Moon")
+    }
+
+    func testFurnitureActionsReachTheIllustratedStations() throws {
+        let pet = Companion(defaults: IntegrationsUI.defaults(self))
+        let harness = DockHarness(CompanionPlayroomView(pet: pet, accent: .blue), size: CGSize(width: 760, height: 520))
+        defer { harness.close() }
+        harness.press("Details")
+        let furniture = try CompanionRoomStation.allCases.map { try XCTUnwrap(harness.frame($0.label), $0.label) }
+        for (index, station) in CompanionRoomStation.allCases.enumerated() {
+            XCTAssertNotNil(NSImage(named: "Companion-" + station.rawValue))
+            XCTAssertGreaterThanOrEqual(furniture[index].width, 43)
+            XCTAssertGreaterThanOrEqual(furniture[index].height, 43)
+            for other in furniture.dropFirst(index + 1) { XCTAssertFalse(furniture[index].intersects(other)) }
+        }
+        XCTAssertNotNil(NSImage(named: "Companion-Cottage"))
+        let energy = pet.state.energy, fullness = pet.state.fullness
+        harness.click(try XCTUnwrap(harness.center("Water bowl")))
+        XCTAssertEqual(pet.state.energy, min(100, energy + 3), "Clicking the illustrated bowl reaches the action above the SpriteKit stage")
+        harness.press("Food bowl")
+        XCTAssertGreaterThan(pet.state.fullness, fullness)
+        let oldSpot = try XCTUnwrap(harness.center("Ribbon ball"))
+        harness.press("Ribbon ball")
+        XCTAssertEqual(pet.playRequest, 1)
+        let newSpot = try XCTUnwrap(harness.center("Ribbon ball"))
+        XCTAssertLessThan(newSpot.x, oldSpot.x, "The ball moves to its actual play destination")
+        harness.press("Ribbon ball")
+        XCTAssertGreaterThan(try XCTUnwrap(harness.center("Ribbon ball")).x, newSpot.x)
+        harness.press("Pet bed")
+        XCTAssertTrue(pet.state.resting)
+        harness.press("Pet bed")
+        XCTAssertFalse(pet.state.resting)
+    }
+
     func testPlayroomUsesReusableKeyWindowAndPreservesPet() throws {
         let defaults = IntegrationsUI.defaults(self)
         let model = DockModel(defaults: defaults)
@@ -388,10 +447,142 @@ import ServiceManagement
         let playCount = pet.playRequest
         harness.press("Play")
         XCTAssertEqual(pet.playRequest, playCount + 1, "Care actions still work with Reduce Motion enabled")
-        XCTAssertEqual(stage.companionScene.motion.activity, .idle)
-        XCTAssertEqual(stage.companionScene.motion.x, still)
+        XCTAssertEqual(stage.companionScene.motion.activity, .play)
+        let firstToss = CompanionBallToss(from: CompanionRoomStation.toy.destination)
+        XCTAssertEqual(stage.companionScene.motion.x, CompanionBallToss(from: firstToss.to).to)
         harness.press("Details")
         XCTAssertTrue(harness.views(NSTextField.self).contains { $0.isEditable })
+    }
+
+    func testCareStationsAndBedWorkInMotionAndReducedMotion() throws {
+        let scene = CompanionSpriteScene(size: CGSize(width: 620, height: 320))
+        scene.playroom = true
+        let lane = try XCTUnwrap(CompanionSpriteScene.geometry(for: scene.animal, size: scene.size, playroom: true))
+        func checkStation(_ activity: CompanionMotion.Activity, _ station: Double, line: UInt = #line) {
+            let muzzle = activity == .feed || activity == .sip ? lane.muzzleReach * scene.motion.facing : 0
+            XCTAssertEqual(lane.x(at: scene.motion.x) + muzzle, lane.x(at: station), accuracy: 0.01, line: line)
+        }
+        for (activity, destination) in [(CompanionMotion.Activity.feed, 0.44), (.sip, 0.66), (.groom, 0.37), (.play, 0.77), (.sleep, 0.17)] {
+            scene.resting = activity == .sleep
+            scene.advance(0)
+            let request = CompanionSceneRequest(destination: destination, arrival: activity)
+            scene.receive(request)
+            XCTAssertEqual(scene.motion.activity, .walk)
+            for _ in 0..<2400 {
+                scene.advance(1.0 / 60)
+                if scene.motion.activity != .walk { break }
+            }
+            XCTAssertEqual(scene.motion.activity, activity)
+            checkStation(activity, destination)
+            if scene.resting {
+                for _ in 0..<180 { scene.advance(1.0 / 60) }
+                XCTAssertEqual(scene.frameIndex, 14)
+            }
+        }
+        scene.resting = false
+        scene.advance(0)
+        XCTAssertEqual(scene.motion.activity, .stretch)
+        scene.reducedMotion = true
+        scene.advance(0)
+        for (activity, destination) in [(CompanionMotion.Activity.sip, 0.3), (.feed, 0.7), (.groom, 0.45), (.play, 0.24), (.sleep, 0.12)] {
+            scene.resting = activity == .sleep
+            let request = CompanionSceneRequest(destination: destination, arrival: activity)
+            scene.receive(request)
+            scene.advance(0)
+            XCTAssertEqual(scene.motion.activity, activity)
+            checkStation(activity, destination)
+            let position = scene.sprite.position
+            let frame = scene.frameIndex
+            let mesh = scene.sprite.warpGeometry
+            scene.receive(request); scene.advance(1)
+            XCTAssertEqual(scene.sprite.position, position)
+            XCTAssertEqual(scene.frameIndex, frame)
+            XCTAssertTrue(scene.sprite.warpGeometry === mesh, "A static bowl pose must remain still")
+        }
+        scene.resting = false; scene.advance(0)
+        XCTAssertEqual(scene.motion.activity, .idle)
+        scene.reducedMotion = false
+        scene.receive(CompanionSceneRequest(destination: 0.83, arrival: .feed))
+        scene.advance(0.05)
+        scene.reducedMotion = true; scene.advance(0)
+        XCTAssertEqual(scene.motion.activity, .feed)
+        checkStation(.feed, 0.83)
+        scene.reducedMotion = false
+        scene.resting = true; scene.advance(0)
+        scene.receive(CompanionSceneRequest(destination: 0.12, arrival: .sleep))
+        scene.advance(0.1)
+        scene.resting = false; scene.advance(0)
+        XCTAssertEqual(scene.motion.activity, .stretch, "Wake cancels an unfinished trip to bed")
+        scene.receive(CompanionSceneRequest(destination: 0.44, arrival: .feed))
+        scene.advance(0.1)
+        scene.receive(CompanionSceneRequest(destination: 0.66, arrival: .sip))
+        scene.advance(0.1)
+        scene.receive(CompanionSceneRequest(destination: 0.88, arrival: .play))
+        for _ in 0..<600 {
+            scene.advance(1.0 / 60)
+            if scene.motion.activity != .walk { break }
+        }
+        XCTAssertEqual(scene.motion.activity, .play)
+        XCTAssertEqual(scene.motion.x, 0.88)
+    }
+
+    func testEveryMuzzleMeetsBothBowlsAfterResizingOrChangingSides() throws {
+        for animal in Companion.animals {
+            let scene = CompanionSpriteScene(size: CGSize(width: 380, height: 280))
+            scene.animal = animal; scene.playroom = true; scene.reducedMotion = true
+            for start in [0.12, 0.88] {
+                for (position, activity) in [(0.44, CompanionMotion.Activity.feed), (0.66, .sip)] {
+                    scene.receive(CompanionSceneRequest(destination: start, arrival: .play))
+                    scene.receive(CompanionSceneRequest(destination: position, arrival: activity))
+                    for width in [380.0, 980, 380] {
+                        scene.size.width = width; scene.advance(0)
+                        let lane = try XCTUnwrap(CompanionSpriteScene.geometry(for: animal, size: scene.size, playroom: true))
+                        XCTAssertEqual(lane.x(at: scene.motion.x) + scene.motion.facing * lane.muzzleReach, lane.x(at: position), accuracy: 0.01)
+                        XCTAssertEqual(scene.motion.facing, activity == .feed ? 1 : -1)
+                        let center = lane.x(at: scene.motion.x)
+                        let otherBowl = lane.x(at: activity == .feed ? 0.66 : 0.44)
+                        let otherRadius = CompanionRoomStation.food.width(in: scene.size) / 2
+                        XCTAssertGreaterThan(abs(center - otherBowl), lane.spriteSize.width / 2 + otherRadius)
+                        XCTAssertTrue((0.12...0.88).contains(scene.motion.x))
+                    }
+                }
+            }
+        }
+    }
+
+    func testGesturesUseDistinctPosesWhileFeetStayGrounded() {
+        for animal in Companion.animals {
+            var motion = CompanionMotion()
+            func pose(_ activity: CompanionMotion.Activity, at time: Double) -> CompanionDrawing.Pose {
+                motion.activity = activity; motion.weights = [activity: 1]; motion.elapsed = time; motion.total = time
+                return CompanionDrawing.pose(animal: animal, motion: motion, reducedMotion: false)
+            }
+            let chew = pose(.feed, at: 0.4)
+            let crouch = ["Miso", "Black cat", "Orange cat", "Dragon"].contains(animal) ? 13 : 12
+            XCTAssertEqual(CompanionDrawing.frameIndex(animal: animal, motion: motion), crouch)
+            XCTAssertEqual(CompanionDrawing.frameIndex(animal: animal, motion: motion, reducedMotion: true), crouch)
+            let sip = pose(.sip, at: 0.4)
+            XCTAssertEqual(CompanionDrawing.frameIndex(animal: animal, motion: motion), crouch)
+            let groom = pose(.groom, at: 0.4)
+            let paw = CompanionDrawing.frameIndex(animal: animal, motion: motion)
+            XCTAssertNotEqual(chew.head, sip.head)
+            XCTAssertNotEqual(sip.head, groom.head)
+            XCTAssertEqual(chew.lift, 0); XCTAssertEqual(sip.lift, 0)
+            if ["Miso", "Black cat", "Orange cat"].contains(animal) { XCTAssertEqual(paw, 11) }
+            let idle = pose(.idle, at: 0.7)
+            if animal == "Dragon" { XCTAssertGreaterThan(idle.lift, 0) } else { XCTAssertEqual(idle.lift, 0) }
+            let reduced = CompanionDrawing.pose(animal: animal, motion: motion, reducedMotion: true)
+            XCTAssertEqual(reduced.head, 0); XCTAssertEqual(reduced.lift, 0); XCTAssertEqual(reduced.height, 1)
+        }
+        let scene = CompanionSpriteScene(size: CGSize(width: 320, height: 210))
+        scene.receive(CompanionSceneRequest(destination: 0.5, arrival: .sip))
+        for _ in 0..<60 { scene.advance(1.0 / 60) }
+        XCTAssertNotNil(scene.sprite.warpGeometry)
+        scene.reducedMotion = true; scene.advance(0)
+        let still = scene.sprite.warpGeometry
+        scene.advance(1)
+        XCTAssertTrue(scene.sprite.warpGeometry === still)
+        XCTAssertEqual(scene.motion.activity, .sip)
     }
 
     func testRoomDestinationsArriveSmoothlyAndRespectRestAndReduceMotion() {
@@ -401,7 +592,7 @@ import ServiceManagement
         for _ in 0..<900 {
             let before = motion.x
             motion.advance(1.0 / 60, animal: "Orange cat", resting: false)
-            XCTAssertLessThan(abs(motion.x - before), 0.004)
+            XCTAssertLessThan(abs(motion.x - before), 0.007, "Even a care request accelerates into its walk")
             if motion.activity == .play { reached = true; break }
         }
         XCTAssertTrue(reached)
@@ -495,20 +686,20 @@ import ServiceManagement
         let largeRoom = CompanionSpriteScene(size: CGSize(width: 3000, height: 600))
         largeRoom.animal = "Orange cat"; largeRoom.playroom = true
         largeRoom.receive(CompanionSceneRequest(destination: 0.12))
-        for _ in 0..<3600 {
+        for _ in 0..<1260 { largeRoom.advance(1.0 / 60) }
+        XCTAssertEqual(largeRoom.motion.activity, .walk, "Finish an unhurried exploration past the ordinary activity timeout")
+        for _ in 0..<2400 {
             largeRoom.advance(1.0 / 60)
             if largeRoom.motion.activity != .walk { break }
         }
         XCTAssertEqual(largeRoom.motion.x, 0.12, accuracy: 0.005)
         largeRoom.receive(CompanionSceneRequest(destination: 0.88, arrival: .play))
-        for _ in 0..<1260 { largeRoom.advance(1.0 / 60) }
-        XCTAssertEqual(largeRoom.motion.activity, .walk, "Do not abandon a distant toy after 20 seconds")
         var arrived = false
-        for _ in 0..<3600 {
+        for _ in 0..<720 {
             largeRoom.advance(1.0 / 60)
             if largeRoom.motion.activity == .play { arrived = true; break }
         }
-        XCTAssertTrue(arrived)
+        XCTAssertTrue(arrived, "A care request should reach the toy even in an ultrawide room")
         XCTAssertEqual(largeRoom.motion.x, 0.88, accuracy: 0.005)
     }
 

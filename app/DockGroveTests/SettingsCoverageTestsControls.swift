@@ -199,16 +199,28 @@ import AppKit
 
     func testColorPacksGroupsColorsAndPacks() {
         let model = makeSettingsModel(self)
-        model.accent = "not-a-pack-color"
+        model.accent = "#1485B8"
         let harness = SettingsHarness(StudioColorPacks(model: model).padding(), width: 900, height: 1600)
         defer { harness.close() }
-        let wells = { harness.views(NSColorWell.self).map { $0.convert($0.bounds, to: nil) } }
-        harness.clickAll { frame in !wells().contains { $0.intersects(frame) } }
-        XCTAssertTrue(AccentPalette.packs.contains { $0.colors.contains(model.accent) })
+        harness.press("Nature")
+        XCTAssertNotNil(harness.element("Coastal Ocean accent"))
+        harness.press("Orchard color pack, Fresh fruit and garden greens")
+        XCTAssertEqual(model.accent, "#1485B8", "Browsing packs should only reveal their swatches")
+        harness.press("Orchard Peach accent")
+        XCTAssertEqual(model.accent, "Orchard Peach")
+        harness.press("Soft")
+        XCTAssertEqual(model.accent, "Orchard Peach")
+        XCTAssertNotNil(harness.element("Dusk Violet accent"))
+        harness.press("Use custom accent #1485B8")
+        XCTAssertEqual(model.accent, "#1485B8")
+        harness.press("All")
         if let well = harness.views(NSColorWell.self).first {
             well.color = .systemRed
             if let action = well.action { NSApp.sendAction(action, to: well.target, from: well) }
             harness.settle()
+            XCTAssertEqual(model.accent, AccentPalette.hex(.init(nsColor: .systemRed)))
+        } else {
+            XCTFail("The system color well should remain available")
         }
     }
 

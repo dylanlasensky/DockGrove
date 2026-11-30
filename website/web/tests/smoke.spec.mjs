@@ -474,17 +474,17 @@ test('individual accent choices update the Dock by mouse and keyboard', async ()
 test('phone Dock stays in one row and its windows can be searched, filtered and restored', async () => {
   for (const width of [320,390,768]) await withHome({width,height:844}, async page => {
     const hero = page.locator('#top');
-    const cube = hero.getByRole('button',{name:'Show open and minimized sample windows'});
-    const cubeSize = await cube.boundingBox();
-    assert.ok(cubeSize.width >= 44 && cubeSize.height >= 44, 'window shelf has a full-size touch target at '+width);
-    const bar = cube.locator('../..');
+    const shelfButton = hero.getByRole('button',{name:'Show open and minimized sample windows'});
+    const shelfButtonSize = await shelfButton.boundingBox();
+    assert.ok(shelfButtonSize.width >= 44 && shelfButtonSize.height >= 44, 'window shelf has a full-size touch target at '+width);
+    const bar = shelfButton.locator('../..');
     const geometry = await bar.evaluate(dock => {
       const rect = dock.getBoundingClientRect();
       const children = Array.from(dock.children, el => el.getBoundingClientRect()).filter(r=>r.width);
       return children.every(r=>r.left>=rect.left && r.right<=rect.right+1 && r.top<=rect.top+rect.height/2 && r.bottom>=rect.top+rect.height/2);
     });
     assert.ok(geometry, 'all visible tiles fit a single row at '+width);
-    await cube.click();
+    await shelfButton.click();
     const dialog = hero.getByRole('dialog', {name:'Sample window shelf'});
     const box = await dialog.boundingBox();
     assert.ok(box.x >= 0 && box.x+box.width <= width, 'window shelf is inside the viewport');
@@ -498,6 +498,6 @@ test('phone Dock stays in one row and its windows can be searched, filtered and 
     await dialog.getByRole('button',{name:'Open',exact:true}).click();
     assert.equal(await dialog.getByRole('button',{name:/A good idea/}).count(),1);
     await page.keyboard.press('Escape');
-    assert.equal(await cube.evaluate(el=>document.activeElement===el),true);
+    assert.equal(await shelfButton.evaluate(el=>document.activeElement===el),true);
   });
 });

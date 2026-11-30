@@ -175,6 +175,51 @@ final class WidgetsUntitledReminder: EKReminder {
         XCTAssertFalse(locked.has("Allow / refresh Reminders access"))
     }
 
+    func testImportedLayoutsWithMatchingNamesStayIndividuallySelectable() throws {
+        let model = DockModel(defaults: defaults)
+        widgetsIsolate(model)
+        let kit = model.toolkit
+        let study = DockProfile(name: "Study", apps: [], widgets: ["focus"], accent: "#EC4A63", size: 48, theme: "Pearl")
+        var second = study
+        second.name = " study "
+        second.accent = "#1485B8"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try JSONEncoder().encode([study, second]).write(to: url)
+        model.chooseImportURL = { url }
+        model.importProfiles()
+        let ids = kit.profiles.map(\.id)
+        XCTAssertEqual(Set(ids).count, 2)
+        let saved = WidgetHost(StudioSavedLayouts(model: model, kit: kit), width: 680, height: 800)
+        XCTAssertTrue(saved.has("Pearl · #EC4A63 · 0 apps"))
+        saved.press("Apply Study · 1 of 2")
+        XCTAssertEqual(model.accent, "#EC4A63")
+        saved.press("Apply study · 2 of 2")
+        XCTAssertEqual(model.accent, "#1485B8")
+        saved.press("Undo layout change")
+        XCTAssertEqual(model.accent, "#EC4A63")
+
+        saved.submit("STUDY")
+        XCTAssertTrue(saved.has("Save a copy"))
+        saved.press("Cancel")
+        XCTAssertFalse(saved.has("Save a copy"))
+        saved.press("Save layout")
+        saved.press("Update study · 2 of 2")
+        XCTAssertEqual(kit.profiles.map(\.id), ids)
+        XCTAssertEqual(kit.profiles.map(\.accent), ["#EC4A63", "#EC4A63"])
+        saved.press("Undo update")
+        XCTAssertEqual(kit.profiles.map(\.accent), ["#EC4A63", "#1485B8"])
+        saved.press("Remove Study · 1 of 2")
+        XCTAssertEqual(kit.profiles.map(\.id), [ids[1]])
+        XCTAssertTrue(saved.has("Apply study"))
+        saved.press("Undo removal")
+        XCTAssertEqual(kit.profiles.map(\.id), ids)
+        saved.submit("Study")
+        saved.press("Save a copy")
+        XCTAssertEqual(kit.profiles.map(\.name), ["Study", " study ", "Study (2)"])
+        XCTAssertTrue(saved.has("Apply Study (2)"))
+    }
+
     func testLoginAndWorkspaceSettings() {
         let model = DockModel(defaults: defaults)
         widgetsIsolate(model)

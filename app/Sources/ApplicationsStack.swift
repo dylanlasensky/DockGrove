@@ -18,7 +18,7 @@ struct ApplicationsStackTile: View {
     private static let folderIcon = NSWorkspace.shared.icon(forFile: "/Applications")
     var body: some View {
         VStack(spacing: 4) {
-            Button { AppsStackPopover.shared.toggle(model: model, anchor: anchor.screenRect) } label: {
+            Button(action: open) {
                 face.frame(width: model.iconSize, height: model.iconSize)
                     .background(StackAnchorView(anchor: anchor))
                     .scaleEffect(interaction.hovered && !reduceMotion ? 1.13 : 1).offset(y: interaction.hovered && !reduceMotion ? -4 : 0)
@@ -26,9 +26,11 @@ struct ApplicationsStackTile: View {
             Circle().fill(.clear).frame(width: 4, height: 4)
         }
         .onHover { interaction.hovered = $0 }
+        .onReceive(model.keyboard.open) { if $0 == DockEntry.applicationsID { open() } }
         .animation(reduceMotion ? nil : .spring(response: 0.23, dampingFraction: 0.65), value: interaction.hovered)
         .contextMenu { ApplicationsStackMenu(model: model) }
     }
+    private func open() { AppsStackPopover.shared.toggle(model: model, anchor: anchor.screenRect) }
     /// Display as Folder shows the folder icon; Stack piles up the first apps in the chosen sort order.
     @ViewBuilder private var face: some View {
         let top = model.stackDisplay == .stack ? model.stackPreview(count: 3) : []
@@ -156,13 +158,23 @@ struct ApplicationsStackMenu: View {
 
     func toggle(model: DockModel) { panel == nil ? show(model: model) : close(restorePrevious: true) }
 
+    static func visibleFrame(at pointer: NSPoint, screens: [NSScreen], main: NSScreen?) -> NSRect? {
+        if let target = screens.first(where: { $0.frame.contains(pointer) }) { return target.visibleFrame }
+        return (main ?? screens.first)?.visibleFrame
+    }
+
     func show(model: DockModel, mode: Mode = .launch, query: String = "") {
+        let frame = Self.visibleFrame(at: NSEvent.mouseLocation, screens: NSScreen.screens, main: NSScreen.main)
+        show(model: model, mode: mode, query: query, visibleFrame: frame)
+    }
+
+    func show(model: DockModel, mode: Mode = .launch, query: String = "", visibleFrame: NSRect?) {
+        guard let visibleFrame, !visibleFrame.isEmpty else { return }
         let previous = panel == nil ? NSWorkspace.shared.frontmostApplication : previousApplication
         close()
         previousApplication = previous
         self.mode = mode
-        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main ?? NSScreen.screens[0]
-        let frame = Self.frame(in: screen.visibleFrame)
+        let frame = Self.frame(in: visibleFrame)
         let panel = Panel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .popUpMenu; panel.isOpaque = false; panel.backgroundColor = .clear
         // The window shadow is cut from the content's alpha, so it waits until both pieces have landed.
@@ -176,9 +188,7 @@ struct ApplicationsStackMenu: View {
             .preferredColorScheme(model.scheme)
         panel.contentView = NSHostingView(rootView: root)
         panel.setFrame(frame, display: false)
-        panel.alphaValue = 0
-        present(panel)
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.16; panel.animator().alphaValue = 1 }
+        panel.showAppChoices(duration: 0.16, present: present)
         self.panel = panel
         // Arrow keys move the selection even while the search field is editing.
         monitors.append(NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -192,7 +202,7 @@ struct ApplicationsStackMenu: View {
         resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { _ in
             MainActor.assumeIsolated { AppsLauncher.shared.dismissForFocusChange() }
         }
-        model.toolkit.scanApplications(force: true)
+        model.toolkit.scanApplications()
     }
 
     /// Finder's open panel takes focus. Preserve the query and selection if it is cancelled.
@@ -226,9 +236,7 @@ struct ApplicationsStackMenu: View {
         monitors.forEach(NSEvent.removeMonitor); monitors = []
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         resignObserver = nil
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.12; panel.animator().alphaValue = 0 }) {
-            MainActor.assumeIsolated { panel.orderOut(nil); panel.contentView = nil }
-        }
+        panel.dismissAppChoices(duration: 0.12)
     }
 }
 
@@ -306,7 +314,7 @@ private final class AppsChooserMenuAction: NSObject {
     }
 
     /// Icons or list, then the categories that actually have apps, ticked like inline pickers.
-    func optionsMenu(apps: [DockApp]) -> NSMenu {
+    func optionsMenu(apps: [DockApp], refresh: @escaping @MainActor () -> Void) -> NSMenu {
         let menu = NSMenu(), present = Set(apps.map(AppCategory.of))
         func add(_ title: String, symbol: String? = nil, on: Bool, _ choose: @escaping @MainActor () -> Void) {
             let action = AppsChooserMenuAction(choose)
@@ -321,19 +329,24 @@ private final class AppsChooserMenuAction: NSObject {
         for option in AppCategory.allCases where present.contains(option) {
             add(option.rawValue, on: category == option) { self.category = option }
         }
+        menu.addItem(.separator())
+        add("Refresh Applications", symbol: "arrow.clockwise", on: false, refresh)
         return menu
     }
 
     func move(_ delta: Int) { if count > 0 { selection = max(0, min(count - 1, selection + delta)) } }
 
-    /// Up/Down move by a row; Left/Right move by one icon in the grid and stay with the text in the list.
+    /// A typed search uses Up/Down to choose a match. Horizontal and modified arrows remain text editing commands.
     func handleKey(_ event: NSEvent) -> Bool {
-        let row = layout == .icons ? columns : 1
+        guard event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty,
+              (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+        let browsingGrid = layout == .icons && query.isEmpty
+        let row = browsingGrid ? columns : 1
         switch event.keyCode {
         case 125: move(row)
         case 126: move(-row)
-        case 124 where layout == .icons: move(1)
-        case 123 where layout == .icons: move(-1)
+        case 124 where browsingGrid: move(1)
+        case 123 where browsingGrid: move(-1)
         default: return false
         }
         return true
@@ -374,9 +387,9 @@ struct AppsLauncherView: View {
         .onExitCommand(perform: close)
     }
 
-    /// Reduce Motion keeps the fade and drops the scale and spring.
+    /// Reduce Motion reveals the results immediately.
     static func entranceScale(shown: Bool, reduceMotion: Bool) -> CGFloat { shown || reduceMotion ? 1 : 0.96 }
-    static func entrance(reduceMotion: Bool) -> Animation { reduceMotion ? .easeOut(duration: 0.16) : .spring(response: 0.28, dampingFraction: 0.82) }
+    static func entrance(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82) }
 
     private func searchBar(_ results: [DockApp]) -> some View {
         HStack(spacing: 14) {
@@ -397,7 +410,11 @@ struct AppsLauncherView: View {
     /// A plain button over an NSMenu: unlike SwiftUI's Menu, accessibility clients can reach and press it.
     private var optionsMenu: some View {
         Button {
-            if let view = optionsButton.view { AppsLauncher.shared.presentOptions(state.optionsMenu(apps: kit.appIndex.search("", includingPins: model.apps, availableOnly: true)), view) }
+            if let view = optionsButton.view {
+                let apps = kit.appIndex.search("", includingPins: model.apps)
+                let menu = state.optionsMenu(apps: apps) { kit.scanApplications(force: true) }
+                AppsLauncher.shared.presentOptions(menu, view)
+            }
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold)).foregroundStyle(.secondary).frame(width: 30, height: 30).contentShape(Rectangle())
                 .background(StackAnchorView(anchor: optionsButton))
@@ -417,7 +434,7 @@ struct AppsLauncherView: View {
                     if state.layout == .icons { grid(results) } else { list(results) }
                 }
                 .onChange(of: state.selection) { _, index in
-                    if results.indices.contains(index) { withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(results[index].id) } }
+                    if results.indices.contains(index) { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) { proxy.scrollTo(results[index].id) } }
                 }
             }
             .overlay { emptyState(results) }
@@ -482,6 +499,7 @@ struct AppsLauncherView: View {
 }
 
 private struct AppsLauncherIcon: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let app: DockApp
     let name: String
     let category: String
@@ -522,7 +540,7 @@ private struct AppsLauncherIcon: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(app.id)
         .onHover { hovered = $0 }
-        .animation(.easeOut(duration: 0.1), value: hovered)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: hovered)
         .contextMenu {
             Button("Open", action: launch)
             Button("Keep in Dock", action: pin).disabled(pinned)
@@ -542,8 +560,16 @@ private struct AppsLauncherIcon: View {
     }
 }
 
-private struct PressScaleStyle: ButtonStyle {
+struct PressScaleStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static func scale(pressed: Bool, reduceMotion: Bool) -> CGFloat {
+        reduceMotion ? 1 : (pressed ? 0.94 : 1)
+    }
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.scaleEffect(configuration.isPressed ? 0.94 : 1).animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+        configuration.label
+            .scaleEffect(Self.scale(pressed: configuration.isPressed, reduceMotion: reduceMotion))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: configuration.isPressed)
     }
 }

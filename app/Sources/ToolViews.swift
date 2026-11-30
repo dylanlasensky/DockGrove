@@ -103,6 +103,7 @@ struct ToolTile: View {
             Divider()
             DockWidgetLayoutCommands(kind: kind, model: model)
         }
+        .onReceive(model.keyboard.open) { if $0 == kind.rawValue { open() } }
         .popover(isPresented: $interaction.expanded, arrowEdge: kit.edge == "Top" ? .bottom : .top) {
             VStack(alignment: .leading, spacing: 15) {
                 HStack { Label(kind.title, systemImage: kind.icon).font(.headline); Spacer(); BrandIcon().frame(width: 23, height: 23) }
@@ -239,40 +240,85 @@ struct StudioSavedLayouts: View {
     @ObservedObject var model: DockModel
     @ObservedObject var kit: Toolkit
     @Environment(\.widgetEffects) private var effects
-    @State private var removed: (profile: DockProfile, index: Int)?
+    private enum Change {
+        case removed(DockProfile, Int)
+        case updated(DockProfile)
+    }
+    @State private var change: Change?
+    @State private var resolvingName: String?
+
+    private func save() {
+        if !model.saveProfile() {
+            let name = DockProfile.nameKey(kit.profileName)
+            resolvingName = name.isEmpty ? nil : name
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 TextField("Name this layout…", text: $kit.profileName)
-                    .textFieldStyle(.roundedBorder).onSubmit { model.saveProfile() }
-                Button("Save layout") { model.saveProfile() }
-                    .disabled(kit.profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .textFieldStyle(.roundedBorder).onSubmit(save)
+                    .onChange(of: kit.profileName) { _, name in
+                        if DockProfile.nameKey(name) != resolvingName { resolvingName = nil }
+                    }
+                if resolvingName == nil {
+                    Button("Save layout", action: save)
+                        .disabled(kit.profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                } else {
+                    Button("Save a copy") { model.saveProfile(asCopy: true) }
+                    Button("Cancel") { resolvingName = nil }
+                }
+            }
+            if resolvingName != nil {
+                Text("That name is already in use. Update the matching layout below, save a numbered copy, or enter a different name.")
+                    .font(.callout)
             }
             if kit.profiles.isEmpty {
                 Text("Save your current apps, widgets, and appearance to switch back to them later.")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            ForEach(Array(kit.profiles.enumerated()), id: \.element.id) { index, profile in
+            ForEach(DockProfile.rows(for: kit.profiles)) { row in
                 HStack {
-                    Label(profile.name, systemImage: "rectangle.3.group")
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label(row.title, systemImage: "rectangle.3.group").font(.body.weight(.medium))
+                        Text(row.profile.detail).font(.caption).foregroundStyle(.secondary)
+                    }
                     Spacer()
-                    Button("Apply") { model.applyProfile(profile) }.accessibilityLabel("Apply " + profile.name)
+                    if resolvingName == DockProfile.nameKey(row.profile.name) {
+                        Button("Update") {
+                            if let previous = model.updateProfile(row.id) { change = .updated(previous) }
+                        }.accessibilityLabel("Update " + row.title)
+                    }
+                    Button("Apply") { model.applyProfile(row.profile) }.accessibilityLabel("Apply " + row.title)
                     Button("Remove") {
-                        removed = (profile, index)
-                        kit.profiles.removeAll { $0.id == profile.id }
-                    }.accessibilityLabel("Remove " + profile.name)
+                        if let index = kit.profiles.firstIndex(where: { $0.id == row.id }) {
+                            change = .removed(kit.profiles.remove(at: index), index)
+                        }
+                    }.accessibilityLabel("Remove " + row.title)
                 }
                 Divider()
             }
-            if let removed {
+            switch change {
+            case let .removed(profile, index):
                 HStack {
-                    Text("Removed “\(removed.profile.name)”").font(.callout)
+                    Text("Removed “\(profile.name)”").font(.callout)
                     Button("Undo removal") {
-                        kit.profiles.insert(removed.profile, at: min(removed.index, kit.profiles.count))
-                        self.removed = nil
+                        kit.profiles.insert(profile, at: min(index, kit.profiles.count))
+                        change = nil
                     }
                 }
+            case let .updated(previous):
+                HStack {
+                    Text("Updated “\(previous.name)”").font(.callout)
+                    Button("Undo update") {
+                        if let index = kit.profiles.firstIndex(where: { $0.id == previous.id }) {
+                            kit.profiles[index] = previous
+                        }
+                        change = nil
+                    }
+                }
+            case nil: EmptyView()
             }
             HStack {
                 Button("Undo layout change") { model.undoStudioLayout() }.disabled(model.studioHistory.isEmpty)

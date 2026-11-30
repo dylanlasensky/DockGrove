@@ -27,13 +27,73 @@ final class DockPanel: NSPanel {
     private var holdStart: NSEvent?
     /// The button whose press opened a menu; its drags and release never reach SwiftUI.
     private var swallowing: NSEvent.EventType?
+    private weak var previousKeyWindow: NSWindow?
 
     private var dock: NSHostingView<DockView>? { contentView as? NSHostingView<DockView> }
+
+    func focusForKeyboard() {
+        if NSApp.isActive, NSApp.keyWindow !== self { previousKeyWindow = NSApp.keyWindow }
+        makeKeyAndOrderFront(nil)
+        makeFirstResponder(nil) // The panel handles navigation until a tile or its child window takes over.
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        stopKeyboardNavigation()
+    }
+
+    override func orderOut(_ sender: Any?) {
+        stopKeyboardNavigation()
+        super.orderOut(sender)
+    }
+
+    private func stopKeyboardNavigation() {
+        if let keys = dock?.rootView.model.keyboard, keys.active { keys.end() }
+        previousKeyWindow = nil
+    }
+
+    private func handleDockKey(_ event: NSEvent, dock: NSHostingView<DockView>) -> Bool {
+        let model = dock.rootView.model, keys = model.keyboard
+        let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        guard keys.active, modifiers.isEmpty || (modifiers == .shift && event.keyCode == 48) else { return false }
+        switch event.keyCode {
+        case 123: keys.move(-1)
+        case 124: keys.move(1)
+        case 48: keys.move(modifiers.contains(.shift) ? -1 : 1)
+        case 53:
+            let previous = previousKeyWindow
+            orderOut(nil)
+            model.visibilityAction?() // A permanently shown Dock returns without taking key focus.
+            if let previous, NSApp.isActive, previous.isVisible { previous.makeKey() }
+        case 36, 76, 49:
+            guard let id = keys.selection else { return true }
+            keys.activate(id, mounted: id.hasPrefix("dock:") || model.tileFrames[id] != nil) { [weak self, weak dock] in
+                if let self, let dock { openSelection(id, in: dock) }
+            }
+        default: return false
+        }
+        return true
+    }
+
+    private func openSelection(_ id: String, in dock: NSHostingView<DockView>) {
+        let model = dock.rootView.model
+        stopKeyboardNavigation()
+        if id == "add" || id == "clock" {
+            if let frame = model.tileFrames[id] {
+                _ = openMenu(at: dock.convert(CGPoint(x: frame.midX, y: frame.midY), to: nil), in: dock, keyboard: true)
+            }
+        } else {
+            model.keyboard.open.send(id)
+        }
+    }
 
     override func sendEvent(_ event: NSEvent) {
         guard let dock else { return super.sendEvent(event) }
         switch event.type {
+        case .keyDown:
+            if !handleDockKey(event, dock: dock) { super.sendEvent(event) }
         case .rightMouseDown, .leftMouseDown:
+            stopKeyboardNavigation()
             cancelHold(); swallowing = nil
             let secondary = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
             if secondary, openMenu(at: event.locationInWindow, in: dock) {
@@ -57,8 +117,8 @@ final class DockPanel: NSPanel {
 
     /// Asks SwiftUI for the menu at `point` and shows it; false where there is none, or where an
     /// AppKit control (a text field in a widget, say) owns its own menu.
-    func openMenu(at point: CGPoint, in dock: NSHostingView<DockView>) -> Bool {
-        if let frame = dock.superview, var view = frame.hitTest(frame.convert(point, from: nil)) {
+    func openMenu(at point: CGPoint, in dock: NSHostingView<DockView>, keyboard: Bool = false) -> Bool {
+        if !keyboard, let frame = dock.superview, var view = frame.hitTest(frame.convert(point, from: nil)) {
             while view !== dock {
                 if view is NSText || view is NSControl { return false }
                 guard let parent = view.superview else { break }
@@ -197,7 +257,10 @@ final class DockPanel: NSPanel {
         settings.center()
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.image = BrandIcon.menuImage
+        status.button?.setAccessibilityLabel("DockGrove")
         let menu = NSMenu()
+        menu.delegate = self
+        menu.addItem(focusItem(title: "Focus DockGrove", dock: nil))
         for (title, action, key) in [("Settings…", #selector(showSettings), ","), (model.hidingMenuTitle, #selector(toggleHiding), "d"), (model.visibilityMenuTitle, #selector(toggleVisibility), "d"), ("Refresh usage", #selector(refresh), "r"), ("Restore Apple Dock", #selector(restore), ""), ("Quit DockGrove", #selector(quit), "q")] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: key); item.target = self; menu.addItem(item)
             if action == #selector(toggleHiding) { item.keyEquivalentModifierMask = [.option, .command] }
@@ -324,10 +387,10 @@ final class DockPanel: NSPanel {
             overlapping: model.toolkit.hideOnOverlap && overlap,
             pointerInside: panel.isVisible && DockVisibility.hoverRegion(dock: panel.frame, screen: screen.frame, top: top).contains(mouse),
             pointerAtEdge: DockVisibility.atEdge(mouse, screen: screen.frame, dock: panel.frame, top: top),
-            interacting: orEmpty(panel.childWindows).contains(where: { $0.isVisible }))
+            interacting: model.keyboard.active || orEmpty(panel.childWindows).contains(where: { $0.isVisible }))
         panel.ignoresMouseEvents = !show
         if show { if !panel.isVisible { panel.orderFrontRegardless() } }
-        else if panel.isVisible { panel.orderOut(nil) }
+        else if panel.isVisible || model.keyboard.active { panel.orderOut(nil) }
     }
     @objc func showSettings() { DockSystemEffect.handler(.present(settings)) }
     @objc func toggleVisibility() { model.setShown(!model.visible); updateVisibility() }
@@ -385,9 +448,52 @@ final class DockPanel: NSPanel {
     }
 }
 
-extension AppDelegate: NSMenuItemValidation {
+extension AppDelegate: NSMenuItemValidation, NSMenuDelegate {
+    private func focusItem(title: String, dock: ExtraDock?) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(focusDock(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = dock?.id
+        return item
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === status?.menu, let entry = menu.items.first else { return }
+        guard !workspace.docks.isEmpty else { entry.submenu = nil; return }
+        let choices = NSMenu(title: entry.title)
+        let docks: [ExtraDock?] = [nil] + workspace.docks
+        let names = docks.map { ($0?.model ?? model).dockName.trimmingCharacters(in: .whitespacesAndNewlines) }
+        for (index, dock) in docks.enumerated() {
+            let position = index == 0 ? "Primary Dock" : "Dock \(index + 1)"
+            let name = names[index]
+            let title: String
+            if name.isEmpty { title = position }
+            else if names.filter({ $0.caseInsensitiveCompare(name) == .orderedSame }).count > 1 { title = "\(name) (\(position))" }
+            else { title = name }
+            choices.addItem(focusItem(title: title, dock: dock))
+        }
+        entry.submenu = choices
+    }
+
+    private func focusDestination(_ item: NSMenuItem) -> (DockModel, DockPanel)? {
+        guard let id = item.representedObject as? String else { return (model, panel) }
+        guard let dock = workspace.docks.first(where: { $0.id == id }) else { return nil }
+        return (dock.model, dock.panel)
+    }
+
+    @objc func focusDock(_ sender: NSMenuItem) {
+        guard let (model, panel) = focusDestination(sender), model.visible else { return }
+        model.keyboard.begin()
+        checkAutoHide()
+        if panel.isVisible, model.keyboard.active { panel.focusForKeyboard() }
+    }
+
     /// Keeps the status menu's hiding and visibility titles current each time it opens.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(focusDock(_:)) {
+            if item.submenu != nil { return true }
+            guard let (dock, _) = focusDestination(item) else { return false }
+            return dock.visible && dock.selectedScreen != nil
+        }
         if item.action == #selector(toggleHiding) { item.title = model.hidingMenuTitle }
         if item.action == #selector(toggleVisibility) { item.title = model.visibilityMenuTitle }
         return true

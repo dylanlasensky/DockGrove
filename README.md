@@ -21,11 +21,13 @@ Unavailable pinned apps keep their saved position, including when restoring a la
 
 ## Windows and companions
 
-A permanent cube button at the side of every Dock page opens **Your windows**, a resizable overview grouped by app. Search open and minimized windows, filter by state, and click to restore. Slow apps no longer prevent later apps from appearing. Accessibility permission is required; no Screen Recording permission is needed. Browser tabs are represented by their containing windows. Mission Control is available for macOS’s live window previews.
+To use the Dock with a keyboard, choose **Focus DockGrove** in its menu bar menu. Control-F8 (or Fn-Control-F8) reaches the Mac’s status menus. Left and Right or Tab and Shift-Tab select a tile across pages. Return or Space opens it, and Escape leaves the Dock.
+
+The overlapping-windows button at the side of every Dock page opens **Your windows**, a resizable overview grouped by app. Search open and minimized windows, filter by state, and click to restore. Slow apps no longer prevent later apps from appearing. Accessibility permission is required; no Screen Recording permission is needed. Browser tabs are represented by their containing windows. Mission Control is available for macOS’s live window previews.
 
 If macOS cannot open an app, DockGrove explains how to recover without removing the app or changing your saved layout. Its Window menu also lets you minimize, zoom, and return to DockGrove’s own open controls.
 
-Click a companion to open its **Playroom**: a spacious, resizable window with a full-screen option, click-to-explore, snacks, toys, and rest. Details holds the name field and care meters, keeping the room open for movement. The name editor runs in a normal keyboard-focusable window, and reopening the room preserves an unfinished edit. The orange tabby now uses light apricot fur.
+Click a companion to open its **Playroom**. Its cottage has a bed, a food bowl, a water bowl and a ribbon ball. Click a furnishing or use the care buttons below the room. Click open floor to explore. Details opens the name field, species picker and care meters. The room supports full screen and preserves an unfinished name edit when reopened.
 
 New docks hide when ordinary app windows overlap them, including floating docks. Move to the nearest screen edge to reveal the Dock. Existing saved visibility choices remain yours to control in Behavior. See the [interaction audit](docs/INTERACTION_AUDIT_2026-11-21.md) for fixes, regression cases, and testing boundaries.
 
@@ -79,7 +81,7 @@ The **Development** configuration builds a universal, ad-hoc-signed app with a s
 3. Expand **Arrange items on your Dock** and select a tile. Use **Move earlier**, **Move later**, or **Remove**. Dragging also works across the preview and the bar. **Undo layout** reverses recent edits.
 4. Open **Appearance → Theme & Color** to follow your Mac’s appearance or choose a finish and accent. **Size & Position** controls the bar’s size and placement. **Widgets** controls card style and individual widget shapes. You can also right-click the bar and choose **Dock Appearance…**.
 5. In **Behavior**, choose a display, automatic hiding, hide-on-overlap, and window snapping. Enable **Use DockGrove as my Dock** for replacement mode. Your original Apple Dock preferences return when you turn replacement off or quit.
-6. Open **Saved layouts** in the sidebar to save, apply, import, or export a layout. Use **Manage docks…** to manage extra bars.
+6. Open **Saved layouts** in the sidebar to save or apply a layout. When a name is already in use, choose the layout to update or save a numbered copy. Export saves all your layouts together. Import adds every layout in the backup and keeps your existing layouts. Each backup supports up to 5,000 layouts and 16 MiB. Use **Manage docks…** to manage extra bars.
 7. In the direct-license build, use **Access** to activate your license or deactivate this Mac. In the StoreKit build, **Purchases** contains the Plus and Full Access offers and Restore Purchases.
 
 In Settings, choose **Find a setting** (⌘K) to jump straight to a control. Try “dock width,” “dark mode” or “window snapping.” Choose **Set up…** on a pinned account widget to open its connection settings.

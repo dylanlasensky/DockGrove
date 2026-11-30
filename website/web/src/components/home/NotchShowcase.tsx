@@ -127,7 +127,7 @@ export default function NotchShowcase() {
         <p className={h.compatibility}>For Macs with a built-in notch.</p>
       </Reveal>
       <Reveal className={h.visual}>
-        <div id="notch-desktop-preview" className={h.laptop} role="img" aria-label={`Notch shelf preview: ${previewNames[view]}. The real DockGrove app bar, usage widget, dragon companion and window cube sit below. Sample data.`}>
+        <div id="notch-desktop-preview" className={h.laptop} role="img" aria-label={`Notch shelf preview: ${previewNames[view]}. The real DockGrove app bar, usage widget, dragon companion and window overview button sit below. Sample data.`}>
           <div className={h.lid}>
             <div className={h.display} ref={display}>
               <div className={h.surface} aria-hidden="true">
@@ -136,7 +136,7 @@ export default function NotchShowcase() {
                   <div className={h.windowHeader}><span><i/><i/><i/></span><b>Ideas for the week</b></div>
                   <div className={h.windowBody}><aside><b>Favorites</b><span>Recents</span><span>Projects</span><span>Downloads</span></aside><div><small>ROOM FOR YOUR NEXT IDEA</small><h3>Make something<br/>you love.</h3><div className={h.swatches}><i/><i/><i/></div></div></div>
                 </div>
-                <div className={h.realDock}><Image src="/assets/dockgrove-native-bar.png" alt="" width={2312} height={216} sizes="80vw"/></div>
+                <div className={h.realDock}><Image src="/assets/dockgrove-native-bar.png" alt="" width={1916} height={224} sizes="(max-width: 900px) 70vw, 560px"/></div>
                 {open && <div className={h.shelf} ref={shelf} onPointerEnter={pointerEnteredShelf} onPointerLeave={pointerLeft}>
                   <div className={h.shelfHeader}>
                     <span>{tab === "Home" ? "⌕  Find a widget" : "File tray · 2 files"}</span>
