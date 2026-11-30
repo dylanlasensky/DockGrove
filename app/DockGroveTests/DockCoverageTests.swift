@@ -1474,13 +1474,16 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertEqual(launched, [firstApp.url])
         XCTAssertFalse(model.keyboard.active)
         begin()
-        move(to: "pet")
-        XCTAssertNotNil(model.tileFrames["pet"], "The selected pet is on the displayed page")
-        XCTAssertNil(model.tileFrames[DockEntry.applicationsID], "Moving right crossed the page boundary")
-        key(123)
-        key(124, settle: false) // A fast Return must reach a tile on the page SwiftUI is about to display.
-        key(49)
-        XCTAssertNotNil(model.companionWindow, "Space uses the pet's existing playroom action")
+        move(to: DockEntry.applicationsID)
+        XCTAssertNil(model.tileFrames["pet"], "The pet lives on another page")
+        var traversed = Set<String>()
+        while let current = model.keyboard.selection, current != "pet", traversed.insert(current).inserted {
+            key(124, settle: false)
+        }
+        XCTAssertEqual(model.keyboard.selection, "pet")
+        XCTAssertNil(model.tileFrames["pet"], "SwiftUI has not mounted the selected page yet")
+        key(49, settle: false)
+        XCTAssertNotNil(model.companionWindow, "Opening a separate playroom window does not require a mounted tile")
         begin()
         move(to: DockKeyboardNavigation.windows)
         key(36)
@@ -1580,32 +1583,46 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         model.toolkit.showRunning = false
         let panel = DockPanel(contentRect: CGRect(x: -20000, y: -20000, width: 600, height: 150),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        // A tracking menu belongs on the display with its Dock. The real Dock stays
+        // visible while AppKit changes focus for its menu.
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
         let host = NSHostingView(rootView: DockView(model: model))
         let harness = DockHarness(view: host, size: host.fittingSize, window: panel)
         defer { harness.close() }
+        panel.center()
         model.keyboard.begin()
         panel.focusForKeyboard()
         harness.spin()
+        XCTAssertTrue(panel.isKeyWindow)
         var opened: [[String]] = []
         var sendEscape = false
+        var sentEscape = false
+        var trackedMenu: NSMenu?
+        var dismissTimer: Timer?
         var escapeTimeout: Timer?
         var escapeTimedOut = false
         let watch = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
             MainActor.assumeIsolated {
-                guard let menu = note.object as? NSMenu else { return }
+                guard trackedMenu == nil, let menu = note.object as? NSMenu else { return }
+                trackedMenu = menu
                 opened.append(menu.items.map(\.title))
                 let dismiss = Timer(timeInterval: 0.08, repeats: false) { _ in
                     MainActor.assumeIsolated {
+                        guard trackedMenu === menu else { return }
                         if sendEscape {
                             let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
                                 characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+                            sentEscape = true
                             NSApp.postEvent(escape, atStart: true)
                         } else {
                             menu.cancelTrackingWithoutAnimation()
                         }
                     }
                 }
+                dismissTimer = dismiss
                 RunLoop.main.add(dismiss, forMode: .common)
                 RunLoop.main.add(dismiss, forMode: .eventTracking)
                 if sendEscape {
@@ -1618,7 +1635,22 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
                 }
             }
         }
-        defer { escapeTimeout?.invalidate(); NotificationCenter.default.removeObserver(watch) }
+        // Native menus can also be cancelled by AppKit. A pending test Escape must
+        // never escape its tracking session and dismiss the underlying Dock.
+        let finished = NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { note in
+            MainActor.assumeIsolated {
+                guard let menu = note.object as? NSMenu, trackedMenu === menu else { return }
+                dismissTimer?.invalidate()
+                escapeTimeout?.invalidate()
+                trackedMenu = nil
+            }
+        }
+        defer {
+            dismissTimer?.invalidate()
+            escapeTimeout?.invalidate()
+            NotificationCenter.default.removeObserver(watch)
+            NotificationCenter.default.removeObserver(finished)
+        }
         let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
             characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
@@ -1627,6 +1659,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
             panel.contextMenuKeyDown(event)
             escapeTimeout?.invalidate()
             sendEscape = false
+            XCTAssertTrue(sentEscape, "Escape must be sent during the menu's own tracking session")
             XCTAssertFalse(escapeTimedOut, "A real Escape event closes AppKit's tracking menu")
             XCTAssertTrue(opened.last?.contains("Replace app…") == true, "The system shortcut or hardware Menu key opens the app menu")
             XCTAssertTrue(model.keyboard.active, "Cancelling the system menu should keep the Dock selection; panel key=\(panel.isKeyWindow)")

@@ -168,8 +168,10 @@ struct DockView: View {
             accessibleTile = selected
         }
         .onReceive(keyboard.open) { id in
+            showSelectedPage(id, in: keyboardPages)
             if id == DockKeyboardNavigation.settings || id == DockKeyboardNavigation.activation { model.settingsAction?() }
             else if id == DockKeyboardNavigation.windows, model.canUseFeatures { model.toolkit.windows.showOverview() }
+            else if id == ToolKind.pet.rawValue, model.toolkit.enabled.contains(id) { model.showCompanionPlayroom() }
             else if case .app(let app) = entries.first(where: { $0.id == id }) { model.activateFromDock(app) }
         }
     }

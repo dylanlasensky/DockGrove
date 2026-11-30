@@ -73,7 +73,10 @@ final class DockPanel: NSPanel {
             if let previous, NSApp.isActive, previous.isVisible { previous.makeKey() }
         case 36, 76, 49:
             guard let id = keys.selection else { return true }
-            keys.activate(id, mounted: id.hasPrefix("dock:") || model.tileFrames[id] != nil) { [weak self, weak dock] in
+            // App launches and the playroom have their own windows. Only actions that
+            // present from a tile need to wait for its page to finish mounting.
+            let independent = id.hasPrefix("dock:") || id.hasPrefix("app:") || id == ToolKind.pet.rawValue
+            keys.activate(id, mounted: independent || model.tileFrames[id] != nil) { [weak self, weak dock] in
                 if let self, let dock { openSelection(id, in: dock) }
             }
         default: return false

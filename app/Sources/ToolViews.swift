@@ -196,7 +196,7 @@ struct ToolTile: View {
             }
         }
         .contextMenu { DockWidgetMenu(kind: kind, model: model) }
-        .onReceive(model.keyboard.open) { if $0 == kind.rawValue { open() } }
+        .onReceive(model.keyboard.open) { if $0 == kind.rawValue, kind != .pet { open() } }
         .popover(isPresented: $interaction.expanded, arrowEdge: kit.edge == "Top" ? .bottom : .top) {
             VStack(alignment: .leading, spacing: 15) {
                 HStack { Label(kind.title, systemImage: kind.icon).font(.headline); Spacer(); BrandIcon().frame(width: 23, height: 23) }
