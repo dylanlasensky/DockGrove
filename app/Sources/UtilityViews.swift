@@ -48,15 +48,15 @@ struct UtilityView: View {
             } }}.frame(height: 230).onAppear { utility.loadFolder() }
             HStack { Button("Choose…") { effects(.chooseFolder(utility)) }; Button("Downloads") { effects(.browse(utility, FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads"))) }; Button("Refresh") { utility.loadFolder() } }
         case .stopwatch:
-            TimelineView(.periodic(from: .now, by: 0.1)) { context in
-                Text(duration(utility.elapsed(at: context.date))).font(.system(size: 42, weight: .light, design: .monospaced))
+            TimelineView(.animation(minimumInterval: 0.1, paused: utility.stopwatchStart == nil)) { context in
+                Text(Utilities.stopwatchText(utility.elapsed(at: context.date))).font(.system(size: 42, weight: .light, design: .monospaced))
             }
             HStack {
                 Button(utility.stopwatchStart == nil ? "Start" : "Pause") { utility.toggleStopwatch() }
                 Button("Lap") { utility.laps.append(utility.elapsed(at: Date())) }.disabled(utility.stopwatchStart == nil)
                 Button("Reset", action: utility.resetStopwatch)
             }
-            ScrollView { VStack { ForEach(Array(utility.laps.enumerated()), id: \.offset) { index, time in HStack { Text("Lap \(index + 1)"); Spacer(); Text(duration(time)).monospacedDigit() } } }}.frame(maxHeight: 180)
+            ScrollView { VStack { ForEach(Array(utility.laps.enumerated()), id: \.offset) { index, time in HStack { Text("Lap \(index + 1)"); Spacer(); Text(Utilities.stopwatchText(time)).monospacedDigit() } } }}.frame(maxHeight: 180)
         case .water:
             Text("\(utility.water) / \(utility.waterGoal) glasses today").font(.title2)
             ProgressView(value: min(Double(utility.water), Double(utility.waterGoal)), total: Double(utility.waterGoal))
@@ -137,7 +137,6 @@ struct UtilityView: View {
         default: EmptyView()
         }
     }
-    private func duration(_ t: TimeInterval) -> String { String(format: "%02d:%02d.%01d", Int(t) / 60, Int(t) % 60, Int(t * 10) % 10) }
     private func clock(_ date: Date, _ zone: String) -> String { let f = DateFormatter(); f.timeZone = TimeZone(identifier: zone); f.dateFormat = "EEE HH:mm:ss"; return f.string(from: date) }
     private func launch(_ path: String) { if !effects(.open(URL(fileURLWithPath: path))) { utility.status = "This system app is unavailable on this Mac." } }
     private func openSettings(_ pane: String) { if let url = URL(string: "x-apple.systempreferences:" + pane) { effects(.open(url)) } }

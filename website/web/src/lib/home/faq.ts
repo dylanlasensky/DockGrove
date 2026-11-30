@@ -14,12 +14,12 @@ export const FAQ: readonly FaqItem[] = [
   {
     question: "Which Mac do I need?",
     answer:
-      "DockGrove targets macOS 14 or later and includes Apple silicon and Intel binaries. This early-access build has been tested on the development Mac; every macOS version and monitor arrangement has not been certified.",
+      "DockGrove is built for macOS Sonoma 14 or later on Apple silicon and Intel Macs. The notch shelf requires a built-in display with a camera housing.",
   },
   {
     question: "What will DockGrove cost?",
     answer:
-      "The proposed price is $9.99 once for major version 1, its maintenance updates, and up to three personal Macs. No subscription. Future major upgrades are separate. Checkout is disabled while the commercial release is prepared. Existing copies of the earlier MIT release keep their original permissions.",
+      "The planned price is $9.99 for DockGrove 1, including maintenance updates and use on up to three personal Macs. Future major upgrades are separate purchases.",
   },
   {
     question: "What do the AI widgets measure?",
@@ -42,8 +42,8 @@ export const FAQ: readonly FaqItem[] = [
       "Notes and voice memos stay on your Mac. API keys stay in Keychain. Connect only the widgets you want, and grant permissions when a feature needs them.",
   },
   {
-    question: "Is this ready for everyone?",
+    question: "Where can I get DockGrove?",
     answer:
-      "It is an early-access preview. The app is not Apple-notarized yet, some integrations require account setup, and it does not offer every feature of commercial Dock apps. Read the setup guide and known limitations before installing.",
+      "You can try the interactive Dock on this page now. The commercial Mac download will be available after signing and notarization. Follow release updates below for availability.",
   },
 ];

@@ -127,11 +127,11 @@ enum LicenseVault {
     private(set) var timer: Timer?
     private var lastRefresh = Date.distantPast
     private var serverRejectedCache = false
-    private let commercial: Bool
+    let requiresActivation: Bool
     private let transport: (URLRequest) async throws -> (Data, URLResponse)
     private let openURL: (URL) -> Bool
     static let liveTransport: (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
-    var permitsFeatures: Bool { !commercial || valid }
+    var permitsFeatures: Bool { !requiresActivation || valid }
     private var existingDevice: String? {
         guard let data = LicenseVault.read("device"), let value = String(data: data, encoding: .utf8), UUID(uuidString: value) != nil else { return nil }
         return value
@@ -145,7 +145,7 @@ enum LicenseVault {
     init(commercial: Bool = LicenseConfiguration.commercial,
          transport: @escaping (URLRequest) async throws -> (Data, URLResponse) = LicenseManager.liveTransport,
          openURL: @escaping (URL) -> Bool = NSWorkspace.shared.open) {
-        self.commercial = commercial; self.transport = transport; self.openURL = openURL
+        requiresActivation = commercial; self.transport = transport; self.openURL = openURL
         restoreCached()
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.periodicCheck() }
@@ -226,10 +226,25 @@ struct LicenseSettingsView: View {
     @State private var key: String
     init(license: LicenseManager = .shared, key: String = "") { self.license = license; _key = State(initialValue: key) }
     var body: some View {
+        if license.requiresActivation {
+            activationSettings
+        } else {
+            Label {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Full access").font(.headline)
+                    Text("All DockGrove features are included in this development build.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: "checkmark.seal").foregroundStyle(.tint)
+            }
+        }
+    }
+
+    private var activationSettings: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("DockGrove license").font(.headline)
             Text("One-time purchase · This major version and its maintenance updates. See the purchase page for pricing and device allowance.").font(.caption)
-            if !LicenseConfiguration.commercial { Text("Development build · No purchase required here. Not a commercial release artifact.").font(.caption).foregroundStyle(.secondary) }
             Text("Payment integration is in test mode.").font(.caption).foregroundStyle(.secondary)
             SecureField("License key", text: $key).textFieldStyle(.roundedBorder)
             HStack {

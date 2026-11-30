@@ -117,7 +117,7 @@ export default function NotchShowcase() {
         <h2>Keep it close.</h2>
         <p className={h.description}>Music, focus, and files.{" "}<br/>Hover or click to open.</p>
         <div className={h.controls} role="group" aria-label="Preview notch view" ref={controls}>
-          {(["Home", "Files", "Closed"] as const).map(name => <button key={name} type="button" aria-pressed={view === name} aria-controls="notch-desktop-preview" onClick={() => choose(name)}>{name}</button>)}
+          {(["Home", "Files", "Closed"] as const).map(name => <button key={name} id={`preview-notch-${name}`} type="button" aria-label={name} aria-pressed={view === name} aria-controls="notch-desktop-preview" onClick={() => choose(name)}>{name}</button>)}
         </div>
         <ul className={h.notchPoints}>
           <li><b>Open it your way.</b> Reach the notch or click it. Turn either behavior off in Settings.</li>
@@ -142,8 +142,8 @@ export default function NotchShowcase() {
                     <span>{tab === "Home" ? "⌕  Find a widget" : "File tray · 2 files"}</span>
                     <span/>
                     <div>
-                      {(["Home", "Files"] as const).map(name => <button key={name} type="button" tabIndex={-1} data-active={tab === name} onClick={() => setTab(name)}>{name}</button>)}
-                      <button type="button" tabIndex={-1} className={h.collapse} onClick={() => setManually(false)}>⌃</button>
+                      {(["Home", "Files"] as const).map(name => <label key={name} htmlFor={`preview-notch-${name}`} data-active={tab === name}>{name}</label>)}
+                      <label htmlFor="preview-notch-Closed" className={h.collapse}>⌃</label>
                     </div>
                   </div>
                   {tab === "Home"

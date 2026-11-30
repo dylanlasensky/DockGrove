@@ -145,10 +145,19 @@ test('recovery request trims the email and posts it',async()=>{
  assert.equal(calls[0][1].body,'{"email":"you@example.com"}');
 });
 
+test('a successful HTML fallback cannot confirm recovery or masquerade as a download',async()=>{
+ const html=async()=>new Response('<!doctype html><title>DockGrove</title>',{status:200});
+ await assert.rejects(commerce.requestRecovery('you@example.com',html),{message:commerce.UNAVAILABLE_MESSAGE});
+ await assert.rejects(commerce.requestRecovery('you@example.com',async()=>Response.json({})),{message:commerce.UNAVAILABLE_MESSAGE});
+ await assert.rejects(commerce.downloadApp('fixture-license',html),{message:commerce.DOWNLOAD_UNAVAILABLE_MESSAGE});
+ await assert.rejects(commerce.downloadApp('fixture-license',async()=>new Response()),{message:commerce.DOWNLOAD_UNAVAILABLE_MESSAGE});
+});
+
 test('download posts the license and reports unavailability without losing it',async()=>{
- const ok=mockFetch({'/api/download':{body:{},blob:'zip'}});
+ const payload=new Uint8Array([0x50,0x4b,0x03,0x04,0x14,0x00]);
+ const ok=mockFetch({'/api/download':{body:{},blob:payload}});
  const blob=await commerce.downloadApp('fixture-license',ok.fetch);
- assert.equal(await blob.text(),'zip');
+ assert.deepEqual(new Uint8Array(await blob.arrayBuffer()),payload);
  assert.deepEqual(ok.calls[0],['/api/download',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:'{"licenseKey":"fixture-license"}'}]);
  await assert.rejects(commerce.downloadApp('fixture-license',mockFetch().fetch),{message:'Unavailable'});
  const silent={fetch:async()=>({ok:false,json:async()=>{throw new Error('no body');}})};

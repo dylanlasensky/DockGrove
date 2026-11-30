@@ -50,6 +50,31 @@ import AppKit
         XCTAssertEqual(Set(StudioSection.allCases.map(\.subtitle)).count, 5)
     }
 
+    func testCompanionSampleRendersWithoutStartingAnAnimation() throws {
+        let portrait = ImageRenderer(content: CompanionSamplePortrait().frame(width: 60, height: 54))
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(portrait.cgImage))
+        var visiblePixels = 0
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 {
+                visiblePixels += 1
+            }
+        }
+        XCTAssertGreaterThan(visiblePixels, 100)
+        XCTAssertLessThan(visiblePixels, bitmap.pixelsWide * bitmap.pixelsHigh)
+
+        let samples = SettingsHarness(VStack {
+            WidgetShowcase(kind: .pet)
+            ForEach([WidgetShapeStyle.square, .circle, .pill]) { style in
+                ShapedWidgetFace(kind: .pet, style: style, caption: "Companion", accent: .orange)
+            }
+        }, width: 220, height: 340)
+        defer { samples.close() }
+        XCTAssertTrue(samples.views(CompanionStage.self).isEmpty)
+        let live = SettingsHarness(ShapedWidgetFace(kind: .pet, style: .circle, caption: "Companion", accent: .orange, animal: "Miso"), width: 100, height: 100)
+        defer { live.close() }
+        XCTAssertEqual(live.views(CompanionStage.self).count, 1)
+    }
+
     func testSidebarActionsAndSectionSwitching() {
         let model = makeSettingsModel(self)
         let harness = settings(model, .connections, height: 1000)
@@ -72,6 +97,10 @@ import AppKit
         model.isAdditionalDock = true
         for section in StudioSection.allCases {
             let harness = settings(model, section, access: .fixed(features: false, tier: .free, purchases: false), height: 900)
+            if section != .purchases {
+                // Each restricted section has a visible route to activation.
+                harness.press("Open license settings")
+            }
             harness.close()
         }
         let harness = settings(model, .library, access: .fixed(tier: .free, purchases: true), height: 900)
@@ -129,18 +158,20 @@ import AppKit
         model.toolkit.applications = [DockApp(url: first), DockApp(url: second)]
         let harness = settings(model, .library)
         defer { harness.close() }
+        harness.type("focus", into: harness.textFields()[0])
         harness.select(1, in: harness.segments()[0])
         harness.settle()
+        XCTAssertEqual(harness.textFields()[0].stringValue, "")
         let sources = harness.views(NativeStudioDragSource.SourceView.self)
         XCTAssertEqual(sources.count, 2)
         sources[0].clicked?()
         XCTAssertTrue(model.apps.isEmpty)
-        harness.press("Add Alpha from Dock library")
+        harness.press("Add Alpha to Dock")
         XCTAssertEqual(model.apps.map(\.id), [first.standardizedFileURL.path])
         harness.settle()
         harness.views(NativeStudioDragSource.SourceView.self)[0].clicked?()
         XCTAssertEqual(model.apps.count, 1)
-        harness.press("Remove Alpha from Dock library")
+        harness.press("Remove Alpha from Dock")
         XCTAssertTrue(model.apps.isEmpty)
         harness.type("Beta", into: harness.textFields()[0])
         harness.type("nothing-matches", into: harness.textFields()[0])
@@ -148,6 +179,9 @@ import AppKit
         harness.press("Refresh installed apps")
         harness.settle(0.3)
         harness.select(0, in: harness.segments()[0])
+        XCTAssertEqual(harness.textFields()[0].stringValue, "focus")
+        harness.select(1, in: harness.segments()[0])
+        XCTAssertEqual(harness.textFields()[0].stringValue, "nothing-matches")
     }
 
     func testAppearanceControls() {

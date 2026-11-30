@@ -441,7 +441,7 @@ enum ClaudeStatusLineSetup {
         pasteboard.clearContents()
         pasteboard.setString("gemini --output-format json -p 'YOUR PROMPT' | " + ClaudeStatusLineSetup.quote(Bundle.main.executableURL!.path) + " --gemini-report", forType: .string)
     }
-    deinit { timer?.invalidate() }
+    deinit { timer?.invalidate(); usageTimer?.invalidate() }
 }
 struct LocalAIUsageView: View {
     @Environment(\.connectionSetupAllowed) private var environmentSetupAllowed

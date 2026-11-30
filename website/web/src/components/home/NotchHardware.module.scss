@@ -221,7 +221,7 @@
   align-items: center;
   gap: 6px;
 }
-.shelfHeader button {
+.shelfHeader label {
   border: 0;
   background: transparent;
   color: inherit;
@@ -231,7 +231,7 @@
   border-radius: 12px;
   cursor: pointer;
 }
-.shelfHeader button[data-active="true"] {
+.shelfHeader label[data-active="true"] {
   background: #ffffff15;
   color: white;
 }

@@ -30,12 +30,17 @@ struct ShapedWidgetFace: View {
     let style: WidgetShapeStyle
     let caption: String
     let accent: Color
-    var animal = "Miso"
+    var animal: String?
     var resting = false
     var weatherAttribution = false
     private var glyph: some View {
         Group {
-            if kind == .pet { CatPortrait(resting: resting, animal: animal, accent: accent).frame(width: 40, height: 35) }
+            if kind == .pet {
+                Group {
+                    if let animal { CatPortrait(resting: resting, animal: animal, accent: accent) }
+                    else { CompanionSamplePortrait() }
+                }.frame(width: 40, height: 35)
+            }
             else { Image(systemName: kind.icon).font(.system(size: 20, weight: .medium)).foregroundStyle(accent) }
         }
     }

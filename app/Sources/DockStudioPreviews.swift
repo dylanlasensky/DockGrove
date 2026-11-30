@@ -48,6 +48,15 @@ extension ToolKind {
     }
 }
 
+/// The catalog illustration shares the live companion's idle artwork without starting a scene.
+struct CompanionSamplePortrait: View {
+    var body: some View {
+        if let frame = CompanionDrawing.rig("Miso")?.frames[8] {
+            Image(decorative: frame, scale: 1).resizable().interpolation(.none).scaledToFit()
+        }
+    }
+}
+
 /// Presentation only: browsing a gallery never starts a microphone, monitor,
 /// permission prompt, network request, or a third-party application.
 struct WidgetShowcase: View {
@@ -56,7 +65,7 @@ struct WidgetShowcase: View {
         HStack(spacing: 10) {
             switch kind {
             case .pet:
-                CatPortrait(resting: false, animal: "Miso", accent: .orange).frame(width: 60, height: 54)
+                CompanionSamplePortrait().frame(width: 60, height: 54)
                 VStack(alignment: .leading, spacing: 4) { Text("A little company").font(.system(size: 11, weight: .semibold)); Text("Happy to see you").font(.system(size: 9)).foregroundStyle(.secondary) }
             case .weather:
                 Image(systemName: "cloud.sun.fill").symbolRenderingMode(.multicolor).font(.system(size: 29))

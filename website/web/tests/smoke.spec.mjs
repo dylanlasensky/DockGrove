@@ -162,12 +162,17 @@ test('mobile menu: Escape closes it wherever focus is and returns focus to the b
   await menu.click();
   await page.evaluate(()=>document.activeElement?.blur()); // Safari leaves a clicked button unfocused.
   assert.equal(await menu.getAttribute('aria-expanded'),'true');
+  const navLinks=page.locator('#main-navigation-links a');
+  assert.equal(await navLinks.count(),4);
+  assert(await navLinks.evaluateAll(links=>links.every(link=>link.getBoundingClientRect().height>=44)), 'all navigation links have full-size touch targets');
   await page.keyboard.press('Escape');
   assert.equal(await menu.getAttribute('aria-expanded'),'false');
   assert.equal(await onButton(),'Toggle navigation');
 
-  await menu.click();
-  await page.locator('#main-navigation-links a').first().focus();
+  await page.keyboard.press('Enter');
+  // Safari on macOS uses Option-Tab to include links with its default keyboard preference.
+  await page.keyboard.press(process.platform==='darwin'?'Alt+Tab':'Tab');
+  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('href')),'#features','keyboard navigation enters the expanded menu');
   await page.keyboard.press('Escape');
   assert.equal(await menu.getAttribute('aria-expanded'),'false');
   assert.equal(await onButton(),'Toggle navigation');
@@ -303,6 +308,12 @@ test('WebKit notch preview: hover opens and closes, a click keeps it open',async
 
  // A shelf opened by a button ignores the pointer leaving.
  assert.equal(await shelfOpen(),true,'starts open on Home');
+ const miniature = page.locator('#notch-desktop-preview');
+ assert.equal(await miniature.locator('button,input,[tabindex]').count(),0,'the illustration adds no duplicate controls');
+ await miniature.locator('label', {hasText:'Files'}).click();
+ assert.equal(await button('Files').getAttribute('aria-pressed'),'true');
+ await miniature.locator('label', {hasText:'Home'}).click();
+ assert.equal(await button('Home').getAttribute('aria-pressed'),'true');
  await mouse.move(point.x,point.y);
  await mouse.move(away.x,away.y);
  await page.waitForTimeout(900);
@@ -377,4 +388,91 @@ test('WebKit notch preview: the buttons work by keyboard and touch, without hove
  await touch.page.touchscreen.tap(desktop.x+desktop.width/2,desktop.y+desktop.height*0.75);
  assert.equal(await touch.shelfOpen(),false,'a tap outside closes');
  await touch.context.close();
+});
+
+test('commerce links respect the service configuration across visits', async () => {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    const redemptions = [];
+    const apiPaths = [];
+    await page.route('**/api/**', async route => {
+      const pathname = new URL(route.request().url()).pathname;
+      apiPaths.push(pathname);
+      if (pathname === '/api/recover/complete') {
+        const {token} = route.request().postDataJSON();
+        redemptions.push(token);
+        return route.fulfill({json: {licenseKey: 'restored-' + token}});
+      }
+      return route.fulfill({json: pathname === '/api/product'
+        ? JSON.parse(fs.readFileSync(path.join(out, 'product.json'), 'utf8'))
+        : {status: 'pending'}});
+    });
+    await page.goto(origin + '/recover#token=fixture-one');
+    await page.waitForFunction(() => location.hash === '');
+    if (process.env.NEXT_PUBLIC_API_ENABLED === 'true') {
+      await page.getByText('restored-fixture-one', {exact: true}).waitFor();
+      await page.evaluate(() => { location.hash = 'token=fixture-two'; });
+      await page.getByText('restored-fixture-two', {exact: true}).waitFor();
+      assert.deepEqual(redemptions, ['fixture-one', 'fixture-two']);
+    } else {
+      assert.equal(await page.getByRole('textbox').count(), 0);
+      await page.getByRole('link', {name: 'Purchase support'}).waitFor();
+      await page.goto(origin + '/purchase?status=success');
+      await page.getByRole('link', {name: 'View release details'}).waitFor();
+      assert.deepEqual(apiPaths, [], 'static site never requests an unavailable service');
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test('launcher search can pin and replace apps without duplicate pins', async () => {
+  await withHome({width:390,height:844}, async page => {
+    const demo = page.locator('#launcher');
+    await demo.getByRole('button', {name:'+ Add', exact:true}).click();
+    const search = demo.getByRole('searchbox', {name:'Search applications'});
+    await search.fill('Messages');
+    await search.press('Enter');
+    assert.match(await demo.getByRole('status').innerText(), /Messages added/);
+    await demo.getByRole('button', {name:'Messages, already pinned'}).click();
+    assert.match(await demo.getByRole('status').innerText(), /already in/);
+    await demo.getByRole('button', {name:'Replace', exact:true}).click();
+    await demo.getByRole('button', {name:'Replace Safari with Maps',exact:true}).click();
+    assert.match(await demo.getByRole('status').innerText(), /Maps replaced Safari/);
+    await demo.getByRole('button', {name:'+ Add', exact:true}).click();
+    assert.equal(await demo.getByRole('button', {name:'Maps, already pinned'}).count(), 1);
+    assert.equal(await demo.getByRole('button', {name:'Pin Safari',exact:true}).count(), 1);
+  });
+});
+
+test('phone Dock stays in one row and its windows can be searched, filtered and restored', async () => {
+  for (const width of [320,390,768]) await withHome({width,height:844}, async page => {
+    const hero = page.locator('#top');
+    const cube = hero.getByRole('button',{name:'Show open and minimized sample windows'});
+    const cubeSize = await cube.boundingBox();
+    assert.ok(cubeSize.width >= 44 && cubeSize.height >= 44, 'window shelf has a full-size touch target at '+width);
+    const bar = cube.locator('../..');
+    const geometry = await bar.evaluate(dock => {
+      const rect = dock.getBoundingClientRect();
+      const children = Array.from(dock.children, el => el.getBoundingClientRect()).filter(r=>r.width);
+      return children.every(r=>r.left>=rect.left && r.right<=rect.right+1 && r.top<=rect.top+rect.height/2 && r.bottom>=rect.top+rect.height/2);
+    });
+    assert.ok(geometry, 'all visible tiles fit a single row at '+width);
+    await cube.click();
+    const dialog = hero.getByRole('dialog', {name:'Sample window shelf'});
+    const box = await dialog.boundingBox();
+    assert.ok(box.x >= 0 && box.x+box.width <= width, 'window shelf is inside the viewport');
+    const search = dialog.getByRole('textbox', {name:'Search sample windows'});
+    assert.equal(await search.evaluate(el=>document.activeElement===el),true);
+    await search.fill('notes');
+    await dialog.getByRole('button',{name:'Open',exact:true}).click();
+    assert.equal(await dialog.getByText('No matching windows.').count(),1);
+    await dialog.getByRole('button',{name:'Minimized',exact:true}).click();
+    await dialog.getByRole('button',{name:/A good idea/}).click();
+    await dialog.getByRole('button',{name:'Open',exact:true}).click();
+    assert.equal(await dialog.getByRole('button',{name:/A good idea/}).count(),1);
+    await page.keyboard.press('Escape');
+    assert.equal(await cube.evaluate(el=>document.activeElement===el),true);
+  });
 });

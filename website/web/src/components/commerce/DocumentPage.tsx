@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import SkipLink from "@/components/site/SkipLink";
+import { API_ENABLED } from "@/lib/commerce";
 import PreviewBanner from "@/components/site/PreviewBanner";
 import Brand from "@/components/site/Brand";
 import { document, link, p } from "./classes";
@@ -10,7 +11,7 @@ export default function DocumentPage({ children }: { children: ReactNode }) {
   return (
     <>
       <SkipLink />
-      <PreviewBanner />
+      {API_ENABLED && <PreviewBanner />}
       <main className={document} id="main">
         <Brand />
         {children}

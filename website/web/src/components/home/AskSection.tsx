@@ -7,9 +7,7 @@ import s from "./Closing.module.scss";
 export default function AskSection() {
   return <section id="questions" className={s.ask}>
     <Reveal className={s.askIntro}>
-      <p className={s.eyebrow}>GOOD QUESTIONS.</p>
-      <h2>A few things to know.</h2>
-      <p>DockGrove is an early-access preview on its way to a commercial release. Here is what it does today, and what it doesn’t yet.</p>
+      <h2>Questions about DockGrove?</h2>
       <ul className={s.askLinks}>
         <li><a href="/privacy">Privacy details <span aria-hidden="true">↗</span></a></li>
         <li><a href="/terms">Terms <span aria-hidden="true">↗</span></a></li>

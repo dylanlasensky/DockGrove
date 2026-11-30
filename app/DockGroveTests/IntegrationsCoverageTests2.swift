@@ -448,6 +448,19 @@ final class IntegrationsAudio: AudioHardware {
         try await Task.sleep(nanoseconds: 1_300_000_000)
     }
 
+    func testBoundedProcessHandlesStdoutClosingBeforeExit() async throws {
+        let result = try await Task.detached {
+            try BoundedProcess.run("/bin/sh", arguments: ["-c", "printf music; exec 1>&-; sleep 0.1"], timeout: 3)
+        }.value
+        XCTAssertEqual(result, Data("music".utf8))
+        do {
+            _ = try await Task.detached {
+                try BoundedProcess.run("/bin/sh", arguments: ["-c", "exec 1>&-; exec /bin/sleep 5"], timeout: 0.3)
+            }.value
+            XCTFail("Expected a timeout after stdout closed")
+        } catch UsageError.timeout { }
+    }
+
     func testPlayerViewStatesAndActions() {
         let script = Script()
         let player = player("com.spotify.client", script: script)

@@ -1,8 +1,10 @@
+import Link from "next/link";
+import { API_ENABLED } from "@/lib/commerce";
 import type { Metadata } from "next";
 import DocumentPage from "@/components/commerce/DocumentPage";
 import PurchaseFlow from "@/components/commerce/PurchaseFlow";
 import { sharedOpenGraph } from "@/lib/metadata";
-import { fine, h1 } from "@/components/commerce/classes";
+import { button, h1, p } from "@/components/commerce/classes";
 
 const title = "Your purchase — DockGrove";
 
@@ -15,12 +17,13 @@ export const metadata: Metadata = {
 export default function PurchasePage() {
   return (
     <DocumentPage>
-      <h1 className={h1}>Your next little upgrade.</h1>
-      <PurchaseFlow />
-      <p className={fine}>
-        The return page alone is not proof of payment. A license appears only
-        after the server verifies Stripe’s payment record.
-      </p>
+      <h1 className={h1}>{API_ENABLED ? "Your purchase" : "DockGrove availability"}</h1>
+      {API_ENABLED ? <PurchaseFlow /> : (
+        <>
+          <p className={p}>Public purchases will open with the commercial release of DockGrove.</p>
+          <Link className={button} href="/#download">View release details</Link>
+        </>
+      )}
     </DocumentPage>
   );
 }
