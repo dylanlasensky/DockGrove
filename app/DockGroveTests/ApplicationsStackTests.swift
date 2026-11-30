@@ -1030,15 +1030,17 @@ import SwiftUI
         XCTAssertTrue(StackCalloutShape(arrowOnBottom: false, arrowX: 100).path(in: CGRect(x: 0, y: 0, width: 200, height: 120)).contains(CGPoint(x: 100, y: 4)))
     }
 
-    func testFirstOpenStackShowsDiscoveredAppsWithoutReopeningAndKeepsKeyboardSelection() throws {
+    func testFirstOpenStackShowsDiscoveredAppsWithoutReopeningAndKeepsKeyboardSelection() async throws {
         let model = model(apps: StackPopoverLayout.fanLimit + 2, scan: false)
         let kit = model.toolkit
         let stack = AppsStackPopover.shared
         var presentations = 0
         stack.present = { _ in presentations += 1 }
-        func waitForScan() {
-            let deadline = Date().addingTimeInterval(5)
-            while kit.scanningApps && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        func waitForScan() async {
+            let finished = expectation(description: "Application discovery has published the reconciled catalog")
+            let observation = kit.$scanningApps.first(where: { !$0 }).sink { _ in finished.fulfill() }
+            await fulfillment(of: [finished], timeout: 30)
+            observation.cancel()
             XCTAssertFalse(kit.scanningApps)
         }
 
@@ -1046,7 +1048,7 @@ import SwiftUI
         stack.show(model: model, anchor: bottomTile, visible: visible)
         let panel = try XCTUnwrap(stack.panel)
         let host = try XCTUnwrap(panel.contentView)
-        waitForScan()
+        await waitForScan()
         XCTAssertTrue(stack.panel === panel)
         XCTAssertTrue(panel.contentView === host)
         XCTAssertEqual(presentations, 1)
@@ -1063,7 +1065,7 @@ import SwiftUI
         let newApp = root.appendingPathComponent("Aardvark.app")
         try FileManager.default.createDirectory(at: newApp.appendingPathComponent("Contents"), withIntermediateDirectories: true)
         kit.scanApplications(force: true)
-        waitForScan()
+        await waitForScan()
         XCTAssertEqual(stack.apps.first, DockApp(url: newApp))
         let movedIndex = try XCTUnwrap(stack.navigator.selection)
         XCTAssertGreaterThan(movedIndex, originalIndex)
