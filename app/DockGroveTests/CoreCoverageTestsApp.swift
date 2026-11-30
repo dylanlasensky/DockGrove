@@ -161,8 +161,8 @@ private final class CoreOtherInstance: NSRunningApplication {
         XCTAssertEqual(HotKey.toggleHiding, HotKey(keyCode: 2, modifiers: UInt32(256 | 2048)), "D with Command and Option")
 
         let items = try XCTUnwrap(delegate.status.menu?.items)
-        XCTAssertEqual(items.map(\.title), ["Settings…", "Turn Hiding On", "Hide DockGrove", "Refresh usage", "Restore Apple Dock", "Quit DockGrove"])
-        let hiding = items[1], visibility = items[2]
+        XCTAssertEqual(items.map(\.title), ["Focus DockGrove", "Settings…", "Turn Hiding On", "Hide DockGrove", "Refresh usage", "Restore Apple Dock", "Quit DockGrove"])
+        let hiding = items[2], visibility = items[3]
         XCTAssertEqual(hiding.keyEquivalent, "d"); XCTAssertEqual(hiding.keyEquivalentModifierMask, [.option, .command], "⌥⌘D shown in the menu")
         XCTAssertEqual(visibility.keyEquivalent, "d"); XCTAssertEqual(visibility.keyEquivalentModifierMask, [.command])
 
@@ -184,8 +184,9 @@ private final class CoreOtherInstance: NSRunningApplication {
         XCTAssertFalse(preferences.object(forKey: "dockVisible") as? Bool ?? true, "visibility persists")
         XCTAssertTrue(delegate.validateMenuItem(visibility))
         XCTAssertEqual(visibility.title, "Show DockGrove")
-        XCTAssertTrue(delegate.validateMenuItem(items[0]), "other items stay enabled")
-        XCTAssertEqual(items[0].title, "Settings…")
+        XCTAssertFalse(delegate.validateMenuItem(items[0]), "explicitly hidden Dock stays hidden")
+        XCTAssertTrue(delegate.validateMenuItem(items[1]), "other items stay enabled")
+        XCTAssertEqual(items[1].title, "Settings…")
 
         // ⌥⌘D always recovers a Dock that was switched off.
         hotKeys.handlers[0]()
@@ -197,6 +198,96 @@ private final class CoreOtherInstance: NSRunningApplication {
         XCTAssertTrue(self.delegate(["DockGrove", "--ui-test"]).hotKeys is InertHotKeyRegistrar, "UI-test launches stay inert")
         XCTAssertFalse(InertHotKeyRegistrar().register(.toggleHiding) {}, "inert registrar registers nothing")
         InertHotKeyRegistrar().unregisterAll()
+    }
+
+    func testFocusDockFromStatusMenuHonorsVisibilityAndSecondaryDock() throws {
+        let preferences = suite()
+        preferences.set(true, forKey: "hasLaunched02")
+        let delegate = delegate(["DockGrove", "--ui-test"], preferences: preferences)
+        delegate.windowList = { [] }
+        delegate.pointerLocation = { NSPoint(x: -30_000, y: -30_000) }
+        launch(delegate)
+        delegate.visibilityTimer?.invalidate()
+        let menu = try XCTUnwrap(delegate.status.menu)
+        delegate.menuNeedsUpdate(menu)
+        let focus = try XCTUnwrap(menu.item(withTitle: "Focus DockGrove"))
+        XCTAssertEqual(focus.keyEquivalent, "")
+        XCTAssertNil(focus.submenu)
+        XCTAssertEqual(delegate.status.button?.accessibilityLabel(), "DockGrove")
+        delegate.model.toolkit.autoHide = true
+        delegate.visibility = DockVisibility()
+        delegate.checkAutoHide()
+        XCTAssertFalse(delegate.panel.isVisible)
+        menu.performActionForItem(at: menu.index(of: focus))
+        XCTAssertTrue(delegate.model.keyboard.active)
+        XCTAssertTrue(delegate.panel.isVisible)
+        XCTAssertTrue(delegate.model.toolkit.autoHide)
+        delegate.checkAutoHide()
+        XCTAssertTrue(delegate.panel.isVisible, "The pointer stays outside while navigating")
+        delegate.screenSlept()
+        XCTAssertFalse(delegate.model.keyboard.active)
+        XCTAssertFalse(delegate.panel.isVisible)
+        delegate.focusDock(focus)
+        XCTAssertFalse(delegate.model.keyboard.active, "Keyboard navigation respects sleep even if the panel was hidden")
+        delegate.screenAwake = true
+        let screen = try XCTUnwrap(delegate.model.selectedScreen)
+        let owner = CoreOtherInstance()
+        delegate.windowOwner = { _ in owner }
+        delegate.frontmostPID = { owner.processIdentifier }
+        let full = CGRect(x: screen.frame.minX, y: primaryScreenTop() - screen.frame.maxY,
+                          width: screen.frame.width, height: screen.frame.height)
+        delegate.windowList = { [[kCGWindowOwnerPID as String: owner.processIdentifier, kCGWindowLayer as String: 0,
+                                  kCGWindowBounds as String: full.dictionaryRepresentation]] }
+        delegate.focusDock(focus)
+        XCTAssertFalse(delegate.panel.isVisible, "Explicit focus respects another app’s full-screen space")
+        XCTAssertFalse(delegate.model.keyboard.active)
+        let overlapping = CGRect(x: delegate.panel.frame.minX, y: primaryScreenTop() - delegate.panel.frame.maxY,
+                                 width: delegate.panel.frame.width, height: delegate.panel.frame.height)
+        delegate.windowList = { [[kCGWindowOwnerPID as String: owner.processIdentifier, kCGWindowLayer as String: 0,
+                                  kCGWindowBounds as String: overlapping.dictionaryRepresentation]] }
+        delegate.model.toolkit.autoHide = false
+        delegate.model.toolkit.hideOnOverlap = true
+        delegate.checkAutoHide()
+        XCTAssertFalse(delegate.panel.isVisible)
+        delegate.focusDock(focus)
+        XCTAssertTrue(delegate.panel.isVisible, "The explicit keyboard command can reach a Dock hidden for overlap")
+        XCTAssertTrue(delegate.model.toolkit.hideOnOverlap)
+        delegate.panel.orderOut(nil)
+        delegate.windowList = { [] }
+        delegate.workspace.add()
+        let second = try XCTUnwrap(delegate.workspace.docks.first)
+        second.model.dockName = " "
+        delegate.menuNeedsUpdate(menu)
+        XCTAssertNotNil(focus.submenu?.item(withTitle: "Dock 2"))
+        second.model.dockName = delegate.model.dockName
+        delegate.menuNeedsUpdate(menu)
+        let duplicateNames = try XCTUnwrap(focus.submenu).items.map(\.title)
+        XCTAssertEqual(Set(duplicateNames).count, 2, "Matching user-given names stay distinguishable")
+        second.model.dockName = "Work shelf"
+        delegate.menuNeedsUpdate(menu)
+        let choices = try XCTUnwrap(focus.submenu)
+        let secondItem = try XCTUnwrap(choices.item(withTitle: "Work shelf"))
+        delegate.model.setShown(false)
+        XCTAssertTrue(delegate.validateMenuItem(focus))
+        XCTAssertFalse(delegate.validateMenuItem(choices.items[0]))
+        XCTAssertTrue(delegate.validateMenuItem(secondItem))
+        choices.performActionForItem(at: choices.index(of: secondItem))
+        XCTAssertTrue(second.panel.isVisible)
+        XCTAssertTrue(second.model.keyboard.active)
+        XCTAssertFalse(delegate.model.keyboard.active)
+        delegate.spaceChanged()
+        XCTAssertFalse(second.model.keyboard.active)
+        delegate.workspace.remove(second.id)
+        suites.append(delegate.workspace.prefix + second.id)
+        XCTAssertFalse(delegate.validateMenuItem(secondItem))
+        delegate.focusDock(secondItem)
+        delegate.menuNeedsUpdate(menu)
+        XCTAssertNil(focus.submenu)
+        delegate.model.setShown(true)
+        delegate.settlingUntil = .distantPast
+        XCTAssertTrue(delegate.validateMenuItem(focus))
+        menu.performActionForItem(at: menu.index(of: focus))
+        XCTAssertTrue(delegate.model.keyboard.active, "Removing the last extra Dock restores the direct focus command")
     }
 
     func testUnlaunchedDelegateIsInert() {
@@ -337,7 +428,11 @@ private final class CoreOtherInstance: NSRunningApplication {
         XCTAssertTrue(model.replacingDock, "saved replacement preference is re-applied at launch")
         SystemDock.store.removeObject(forKey: DockRestoration.key)
         XCTAssertTrue(preferences.bool(forKey: "hasLaunched02"), "first launch records hasLaunched02")
-        XCTAssertEqual(delegate.status.menu?.items.count, 6, "status menu items")
+        XCTAssertEqual(delegate.status.menu?.items.compactMap(\.action), [
+            #selector(AppDelegate.focusDock(_:)), #selector(AppDelegate.showSettings),
+            #selector(AppDelegate.toggleHiding), #selector(AppDelegate.toggleVisibility),
+            #selector(AppDelegate.refresh), #selector(AppDelegate.restore), #selector(AppDelegate.quit)
+        ])
         XCTAssertTrue(delegate.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: false), "reopen is handled")
         delegate.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
         let loaded = await coreAppWait { PurchaseManager.shared.hasLoadedEntitlements }

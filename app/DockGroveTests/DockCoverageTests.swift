@@ -1265,6 +1265,171 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertFalse(model.apps.contains(idle))
     }
 
+    func testKeyboardOpensPinnedAppsWidgetsAndShelfAcrossPages() throws {
+        let model = dockModel(widgets: ["spacer", "separator", "notes", "focus", "pet"])
+        model.showApplicationsStack = true
+        model.showClock = true
+        model.showUsageCard = true
+        model.toolkit.showRunning = false
+        let panel = DockPanel(contentRect: NSRect(x: -20_000, y: -20_000, width: 600, height: 150),
+                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: DockView(model: model))
+        let harness = DockHarness(view: host, size: host.fittingSize, window: panel)
+        defer {
+            model.companionWindow?.close()
+            model.toolkit.windows.overviewWindow?.close()
+            harness.close()
+        }
+        let firstApp = try XCTUnwrap(model.apps.first)
+        var launched: [URL] = []
+        var settings = 0
+        model.openApplication = { url, done in launched.append(url); done(nil) }
+        model.settingsAction = { settings += 1 }
+        let oldMenus = DockContextMenu.present
+        var menus: [[String]] = []
+        DockContextMenu.present = { menu, _, _ in menus.append(menu.items.map(\.title)) }
+        defer { DockContextMenu.present = oldMenus }
+        func begin() {
+            model.keyboard.begin()
+            panel.focusForKeyboard()
+            harness.spin()
+        }
+        func key(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags = [], settle: Bool = true) {
+            let chars: String
+            switch code {
+            case 36: chars = "\r"
+            case 48: chars = "\t"
+            case 49: chars = " "
+            case 53: chars = "\u{1b}"
+            case 123: chars = "\u{f702}"
+            default: chars = "\u{f703}"
+            }
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+            panel.sendEvent(event)
+            if settle { harness.spin(0.03) }
+        }
+        func move(to id: String, line: UInt = #line) {
+            var visited = Set<String>()
+            while let current = model.keyboard.selection, current != id, visited.insert(current).inserted { key(124) }
+            XCTAssertEqual(model.keyboard.selection, id, line: line)
+            XCTAssertTrue(visited.isDisjoint(with: ["spacer", "separator"]), line: line)
+        }
+        begin()
+        XCTAssertEqual(model.keyboard.selection, DockEntry.applicationsID)
+        key(48); key(48, .shift)
+        XCTAssertEqual(model.keyboard.selection, DockEntry.applicationsID)
+        key(123)
+        XCTAssertEqual(model.keyboard.selection, DockKeyboardNavigation.settings)
+        key(36)
+        XCTAssertEqual(settings, 1)
+        XCTAssertFalse(model.keyboard.active)
+        begin()
+        move(to: "app:" + firstApp.id)
+        key(36)
+        XCTAssertEqual(launched, [firstApp.url])
+        XCTAssertFalse(model.keyboard.active)
+        begin()
+        move(to: "pet")
+        XCTAssertNotNil(model.tileFrames["pet"], "The selected pet is on the displayed page")
+        XCTAssertNil(model.tileFrames[DockEntry.applicationsID], "Moving right crossed the page boundary")
+        key(123)
+        key(124, settle: false) // A fast Return must reach a tile on the page SwiftUI is about to display.
+        key(49)
+        XCTAssertNotNil(model.companionWindow, "Space uses the pet's existing playroom action")
+        begin()
+        move(to: DockKeyboardNavigation.windows)
+        key(36)
+        XCTAssertNotNil(model.toolkit.windows.overviewWindow)
+        begin()
+        move(to: "clock")
+        key(36)
+        XCTAssertTrue(menus.last?.contains("Date & Time Settings…") == true, "Keyboard opens the clock menu: \(menus)")
+        begin()
+        move(to: "add")
+        key(36)
+        XCTAssertTrue(menus.last?.contains("Browse Widgets…") == true, "Keyboard opens the Add options: \(menus)")
+        begin()
+        move(to: "usage")
+        let visibleBeforeUsage = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
+        key(36)
+        harness.spin(0.3)
+        let usagePopover = NSApp.windows.first { $0.isVisible && !visibleBeforeUsage.contains(ObjectIdentifier($0)) }
+        XCTAssertNotNil(usagePopover, "Return opens the usage details popover")
+        usagePopover?.orderOut(nil)
+        begin()
+        key(53)
+        XCTAssertFalse(model.keyboard.active)
+        XCTAssertFalse(panel.isKeyWindow)
+        XCTAssertEqual(launched.count, 1)
+    }
+
+    func testKeyboardHandlesAChangingLayoutWithoutOpeningAStaleTile() {
+        let keys = DockKeyboardNavigation()
+        keys.begin()
+        XCTAssertNil(keys.selection, "A newly revealed Dock can populate after the command arrives")
+        keys.layout(pages: [["first"], ["next"]], currentPage: 1, unlocked: true)
+        XCTAssertEqual(keys.selection, "next")
+        var opened = 0
+        keys.activate("next", mounted: false) { opened += 1 }
+        keys.tileAppeared("next")
+        keys.end() // Escape or a focus change before the view finished mounting.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        XCTAssertEqual(opened, 0)
+
+        keys.begin()
+        keys.activate("next", mounted: false) { opened += 1 }
+        keys.layout(pages: [[]], currentPage: 0, unlocked: false)
+        keys.tileAppeared("next")
+        XCTAssertEqual(keys.selection, DockKeyboardNavigation.activation)
+        keys.move(-1)
+        XCTAssertEqual(keys.selection, DockKeyboardNavigation.settings)
+        keys.move(1)
+        XCTAssertEqual(keys.selection, DockKeyboardNavigation.activation)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        XCTAssertEqual(opened, 0, "A revoked or removed tile cannot open when an old render callback arrives")
+    }
+
+    func testFittedDockLeavesBothEndTilesFullyVisible() throws {
+        let model = dockModel(widgets: [])
+        model.apps = [hostApp]
+        model.showApplicationsStack = false
+        model.showClock = false
+        model.showUsageCard = false
+        model.widthFraction = 1
+        model.fitToolbarToContent = true
+        let view = NSHostingView(rootView: DockView(model: model))
+        let harness = DockHarness(view: view, size: view.fittingSize)
+        defer { harness.close() }
+        let firstTile = try XCTUnwrap(model.tileFrames["app:" + hostApp.id])
+        let lastTile = try XCTUnwrap(model.tileFrames["add"])
+        let previous = try XCTUnwrap(harness.frame("Previous Dock page"))
+        let next = try XCTUnwrap(harness.frame("Next Dock page"))
+        XCTAssertGreaterThanOrEqual(firstTile.minX - previous.maxX, 7.5, "No leading edge of the first tile gets clipped")
+        XCTAssertGreaterThanOrEqual(next.minX - lastTile.maxX, 7.5, "The last tile fits within the same page")
+    }
+
+    func testWindowShelfButtonKeepsItsAccessibleTargetAtEveryDockSize() throws {
+        let model = dockModel(widgets: [])
+        defer { model.toolkit.windows.overviewWindow?.close() }
+        for (size, appearance) in [(32.0, NSAppearance.Name.aqua), (48, .darkAqua), (64, .accessibilityHighContrastDarkAqua)] {
+            let view = WindowShelfButton(manager: model.toolkit.windows, enabled: true, dockIconSize: size).buttonStyle(.plain)
+            let harness = DockHarness(view, size: CGSize(width: 90, height: 70))
+            defer { harness.close() }
+            harness.window.appearance = NSAppearance(named: appearance)
+            harness.spin()
+            let frame = try XCTUnwrap(harness.frame("Open and minimized windows"))
+            XCTAssertGreaterThanOrEqual(frame.width, 44)
+            XCTAssertGreaterThanOrEqual(frame.height, 44)
+            let center = CGPoint(x: frame.midX, y: frame.midY)
+            harness.hover(center, entering: true)
+            harness.hover(center, entering: false)
+            XCTAssertTrue(harness.press("Open and minimized windows"))
+            XCTAssertNotNil(model.toolkit.windows.overviewWindow)
+        }
+    }
+
     func testAddTileMenu() throws {
         let model = dockModel(widgets: [])
         model.widthFraction = 1

@@ -156,7 +156,7 @@ export default function SupportPage() {
         <ul className={list}>
           <li>
             <strong>Why:</strong> to find, restore, move and resize windows of other apps. The Your
-            windows cube, the Windows widget and window snapping use it. Window titles stay in
+            window overview button, the Windows widget and window snapping use it. Window titles stay in
             memory.
           </li>
           <li>
@@ -288,7 +288,7 @@ export default function SupportPage() {
         </p>
         <h3 className={subheading}>A window is missing from the overview</h3>
         <p>
-          Click the cube at the end of the Dock, select <strong>All</strong>, clear the search, and
+          Click the overlapping windows at the end of the Dock, select <strong>All</strong>, clear the search, and
           choose <strong>Refresh windows</strong>. Browser tabs share their browser window.
           Click a minimized window to restore it, or choose <strong>Mission Control</strong> for the
           system overview.

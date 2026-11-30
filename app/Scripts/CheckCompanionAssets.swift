@@ -19,7 +19,7 @@ import AppKit
     if index>=12 {m.activity = .sleep;m.weights=[.sleep:index==12 ? 0.25:index==13 ? 0.6:1];m.total=Double(index-14)/1.2+2}
     let scale=min(256*0.66/atlas.sharedBounds.width,192*0.82/atlas.sharedBounds.height)
     let width=atlas.sharedBounds.width*scale,span=256-width-8
-    let strideFraction=name=="Rabbit" ? 0.20:name=="Cow" ? 0.10:0.12
+    let strideFraction=CompanionDrawing.stride(for:name)
     m.travelDistance=Double(index%8)/8*width*strideFraction/span
     if name=="Dragon" && index<8 {m.total=Double(index)/9}
     let chosen=CompanionDrawing.frameIndex(animal:name,motion:m)

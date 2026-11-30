@@ -1982,21 +1982,21 @@ button.tile:active {
   flex-shrink: 0;
   color: inherit;
 }
-.cubeButton {
+.windowShelfButton {
   display: grid;
   place-items: center;
   width: 44px;
   height: 48px;
-  border: 1px solid #ffffff20;
+  border: 0;
   border-radius: 11px;
-  background: #ffffff10;
+  background: transparent;
   color: inherit;
 }
-.cubeButton svg {
-  width: 27px;
-  height: 27px;
+.windowShelfButton svg {
+  width: 25px;
+  height: 25px;
 }
-.cubeButton:hover {
+.windowShelfButton:hover, .windowShelfButton[aria-expanded="true"] {
   background: #ffffff20;
 }
 .windowPreview {
@@ -2122,12 +2122,12 @@ button.tile:active {
   .stage .apps img:nth-child(3) {
     display: none;
   }
-  .cubeButton {
+  .windowShelfButton {
     width: 44px;
     height: 44px;
     border-radius: 9px;
   }
-  .cubeButton svg {
+  .windowShelfButton svg {
     width: 24px;
     height: 24px;
   }

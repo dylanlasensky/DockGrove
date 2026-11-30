@@ -35,7 +35,16 @@ struct DockApp: Identifiable, Equatable {
     @Published var apps: [DockApp] = []
     @Published var entryOrder: [String] = [] { didSet { defaults.set(entryOrder, forKey:"entryOrder") } }
     @Published var iconSize: Double { didSet { defaults.set(iconSize, forKey: "iconSize") } }
-    @Published var accent: String { didSet { defaults.set(accent, forKey: "accent") } }
+    @Published var accent: String {
+        didSet {
+            defaults.set(accent, forKey: "accent")
+            if AccentPalette.rgb(oldValue) != nil { defaults.set(oldValue, forKey: "lastCustomAccent") }
+            if AccentPalette.rgb(accent) != nil { defaults.set(accent, forKey: "lastCustomAccent") }
+        }
+    }
+    var lastCustomAccent: String? {
+        AccentPalette.rgb(accent) == nil ? defaults.string(forKey: "lastCustomAccent") : accent
+    }
     @Published var showClock: Bool { didSet { defaults.set(showClock, forKey: "showClock") } }
     @Published var showApplicationsStack: Bool { didSet { defaults.set(showApplicationsStack, forKey: "showApplicationsStack") } }
     @Published var usageEnabled: Bool { didSet { defaults.set(usageEnabled, forKey: "usageEnabled") } }
@@ -115,6 +124,7 @@ struct DockApp: Identifiable, Equatable {
     }
     var settingsAction: (() -> Void)?
     let studioSectionRequests = PassthroughSubject<StudioSection, Never>()
+    let keyboard = DockKeyboardNavigation()
     func openStudioSection(_ section: StudioSection) {
         settingsAction?()
         studioSectionRequests.send(section)
@@ -307,18 +317,40 @@ struct DockApp: Identifiable, Equatable {
         rememberTileOrder()
         let item = apps.remove(at: origin); apps.insert(item, at: origin < dest ? dest - 1 : dest); persistApps()
     }
-    func saveProfile() {
-        let name = toolkit.profileName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        let profile = DockProfile(
+    private func currentProfile(named name: String, id: UUID = UUID()) -> DockProfile {
+        DockProfile(
             showClock: showClock, showUsageCard: showUsageCard, showApplicationsStack: showApplicationsStack,
-            name: name, apps: apps.map(\.id), widgets: toolkit.enabled, accent: accent, size: iconSize,
+            id: id, name: name, apps: apps.map(\.id), widgets: toolkit.enabled, accent: accent, size: iconSize,
             richWidgets: toolkit.richWidgets, theme: theme, widthFraction: widthFraction, alignment: alignment,
             elevation: elevation, edge: toolkit.edge, albumColors: albumColors, entryOrder: entryOrder,
             widgetShapes: toolkit.widgetShapes, toolbarHeight: toolbarHeight, fitToolbarToContent: fitToolbarToContent
         )
-        toolkit.profiles.append(profile)
+    }
+
+    @discardableResult func saveProfile(asCopy: Bool = false) -> Bool {
+        let requested = toolkit.profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !requested.isEmpty else { return false }
+        let existing = Set(toolkit.profiles.map { DockProfile.nameKey($0.name) })
+        var name = requested
+        var suffix = 2
+        while existing.contains(DockProfile.nameKey(name)) {
+            guard asCopy else { return false }
+            name = "\(requested) (\(suffix))"
+            suffix += 1
+        }
+        toolkit.profiles.append(currentProfile(named: name))
         toolkit.profileName = ""
+        return true
+    }
+
+    @discardableResult func updateProfile(_ id: UUID) -> DockProfile? {
+        guard let index = toolkit.profiles.firstIndex(where: { $0.id == id }),
+              DockProfile.nameKey(toolkit.profiles[index].name) == DockProfile.nameKey(toolkit.profileName)
+        else { return nil }
+        let previous = toolkit.profiles[index]
+        toolkit.profiles[index] = currentProfile(named: previous.name, id: previous.id)
+        toolkit.profileName = ""
+        return previous
     }
     func applyProfile(_ profile: DockProfile) {
         rememberStudioLayout(includingAppearance: true)
@@ -342,32 +374,52 @@ struct DockApp: Identifiable, Equatable {
         toolkit.enabled = profile.widgets.filter { ToolKind(rawValue: $0) != nil && seen.insert($0).inserted }; accent = profile.accent; iconSize = max(32, min(64, profile.size)); persistApps()
     }
     func exportProfiles() {
-        if let url = chooseExportURL() {
-            do {
-                try JSONEncoder().encode(toolkit.profiles).write(to: url, options: .atomic)
-                layoutTransferMessage = "Exported to \(url.lastPathComponent)."
-            } catch {
-                layoutTransferMessage = "Could not export layouts."
+        guard let url = chooseExportURL() else { return }
+        guard toolkit.profiles.count <= DockProfile.maximumBackupCount else {
+            layoutTransferMessage = "A backup can contain up to 5,000 layouts. Remove unused saved layouts and try again."
+            return
+        }
+        do {
+            let data = try JSONEncoder().encode(toolkit.profiles)
+            guard data.count <= DockProfile.maximumBackupBytes else {
+                layoutTransferMessage = "These layouts exceed the 16 MiB backup limit. Remove unused saved layouts and try again."
+                return
             }
+            try data.write(to: url, options: .atomic)
+            layoutTransferMessage = "Exported to \(url.lastPathComponent)."
+        } catch {
+            layoutTransferMessage = "Could not export layouts. Choose a writable folder and try again."
         }
     }
     func importProfiles() {
-        if let url = chooseImportURL() {
-            do {
-                let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-                guard let size = attributes[.size] as? NSNumber, size.intValue <= 1_000_000 else { throw UsageError.service }
-                let data = try Data(contentsOf: url); guard data.count <= 1_000_000 else { throw UsageError.service }
-                let imported = try JSONDecoder().decode([DockProfile].self, from: data)
-                let additions = imported.prefix(100).map { profile in
-                    var copy = profile
-                    copy.id = UUID()
-                    return copy
+        guard let url = chooseImportURL() else { return }
+        do {
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            var data = Data()
+            while let chunk = try file.read(upToCount: 256 * 1024), !chunk.isEmpty {
+                guard data.count + chunk.count <= DockProfile.maximumBackupBytes else {
+                    layoutTransferMessage = "This backup exceeds the 16 MiB limit. Choose a smaller DockGrove layout backup."
+                    return
                 }
-                toolkit.profiles.append(contentsOf: additions)
-                layoutTransferMessage = additions.count == 1 ? "Imported 1 layout." : "Imported \(additions.count) layouts."
-            } catch {
-                layoutTransferMessage = "This file is not a valid DockGrove layout export."
+                data.append(chunk)
             }
+            let imported = try JSONDecoder().decode([DockProfile].self, from: data)
+            guard imported.count <= DockProfile.maximumBackupCount else {
+                layoutTransferMessage = "This backup contains more than 5,000 layouts. Choose a smaller DockGrove layout backup."
+                return
+            }
+            let additions = imported.map { profile in
+                var copy = profile
+                copy.id = UUID()
+                return copy
+            }
+            toolkit.profiles.append(contentsOf: additions)
+            layoutTransferMessage = additions.count == 1 ? "Imported 1 layout." : "Imported \(additions.count) layouts."
+        } catch is DecodingError {
+            layoutTransferMessage = "This file is not a valid DockGrove layout export."
+        } catch {
+            layoutTransferMessage = "Could not read this backup. Choose an accessible DockGrove layout file."
         }
     }
     func reloadSignedInUsage() {

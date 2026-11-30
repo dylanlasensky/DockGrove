@@ -401,22 +401,25 @@ import AppKit
     func testLibraryAppsTogglePinning() throws {
         let model = makeSettingsModel(self)
         let first = try tempApp("Alpha"), second = try tempApp("Beta")
-        model.toolkit.applicationRoots = [first.deletingLastPathComponent().path]
-        model.toolkit.applications = [DockApp(url: first), DockApp(url: second)]
+        model.toolkit.applicationRoots = [first, second].map { $0.deletingLastPathComponent().path }
+        model.toolkit.appIndexStore = AppIndexStore(url: nil)
+        model.toolkit.scanApplications()
+        let deadline = Date().addingTimeInterval(5)
+        while model.toolkit.scanningApps && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertFalse(model.toolkit.scanningApps)
         let harness = settings(model, .library)
         defer { harness.close() }
         harness.type("focus", into: harness.textFields()[0])
         harness.select(1, in: harness.segments()[0])
         harness.settle()
         XCTAssertEqual(harness.textFields()[0].stringValue, "")
-        let sources = harness.views(NativeStudioDragSource.SourceView.self)
-        XCTAssertEqual(sources.count, 2)
-        sources[0].clicked?()
+        XCTAssertNotNil(harness.source(second.standardizedFileURL.path))
+        try XCTUnwrap(harness.source(first.standardizedFileURL.path)).clicked?()
         XCTAssertTrue(model.apps.isEmpty)
         harness.press("Add Alpha to Dock")
         XCTAssertEqual(model.apps.map(\.id), [first.standardizedFileURL.path])
         harness.settle()
-        harness.views(NativeStudioDragSource.SourceView.self)[0].clicked?()
+        try XCTUnwrap(harness.source(first.standardizedFileURL.path)).clicked?()
         XCTAssertEqual(model.apps.count, 1)
         harness.press("Remove Alpha from Dock")
         XCTAssertTrue(model.apps.isEmpty)

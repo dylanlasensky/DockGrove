@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 /// A page contains whole tiles only. Navigation and Settings are outside the page.
 struct DockPageLayout {
@@ -39,6 +40,66 @@ enum DockEntry: Identifiable {
             case .focus, .stopwatch: return 170
             case .system, .progress, .appGroups, .water: return 184
             default: return 174 } }
+    }
+}
+
+/// Per-Dock, short-lived keyboard session. Tile identifiers keep selection stable when a
+/// running app disappears or a resize moves its tile onto a different page.
+@MainActor final class DockKeyboardNavigation: ObservableObject {
+    static let windows = "dock:windows", settings = "dock:settings", activation = "dock:activation"
+    @Published private(set) var selection: String?
+    private(set) var active = false
+    let open = PassthroughSubject<String, Never>()
+    private var pages = [[String]]()
+    private var controls = [String]()
+    private var currentPage = 0
+    private var pending: (id: String, action: () -> Void)?
+
+    func layout(pages: [[String]], currentPage: Int, unlocked: Bool) {
+        self.pages = pages
+        self.currentPage = currentPage
+        controls = unlocked ? [Self.windows, Self.settings] : [Self.activation, Self.settings]
+        if active, !ordered.contains(where: { $0 == selection }) { selectInitial() }
+    }
+
+    private var ordered: [String] { pages.flatMap { $0 } + controls }
+
+    func begin() {
+        active = true
+        selectInitial()
+    }
+
+    private func selectInitial() {
+        pending = nil
+        if pages.indices.contains(currentPage), let first = pages[currentPage].first { selection = first }
+        else { selection = ordered.first }
+    }
+
+    func move(_ offset: Int) {
+        let items = ordered
+        guard pending == nil, let selection, let i = items.firstIndex(of: selection) else { return }
+        self.selection = items[(i + offset + items.count) % items.count]
+    }
+
+    func end() {
+        pending = nil
+        active = false
+        selection = nil
+    }
+
+    /// A second key can arrive before SwiftUI has mounted the page selected by the first.
+    func activate(_ id: String, mounted: Bool, action: @escaping () -> Void) {
+        if mounted { action() }
+        else { pending = (id, action) }
+    }
+
+    func tileAppeared(_ id: String) {
+        guard pending?.id == id else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let pending, pending.id == id else { return }
+            self.pending = nil
+            pending.action()
+        }
     }
 }
 

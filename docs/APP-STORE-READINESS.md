@@ -59,7 +59,7 @@ Two further facts drive most of the table below.
 | Restore Apple Dock, journal, `--restore-dock` | `DockBehavior.swift:126-200`; `App.swift:331-343`, `:368-377`, `:395-398` | Remove | No purpose without replacement. `applicationShouldTerminate` runs the restore on every quit (`App.swift:370`), so it must be compiled out, not just hidden. |
 | Floating dock panels, extra docks, auto-hide, edge reveal | `App.swift:264-323`; `DockWorkspace.swift` | **Keep** | Own windows and `NSEvent.mouseLocation` need no permission. In this mode the native Dock can still reveal at the bottom edge; the comment at `DockBehavior.swift:172` explains why replacement delays it. Dock on another edge, or offer a button to Desktop & Dock settings and let the user turn on auto-hide themselves. |
 | Overlap and full-screen detection (`CGWindowListCopyWindowInfo`) | `App.swift:118`, `:301-311`; `Notch.swift:270`, `:286-300` | **Keep** | Reads only owner PID, layer, alpha and bounds, not window names, so no Screen Recording permission should be needed. **Unknown** whether all of these fields stay populated in a sandbox. Test it. |
-| List, move, resize, focus, minimize windows through AX | `WindowManager.swift:37-60`, `:119-141`, `:147-154`, `:212-250`, `:290-311` | **Cannot ship** | See [Accessibility](#accessibility). Removes the Windows widget and the Windows cube (`Views.swift:64`), "Show All Windows" (`Views.swift:302`), and the `AXIsProcessTrusted` prompts. |
+| List, move, resize, focus, minimize windows through AX | `WindowManager.swift:37-60`, `:119-141`, `:147-154`, `:212-250`, `:290-311` | **Cannot ship** | See [Accessibility](#accessibility). Removes the Windows widget and the window overview button (`Views.swift:64`), "Show All Windows" (`Views.swift:302`), and the `AXIsProcessTrusted` prompts. |
 | Window snapping | `WindowSnapper.swift:128-142` | **Cannot ship** as written | Same. |
 | Global Esc (`addGlobalMonitorForEvents(.keyDown)`) | `Notch.swift:132-135`; `WindowSnapper.swift:34` | **Rework** | Apple: "Key-related events may only be monitored if accessibility is enabled or if your application is trusted" ([docs](https://developer.apple.com/documentation/appkit/nsevent/addglobalmonitorforevents(matching:handler:))). It would silently do nothing. Keep the local monitor at `Notch.swift:128-131`. |
 | Global mouse monitors | `Notch.swift:125`; `ApplicationsStack.swift:158`; `AppsStackPopover.swift:248` | **Keep** | The documentation restricts key events only. |
@@ -295,7 +295,7 @@ Declare `NSPrivacyTracking` false, no tracking domains, and collected data types
 | Floating docks, multiple docks, layouts, themes | Yes | Yes |
 | App launching, search, pinned apps, Applications stack | Yes | Yes, `~/Applications` needs a grant |
 | Quit and Force Quit from tiles | Yes | **No** |
-| Windows widget, cube, Show All Windows, snapping | Yes | **No** (lead: System Events target, move and size only, untested) |
+| Windows widget, window overview button, Show All Windows, snapping | Yes | **No** (lead: System Events target, move and size only, untested) |
 | Open at Login for other apps | Yes | **No** |
 | Open at Login for DockGrove | Yes | Yes |
 | Notch shelf and AirDrop | Yes | Yes, with bookmarks and no global Esc |

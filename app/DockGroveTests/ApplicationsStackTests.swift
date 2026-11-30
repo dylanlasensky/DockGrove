@@ -65,8 +65,8 @@ import SwiftUI
         return model
     }
 
-    private func key(_ code: UInt16) -> NSEvent {
-        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: code)!
+    private func key(_ code: UInt16, flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil, characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: code)!
     }
 
     func testTileTogglesStackPopoverAndOffersFolderActions() {
@@ -268,12 +268,28 @@ import SwiftUI
         XCTAssertNil(launcher.panel, "as does a right click in a corner")
     }
 
-    func testReduceMotionKeepsTheFadeAndDropsTheScale() {
+    func testLauncherToleratesScreensDisconnectingBeforePresentation() throws {
+        let outside = NSPoint(x: -100000, y: -100000)
+        XCTAssertNil(AppsLauncher.visibleFrame(at: outside, screens: [], main: nil))
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        XCTAssertEqual(AppsLauncher.visibleFrame(at: NSPoint(x: screen.frame.midX, y: screen.frame.midY), screens: [screen], main: nil), screen.visibleFrame)
+        XCTAssertEqual(AppsLauncher.visibleFrame(at: outside, screens: [], main: screen), screen.visibleFrame)
+        XCTAssertEqual(AppsLauncher.visibleFrame(at: outside, screens: [screen], main: nil), screen.visibleFrame)
+        let launcher = AppsLauncher.shared
+        launcher.close()
+        launcher.show(model: model(apps: 1), visibleFrame: nil)
+        XCTAssertNil(launcher.panel)
+    }
+
+    func testReducedMotionShowsTheLauncherWithoutWaitingForAnAnimation() {
         XCTAssertEqual(AppsLauncherView.entranceScale(shown: false, reduceMotion: false), 0.96)
         XCTAssertEqual(AppsLauncherView.entranceScale(shown: true, reduceMotion: false), 1)
         XCTAssertEqual(AppsLauncherView.entranceScale(shown: false, reduceMotion: true), 1)
-        XCTAssertEqual(AppsLauncherView.entrance(reduceMotion: true), .easeOut(duration: 0.16))
-        XCTAssertNotEqual(AppsLauncherView.entrance(reduceMotion: false), .easeOut(duration: 0.16))
+        XCTAssertEqual(PressScaleStyle.scale(pressed: true, reduceMotion: true), 1)
+        XCTAssertEqual(PressScaleStyle.scale(pressed: true, reduceMotion: false), 0.94)
+        XCTAssertEqual(PressScaleStyle.scale(pressed: false, reduceMotion: false), 1)
+        XCTAssertNil(AppsLauncherView.entrance(reduceMotion: true))
+        XCTAssertNotNil(AppsLauncherView.entrance(reduceMotion: false))
 
         let model = model(apps: 1)
         var entered = 0
@@ -282,7 +298,42 @@ import SwiftUI
         let harness = DockHarness(view, size: AppsLauncher.panelSize)
         defer { harness.close() }
         harness.spin(0.5)
-        XCTAssertEqual(entered, 1, "the shortened entrance still finishes, so the shadow still appears")
+        XCTAssertEqual(entered, 1, "showing immediately must still finish the chooser setup")
+    }
+
+    func testAppChoicePanelsShowAndDismissImmediatelyWithReducedMotion() {
+        let panel = NSPanel(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        panel.contentView = NSView()
+        var presentations = 0
+        panel.showAppChoices(duration: 10, reduceMotion: true) { shown in
+            presentations += 1
+            XCTAssertTrue(shown === panel)
+            XCTAssertEqual(shown.alphaValue, 1)
+        }
+        panel.dismissAppChoices(duration: 10, reduceMotion: true)
+        XCTAssertEqual(presentations, 1)
+        XCTAssertNil(panel.contentView)
+    }
+
+    func testAppChoicePanelsFinishTheirAnimatedPresentationAndDismissal() async throws {
+        let panel = NSPanel(contentRect: NSRect(x: 40, y: 40, width: 120, height: 80),
+                            styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        panel.contentView = NSView()
+        panel.showAppChoices(duration: 0.02, reduceMotion: false) { shown in
+            XCTAssertEqual(shown.alphaValue, 0)
+            shown.orderFront(nil)
+        }
+        for _ in 0..<100 where panel.alphaValue < 0.99 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(panel.alphaValue, 1, accuracy: 0.01)
+        panel.dismissAppChoices(duration: 0.02, reduceMotion: false)
+        for _ in 0..<100 where panel.contentView != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertNil(panel.contentView)
     }
 
     /// Reduce Transparency and Increase Contrast, offscreen: opaque plates, a full border and a clear gap.
@@ -389,7 +440,9 @@ import SwiftUI
         harness.spin(0.3)
         XCTAssertEqual(state.count, 10)
         XCTAssertTrue(harness.has("Clear search"))
-        XCTAssertTrue(state.handleKey(key(124)))
+        XCTAssertFalse(state.handleKey(key(124)), "Typing a search keeps horizontal arrows available to edit its text")
+        XCTAssertFalse(state.handleKey(key(126, flags: .shift)), "Text selection stays with the field editor")
+        XCTAssertTrue(state.handleKey(key(125)))
         XCTAssertEqual(state.selection, 1)
         harness.spin(0.2)
         let field = harness.textFields()[0]
@@ -478,7 +531,12 @@ import SwiftUI
         XCTAssertEqual(state.selection, 0, "changing the category restarts the selection")
         choose("View as Icons", from: harness)
         XCTAssertEqual(state.layout, .icons)
-        XCTAssertEqual(state.optionsMenu(apps: []).items.map(\.title), ["View as Icons", "View as List", "", "All Categories"])
+        choose("Refresh Applications", from: harness)
+        var refreshed = false
+        let emptyMenu = state.optionsMenu(apps: []) { refreshed = true }
+        XCTAssertEqual(emptyMenu.items.map(\.title), ["View as Icons", "View as List", "", "All Categories", "", "Refresh Applications"])
+        emptyMenu.performActionForItem(at: emptyMenu.indexOfItem(withTitle: "Refresh Applications"))
+        XCTAssertTrue(refreshed)
     }
 
     func testArrowKeysMoveTheSelectionByIconAndRow() {

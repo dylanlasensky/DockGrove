@@ -348,7 +348,7 @@ private func usageResponse() throws -> UsageResponse {
         XCTAssertEqual(model.layoutTransferMessage, "Exported to layouts.json.")
         model.chooseExportURL = { self.directory.appendingPathComponent("missing/layouts.json") }
         model.exportProfiles()
-        XCTAssertEqual(model.layoutTransferMessage, "Could not export layouts.")
+        XCTAssertEqual(model.layoutTransferMessage, "Could not export layouts. Choose a writable folder and try again.")
 
         // Import: valid export, then a file that is not a layout list.
         model.systemError = nil
@@ -364,6 +364,100 @@ private func usageResponse() throws -> UsageResponse {
         model.chooseImportURL = { invalid }
         model.importProfiles()
         XCTAssertEqual(model.layoutTransferMessage, "This file is not a valid DockGrove layout export.")
+    }
+
+    func testLayoutBackupsRoundTripLargeAndNumerousLayouts() throws {
+        let dock = model(purchases: false)
+        let backup = directory.appendingPathComponent("many-layouts.json")
+        dock.chooseExportURL = { backup }
+        dock.chooseImportURL = { backup }
+        let apps = (0..<120).map { "/Applications/Creative Tools/Studio Collection/Developer and Design Utilities/Project Utility \($0).app" }
+        let layouts = (1...101).map { DockProfile(name: "Layout \($0)", apps: apps, widgets: ["focus"], accent: "#EC4A63", size: 48) }
+        dock.toolkit.profiles = layouts
+        dock.exportProfiles()
+        XCTAssertGreaterThan(try Data(contentsOf: backup).count, 1_000_000)
+        let existing = DockProfile(name: "Already on this Mac", apps: [], widgets: [], accent: "Blue", size: 48)
+        dock.toolkit.profiles = [existing]
+        dock.importProfiles()
+        XCTAssertEqual(dock.layoutTransferMessage, "Imported 101 layouts.")
+        XCTAssertEqual(dock.toolkit.profiles.first?.id, existing.id)
+        let restored = Array(dock.toolkit.profiles.dropFirst())
+        XCTAssertEqual(restored.map(\.name), layouts.map(\.name))
+        XCTAssertEqual(restored.map(\.apps), layouts.map(\.apps))
+        XCTAssertEqual(Set(restored.map(\.id)).count, 101)
+    }
+
+    func testRejectedLayoutTransfersPreserveCurrentLayoutsAndExistingBackup() throws {
+        let dock = model(purchases: false)
+        let url = directory.appendingPathComponent("layouts.json")
+        dock.chooseExportURL = { url }
+        dock.chooseImportURL = { url }
+        let original = DockProfile(name: "Original", apps: [], widgets: ["focus"], accent: "Mint", size: 48)
+        let oversized = DockProfile(name: "Large", apps: [String(repeating: "x", count: DockProfile.maximumBackupBytes)], widgets: [], accent: "Blue", size: 48)
+        let tooMany = Array(repeating: original, count: DockProfile.maximumBackupCount + 1)
+        let previous = Data("Previous backup".utf8)
+        try previous.write(to: url)
+        for (layouts, reason) in [([oversized], "16 MiB"), (tooMany, "5,000")] {
+            dock.toolkit.profiles = layouts
+            dock.exportProfiles()
+            XCTAssertTrue(dock.layoutTransferMessage?.contains(reason) == true)
+            XCTAssertEqual(try Data(contentsOf: url), previous)
+            try JSONEncoder().encode(layouts).write(to: url)
+            dock.toolkit.profiles = [original]
+            dock.importProfiles()
+            XCTAssertTrue(dock.layoutTransferMessage?.contains(reason) == true)
+            XCTAssertEqual(dock.toolkit.profiles.map(\.id), [original.id])
+            try previous.write(to: url)
+        }
+        dock.importProfiles()
+        XCTAssertEqual(dock.layoutTransferMessage, "This file is not a valid DockGrove layout export.")
+        XCTAssertEqual(dock.toolkit.profiles.map(\.id), [original.id])
+        try FileManager.default.removeItem(at: url)
+        dock.importProfiles()
+        XCTAssertEqual(dock.layoutTransferMessage, "Could not read this backup. Choose an accessible DockGrove layout file.")
+        XCTAssertEqual(dock.toolkit.profiles.map(\.id), [original.id])
+    }
+
+    func testCustomAccentSurvivesNamedSwatchesAndRestart() {
+        let store = defaults()
+        store.set("#EC4A63", forKey: "accent")
+        let first = model(store, purchases: false)
+        XCTAssertEqual(first.lastCustomAccent, "#EC4A63")
+        first.accent = "Mint"
+        first.accent = "Coastal Seafoam"
+        let reopened = model(store, purchases: false)
+        XCTAssertEqual(reopened.accent, "Coastal Seafoam")
+        XCTAssertEqual(reopened.lastCustomAccent, "#EC4A63")
+        reopened.accent = "#1485B8"
+        reopened.accent = "White"
+        XCTAssertEqual(reopened.lastCustomAccent, "#1485B8")
+    }
+
+    func testProfileNamesAndExplicitUpdatesKeepOrderAndIdentity() throws {
+        let dock = model(purchases: false)
+        let kit = dock.toolkit
+        kit.profileName = "  "
+        XCTAssertFalse(dock.saveProfile())
+        for name in [" Study ", "Study (2)", "Other"] {
+            kit.profileName = name
+            XCTAssertTrue(dock.saveProfile())
+        }
+        let old = kit.profiles
+        kit.profileName = "  STUDY\n"
+        XCTAssertFalse(dock.saveProfile())
+        XCTAssertEqual(kit.profiles.map(\.id), old.map(\.id))
+        XCTAssertNil(dock.updateProfile(old[2].id))
+        XCTAssertNil(dock.updateProfile(UUID()))
+        XCTAssertTrue(dock.saveProfile(asCopy: true))
+        XCTAssertEqual(kit.profiles.map(\.name), ["Study", "Study (2)", "Other", "STUDY (3)"])
+        dock.accent = "#EC4A63"
+        kit.profileName = "sTuDy"
+        let previous = try XCTUnwrap(dock.updateProfile(old[0].id))
+        XCTAssertEqual(previous.accent, old[0].accent)
+        XCTAssertEqual(kit.profiles[0].accent, "#EC4A63")
+        XCTAssertEqual(kit.profiles[0].name, "Study")
+        XCTAssertEqual(kit.profiles.prefix(3).map(\.id), old.map(\.id))
+        XCTAssertTrue(kit.profileName.isEmpty)
     }
 
     func testStarterSetsPreserveExistingItemsAndUndoAsOneChange() {
@@ -494,14 +588,22 @@ private func usageResponse() throws -> UsageResponse {
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         _ = try makeApp("beta"); _ = try makeApp("Alpha"); _ = try makeApp("Beta", in: other)
         kit.applicationRoots = [directory.path, directory.appendingPathComponent("absent").path]
-        kit.scanApplications()
-        kit.scanApplications(force: true) // Ignored while scanning.
+        kit.appIndexStore = AppIndexStore(url: nil)
+        kit.scanApplications(now: 10)
+        kit.scanApplications(force: true, now: 10) // Coalesces while scanning.
         await waitUntil { !kit.scanningApps }
         XCTAssertEqual(kit.applications.map(\.url.lastPathComponent).prefix(4), ["Alpha.app", "Beta.app", "beta.app", "Finder.app"])
-        kit.scanApplications() // Already loaded and not forced.
-        XCTAssertFalse(kit.scanningApps)
-        kit.scanApplications(force: true)
+        let added = try makeApp("NewArrival")
+        kit.scanApplications(now: 11)
+        XCTAssertFalse(kit.scanningApps, "Reopening a picker should reuse a recent catalog")
+        XCTAssertNil(kit.appIndex.app(atPath: added.id))
+        kit.scanApplications(force: true, now: 12)
         await waitUntil { !kit.scanningApps }
+        XCTAssertNotNil(kit.appIndex.app(atPath: added.id), "Explicit Refresh discovers a just-installed app immediately")
+        try FileManager.default.removeItem(at: added.url)
+        kit.scanApplications(now: 28)
+        await waitUntil { !kit.scanningApps }
+        XCTAssertNil(kit.appIndex.app(atPath: added.id), "Normal browsing reconciles removals after the short reuse interval")
         XCTAssertEqual(kit.applications.count, 4)
 
         let snapshot = WeatherSnapshot(city: "Paris", temperature: .init(value: 20, unit: .celsius), apparentTemperature: .init(value: 19, unit: .celsius), condition: "Clear", symbolName: "sun.max", date: Date(), attributionURL: URL(string: "https://example.com")!, lightMarkURL: URL(string: "https://example.com/l")!, darkMarkURL: URL(string: "https://example.com/d")!)

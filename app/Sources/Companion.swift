@@ -3,6 +3,7 @@ import AppKit
 
 struct CompanionState: Codable, Equatable {
     var name = "Cream cat"
+    var choseName: Bool?
     var fullness = 75.0
     var energy = 80.0
     var joy = 70.0
@@ -19,6 +20,7 @@ struct CompanionState: Codable, Equatable {
     }
     mutating func feed() { fullness = min(100, fullness + 20); joy = min(100, joy + 5) }
     mutating func play() { guard !resting else { return }; joy = min(100, joy + 12); energy = max(25, energy - 5) }
+    mutating func drink() { energy = min(100, energy + 3) }
     mutating func reward() { sessions += 1; joy = min(100, joy + 15); energy = min(100, energy + 5) }
     var level: Int { 1 + sessions / 3 }
     var mood: String { resting ? "Dreaming softly" : fullness < 45 ? "A little snack?" : energy < 45 ? "Ready for a nap" : "Happy to be here" }
@@ -34,7 +36,10 @@ struct CompanionState: Codable, Equatable {
         default: return animal
         }
     }
-    var displayName: String { state.name == "Miso" ? "Cream cat" : state.name }
+    var displayName: String {
+        let legacyDefault = state.name == "Miso" || state.name == "Cream cat"
+        return (state.choseName ?? !legacyDefault) ? state.name : Self.displayName(animal)
+    }
     @Published var state: CompanionState { didSet { save() } }
     @Published private(set) var playRequest = 0
     func play() { guard !state.resting else { return }; state.play(); playRequest &+= 1 }
@@ -52,7 +57,14 @@ struct CompanionState: Codable, Equatable {
     }
     private func save() { if let data = try? JSONEncoder().encode(state) { defaults.set(data, forKey: "companion") } }
     func tick() { state.advance(to: Date()) }
-    func rename(_ name: String) { let name = name.trimmingCharacters(in: .whitespacesAndNewlines); if !name.isEmpty { state.name = String(name.prefix(24)) } }
+    func rename(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var updated = state
+        updated.name = String(trimmed.prefix(24))
+        updated.choseName = true
+        state = updated
+    }
 }
 
 /// Six individually illustrated poses per animal, decoded once and shared by all docks.
@@ -153,16 +165,65 @@ extension DockModel {
     }
 }
 
+/// Positions are expressed in the same walkable lane as the SpriteKit character.
+enum CompanionRoomStation: String, CaseIterable {
+    case bed = "Bed", food = "Food", water = "Water", toy = "Toy"
+
+    var destination: Double {
+        switch self {
+        case .bed: return 0.12
+        case .food: return 0.44
+        case .water: return 0.66
+        case .toy: return 0.88
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .bed: return "Pet bed"
+        case .food: return "Food bowl"
+        case .water: return "Water bowl"
+        case .toy: return "Ribbon ball"
+        }
+    }
+
+    func width(in size: CGSize) -> CGFloat {
+        switch self {
+        case .bed: return min(194, size.width * 0.23, size.height * 0.44)
+        case .food, .water: return min(74, size.width * 0.09, size.height * 0.18)
+        case .toy: return min(55, size.width * 0.07, size.height * 0.14)
+        }
+    }
+}
+
+struct CompanionBallToss: Equatable {
+    let from: Double
+    let to: Double
+
+    init(from: Double) {
+        self.from = from
+        to = from > 0.5 ? 0.30 : 0.84
+    }
+
+    func point(progress: Double, lane: CompanionSceneGeometry, floorY: CGFloat, height: CGFloat) -> CGPoint {
+        let t = min(1, max(0, progress))
+        let x = lane.x(at: from + (to - from) * t)
+        let lift = min(95, height * 0.24) * 4 * t * (1 - t)
+        return CGPoint(x: x, y: floorY - lift)
+    }
+}
+
 struct CompanionPlayroomView: View {
     @ObservedObject var pet: Companion
     var accent: Color
     var fullscreen: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingDetails = false
-    @State private var feedback = "A little room to make their own."
+    @State private var feedback = ""
     @State private var request: CompanionSceneRequest?
-    @State private var marker = ""
     @State private var nextDestination = 0.76
+    @State private var toss: CompanionBallToss?
+    @FocusState private var focusedStation: CompanionRoomStation?
 
     var body: some View {
         VStack(spacing: 20) {
@@ -185,44 +246,61 @@ struct CompanionPlayroomView: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             VStack(spacing: 12) {
-                Text(feedback).font(.callout).foregroundStyle(.secondary)
+                Text(feedback.isEmpty ? "Choose something in the room." : feedback).font(.callout).foregroundStyle(.secondary)
                     .accessibilityIdentifier("companion-feedback").accessibilityAddTraits(.updatesFrequently)
                 HStack(spacing: 12) {
                     Button(action: feed) { Label("Feed", systemImage: "carrot.fill") }
+                        .disabled(pet.state.resting)
+                    Button(action: drink) { Label("Water", systemImage: "drop.fill") }
                         .disabled(pet.state.resting)
                     Button(action: play) { Label("Play", systemImage: "tennisball.fill") }
                         .disabled(pet.state.resting)
                     Button(action: rest) { Label(pet.state.resting ? "Wake up" : "Rest", systemImage: pet.state.resting ? "sun.max" : "moon.zzz") }
                 }.buttonStyle(.bordered).controlSize(.large)
-                Text(pet.state.resting ? "Let them dream, or wake them when you’re ready." : reduceMotion ? "Feed, play and rest. Motion follows your Mac’s accessibility settings." : "Click in the room to explore. Feed a snack or toss a toy.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }.padding(24).frame(minWidth: 712, minHeight: 472)
             .background(Color(nsColor: .windowBackgroundColor))
-            .onChange(of: pet.animal) { _, _ in request = nil; marker = ""; feedback = "Make yourself at home, \(pet.displayName)." }
+            .onAppear { restoreRestingPlace() }
+            .onChange(of: pet.animal) { _, _ in
+                toss = nil
+                restoreRestingPlace()
+                feedback = "Make yourself at home, \(pet.displayName)."
+            }
     }
 
     private var room: some View {
         GeometryReader { geometry in
+            let lane = CompanionSpriteScene.geometry(for: pet.animal, size: geometry.size, playroom: true)
             ZStack(alignment: .bottom) {
-                RoundedRectangle(cornerRadius: 24).fill(accent.opacity(0.055))
-                LinearGradient(colors: [.clear, accent.opacity(0.055)], startPoint: .top, endPoint: .bottom)
-                    .overlay(alignment: .bottom) {
-                        // Decoration must not enlarge the room's layout proposal.
-                        Ellipse().fill(accent.opacity(0.07))
-                            .frame(width: geometry.size.width * 1.2, height: geometry.size.height * 0.48)
-                            .offset(y: geometry.size.height * 0.22)
-                    }
-                if let request, !marker.isEmpty, !pet.state.resting,
-                   let metrics = CompanionSpriteScene.geometry(for: pet.animal, size: geometry.size, playroom: true) {
-                    Image(systemName: marker).font(.system(size: 24)).foregroundStyle(accent)
-                        .position(x: metrics.x(at: request.destination), y: geometry.size.height - metrics.floor - 12)
-                        .accessibilityHidden(true)
-                }
+                Image("Companion-Cottage").resizable().interpolation(.none).scaledToFill()
+                    .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                    .accessibilityHidden(true)
+                if let lane { furnishing(.bed, in: geometry.size, lane: lane).allowsHitTesting(false) }
                 CatPortrait(resting: pet.state.resting, animal: pet.animal, accent: accent,
                             playRequest: pet.playRequest, playroom: true, sceneRequest: request,
                             onSelectDestination: explore)
                     .frame(width: geometry.size.width, height: geometry.size.height)
+                if let lane {
+                    ForEach([CompanionRoomStation.food, .water, .toy], id: \.self) { station in
+                        furnishing(station, in: geometry.size, lane: lane).allowsHitTesting(false)
+                    }
+                    ForEach(CompanionRoomStation.allCases, id: \.self) { station in
+                        let width = station.width(in: geometry.size)
+                        Button { visit(station) } label: {
+                            RoundedRectangle(cornerRadius: 9)
+                                .strokeBorder(focusedStation == station ? Color.white : .clear, lineWidth: 3)
+                                .shadow(color: .black, radius: focusedStation == station ? 2 : 0)
+                                .frame(width: max(44, width), height: max(44, width * 0.72))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .focused($focusedStation, equals: station)
+                        .accessibilityLabel(station.label)
+                        .help(station == .bed && pet.state.resting ? "Wake up" : station.label)
+                        .disabled(station != .bed && pet.state.resting)
+                        .position(stationPoint(station, size: geometry.size, lane: lane))
+                    }
+                }
             }.frame(width: geometry.size.width, height: geometry.size.height)
                 .clipShape(RoundedRectangle(cornerRadius: 24))
                 .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(accent.opacity(0.10)))
@@ -230,31 +308,74 @@ struct CompanionPlayroomView: View {
                 .accessibilityAction(named: Text("Explore the room")) { explore(nextSpot()) }
         }.frame(minWidth: 380, minHeight: 270)
     }
+    private func stationPoint(_ station: CompanionRoomStation, size: CGSize, lane: CompanionSceneGeometry) -> CGPoint {
+        let width = station.width(in: size)
+        if station == .toy {
+            return CGPoint(x: lane.x(at: toss?.to ?? station.destination), y: size.height - max(24, lane.floor * 0.46))
+        }
+        return CGPoint(x: lane.x(at: station.destination), y: size.height - lane.floor - width * 0.29 + 6)
+    }
+
+    @ViewBuilder private func furnishing(_ station: CompanionRoomStation, in size: CGSize, lane: CompanionSceneGeometry) -> some View {
+        let width = station.width(in: size)
+        let point = stationPoint(station, size: size, lane: lane)
+        let artwork = Image("Companion-" + station.rawValue).resizable().interpolation(.none).scaledToFit()
+            .frame(width: width, height: width * 0.72).accessibilityHidden(true)
+        if station == .toy, !reduceMotion {
+            let arc = toss
+            artwork.keyframeAnimator(initialValue: 1.0, trigger: arc) { ball, progress in
+                let location = arc?.point(progress: progress, lane: lane, floorY: point.y, height: size.height) ?? point
+                ball.position(location)
+            } keyframes: { _ in
+                MoveKeyframe(0)
+                LinearKeyframe(1, duration: 0.55)
+            }
+        } else {
+            artwork.position(point)
+        }
+    }
+
+    private func visit(_ station: CompanionRoomStation) {
+        switch station {
+        case .bed: rest()
+        case .food: feed()
+        case .water: drink()
+        case .toy: play()
+        }
+    }
+
+    private func restoreRestingPlace() {
+        request = pet.state.resting ? CompanionSceneRequest(destination: CompanionRoomStation.bed.destination, arrival: .sleep) : nil
+    }
     private func nextSpot() -> Double {
         nextDestination = nextDestination < 0.5 ? 0.76 : 0.24
         return nextDestination
     }
     private func explore(_ destination: Double) {
         guard !pet.state.resting else { feedback = "\(pet.displayName) is resting. Wake them to explore."; return }
-        marker = ""
         request = CompanionSceneRequest(destination: destination)
         feedback = reduceMotion ? "\(pet.displayName) is happy here." : "\(pet.displayName) is exploring."
     }
     private func feed() {
         pet.state.feed()
-        marker = "carrot.fill"
-        request = CompanionSceneRequest(destination: nextSpot(), arrival: .groom)
+        request = CompanionSceneRequest(destination: CompanionRoomStation.food.destination, arrival: .feed)
         feedback = "A little snack for \(pet.displayName)."
+    }
+    private func drink() {
+        pet.state.drink()
+        request = CompanionSceneRequest(destination: CompanionRoomStation.water.destination, arrival: .sip)
+        feedback = "Fresh water for \(pet.displayName)."
     }
     private func play() {
         pet.play()
-        marker = "tennisball.fill"
-        request = CompanionSceneRequest(destination: nextSpot(), arrival: .play)
-        feedback = reduceMotion ? "\(pet.displayName) enjoyed playing with you." : "\(pet.displayName) is coming to play."
+        let next = CompanionBallToss(from: toss?.to ?? CompanionRoomStation.toy.destination)
+        toss = next
+        request = CompanionSceneRequest(destination: next.to, arrival: .play)
+        feedback = reduceMotion ? "\(pet.displayName) enjoyed playing with you." : "\(pet.displayName) is chasing the ribbon ball."
     }
     private func rest() {
         pet.state.resting.toggle()
-        marker = ""; request = nil
+        restoreRestingPlace()
         feedback = pet.state.resting ? "Sweet dreams, \(pet.displayName)." : "Good morning, \(pet.displayName)."
     }
 }
@@ -289,7 +410,7 @@ struct CompanionDetailsView: View {
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(1)
         }.onAppear { name = pet.displayName }
-            .onChange(of: pet.state.name) { _, _ in if !editingName { name = pet.displayName } }
+            .onChange(of: pet.displayName) { _, newName in if !editingName { name = newName } }
     }
     private func rename() { pet.rename(name); name = pet.displayName; editingName = false }
     private func meter(_ title: String, _ value: Double) -> some View {

@@ -720,7 +720,13 @@ struct StudioColorPacks: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(AccentPalette.groups, id: \.self) { category in
-                        Button { group = category } label: {
+                        Button {
+                            group = category
+                            if category != "All", pack.group != category,
+                               let first = AccentPalette.packs.first(where: { $0.group == category }) {
+                                selectedPack = first.name
+                            }
+                        } label: {
                             Text(category).font(.caption.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 6)
                                 .background(group == category ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.06), in: Capsule())
                         }.buttonStyle(.plain).accessibilityAddTraits(group == category ? .isSelected : [])
@@ -731,7 +737,7 @@ struct StudioColorPacks: View {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(pack.name + " accents").font(.callout.weight(.semibold))
-                    Text(pack.colors.contains(model.accent) ? model.accent : "Custom accent").font(.caption).foregroundStyle(.secondary)
+                    Text("Current · " + model.accent).font(.caption).foregroundStyle(.secondary)
                 }.frame(minWidth: 100, alignment: .leading)
                 Spacer(minLength: 0)
                 ForEach(pack.colors, id: \.self) { name in
@@ -741,13 +747,23 @@ struct StudioColorPacks: View {
                     }.buttonStyle(.plain).help(name).accessibilityLabel(name + " accent")
                         .accessibilityAddTraits(model.accent == name ? .isSelected : [])
                 }
-                ColorPicker("Custom", selection: Binding(get: { model.color }, set: { model.accent = AccentPalette.hex($0) }), supportsOpacity: false).labelsHidden().help("Choose a custom accent")
+            }
+            HStack(spacing: 8) {
+                ColorPicker("Custom color", selection: Binding(get: { model.color }, set: { model.accent = AccentPalette.hex($0) }), supportsOpacity: false)
+                    .fixedSize().help("Choose a custom accent")
+                if let custom = model.lastCustomAccent, custom != model.accent {
+                    Button { model.accent = custom } label: {
+                        HStack(spacing: 5) {
+                            Circle().fill(AccentPalette.color(custom)).frame(width: 12, height: 12)
+                            Text("Use " + custom)
+                        }
+                    }.accessibilityLabel("Use custom accent " + custom)
+                }
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 10)], spacing: 10) {
                 ForEach(AccentPalette.packs.filter { group == "All" || $0.group == group }) { collection in
                     Button {
                         selectedPack = collection.name
-                        model.accent = collection.colors[0]
                     } label: {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 0) {
@@ -769,6 +785,7 @@ struct StudioColorPacks: View {
                             .overlay(RoundedRectangle(cornerRadius: 12).stroke(selectedPack == collection.name ? Color.accentColor : Color.secondary.opacity(0.15), lineWidth: selectedPack == collection.name ? 2 : 1))
                     }.buttonStyle(.plain).help(collection.mood)
                         .accessibilityLabel(collection.name + " color pack, " + collection.mood)
+                        .accessibilityAddTraits(selectedPack == collection.name ? .isSelected : [])
                 }
             }
         }.onAppear {

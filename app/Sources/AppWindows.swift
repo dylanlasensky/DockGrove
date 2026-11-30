@@ -102,13 +102,21 @@ extension DockModel {
 struct WindowShelfButton: View {
     @ObservedObject var manager: WindowManager
     var enabled: Bool
+    var dockIconSize: CGFloat = 48
+    @State private var hovered = false
+    @Environment(\.colorSchemeContrast) private var contrast
+
     var body: some View {
         Button { manager.showOverview() } label: {
-            Image(systemName: "cube.transparent")
-                .font(.system(size: 22)).frame(width: 40, height: 46)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+            Image(systemName: "macwindow.on.rectangle")
+                .symbolRenderingMode(.monochrome)
+                .font(.system(size: min(25, max(18, dockIconSize * 0.46)), weight: contrast == .increased ? .semibold : .medium))
+                .frame(width: 44, height: 46)
+                .background(hovered ? Color.primary.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 9))
+                .contentShape(Rectangle())
         }
         .disabled(!enabled)
+        .onHover { hovered = $0 }
         .help("Open and minimized windows")
         .accessibilityLabel("Open and minimized windows")
     }

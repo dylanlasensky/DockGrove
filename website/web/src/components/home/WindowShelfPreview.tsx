@@ -40,8 +40,12 @@ export default function WindowShelfPreview() {
     // firing a button click, so closing on blur would swallow that click.
     if (open && event.key === "Tab") requestAnimationFrame(() => { if (!root.current?.contains(document.activeElement)) setOpen(false); });
   }}>
-    <button ref={trigger} type="button" aria-haspopup="dialog" aria-controls={open ? dialogID : undefined} className={s.cubeButton} title="Open and minimized windows" aria-label="Show open and minimized sample windows" aria-expanded={open} onClick={() => setOpen(!open)}>
-      <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true"><path d="m16 3 11 6v14l-11 6-11-6V9Z M5 9l11 6 11-6 M16 15v14 M5 23l11-6 11 6 M16 3v14"/></svg>
+    <button ref={trigger} type="button" aria-haspopup="dialog" aria-controls={open ? dialogID : undefined} className={s.windowShelfButton} title="Open and minimized windows" aria-label="Show open and minimized sample windows" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M5.4 18.7H4.2c-1 0-1.8-.8-1.8-1.8V5.7c0-1 .8-1.8 1.8-1.8h13.2c1 0 1.8.8 1.8 1.8v1.2"/>
+        <rect x="8" y="9" width="17.5" height="14.5" rx="2.2"/>
+        <path d="M11.4 12.7h.1m2.5 0h.1m2.5 0h.1" strokeWidth="1.6"/>
+      </svg>
     </button>
     {open && <div id={dialogID} className={s.windowPreview} role="dialog" aria-label="Sample window shelf" tabIndex={-1}>
       <header><b>Your windows</b><button type="button" aria-label="Close sample window shelf" onClick={close}>×</button></header>

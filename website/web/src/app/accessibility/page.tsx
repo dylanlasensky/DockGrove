@@ -30,7 +30,7 @@ export default function AccessibilityPage() {
         <h1>Accessibility</h1>
         <p>
           What the DockGrove 1.0 release candidate and this website support today, and where they
-          fall short. Updated November 6, 2026.
+          fall short. Updated November 29, 2026.
         </p>
         <p>
           This statement describes what the code does. It has not been audited, and DockGrove claims
@@ -60,6 +60,13 @@ export default function AccessibilityPage() {
 
         <h2>Keyboard</h2>
         <ul className="my-4 list-disc space-y-2 pl-5 text-[var(--muted)]">
+          <li>
+            Press Control-F8 (or Fn-Control-F8) to reach the Mac’s status menus. Use the arrow keys to
+            reach DockGrove and choose <strong>Focus DockGrove</strong>. If you use more than one Dock,
+            choose its name. Left and Right or Tab and Shift-Tab move between tiles, including across pages.
+            Return or Space opens the selection. Escape leaves the Dock. An auto-hidden Dock stays
+            visible while you navigate.
+          </li>
           <li>
             <strong>⌥⌘D</strong> turns Dock hiding on or off from anywhere, the same shortcut as
             Apple’s Dock. It needs no Accessibility permission.
@@ -94,7 +101,9 @@ export default function AccessibilityPage() {
         <h2>Reduce Motion</h2>
         <p>
           With Reduce Motion on in macOS, app tiles stop lifting and scaling on hover, and animated
-          changes in Settings and the notch are removed. Companions stop walking and hold a still
+          changes in Settings and the notch are removed. The app chooser and Applications stack
+          appear and dismiss immediately. Moving Dock items or selecting a search result skips the
+          animated transition. Companions stop walking and hold a still
           pose, and their drawing drops to one frame per second.
         </p>
 
@@ -134,22 +143,16 @@ export default function AccessibilityPage() {
             explicit label. App tiles expose their running state to assistive technology.
           </li>
           <li>
-            <strong>Keyboard.</strong> No shortcut moves focus into the Dock, so opening a Dock tile
-            from the keyboard alone has not been shown to work. Tile menus open by right-click,
-            Control-click or a long press, and keyboard access to them has not been verified.
+            <strong>Tile menus.</strong> App and widget shortcut menus open with a right-click or
+            Control-click. Keyboard access to the full set of shortcut-menu actions still needs testing.
           </li>
           <li>
             <strong>Window snapping.</strong> Snapping to screen edges needs a pointer drag. Use the
             Windows widget instead.
           </li>
           <li>
-            <strong>Motion.</strong> Reduce Motion does not yet cover everything. The Applications
-            launcher, app stack panels and Dock reordering keep their short animations, and panels
-            still fade in and out.
-          </li>
-          <li>
-            <strong>Contrast.</strong> Among DockGrove’s own designs, Increase Contrast changes only
-            the Dock outline. Widgets and cards do not change. Contrast over Glass varies with your
+            <strong>Contrast.</strong> Increase Contrast strengthens the Dock outline and the window
+            overview symbol. Widget cards retain their usual styling. Contrast over Glass varies with your
             wallpaper and has not been measured, and accent colors are your choice, so some may be
             harder to read.
           </li>

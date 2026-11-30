@@ -124,9 +124,12 @@ import SwiftUI
         model.visible = true
         print("PASS: \(ToolKind.allCases.count - 2) widget views rendered, bottom replacement geometry, fullscreen collection policy, session/sleep/manual hiding")
         fflush(stdout)
-        try renderReleaseViews(model: model, output: output)
-        // Give timers a chance to run before checking the ordinary desktop presentation.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+        Task { @MainActor in
+            do {
+                try await renderReleaseViews(model: model, output: output)
+                // Give timers a chance to run before checking the ordinary desktop presentation.
+                try await Task.sleep(for: .seconds(1))
+            } catch { fatalError("Native render failure: \(error)") }
             delegate.checkAutoHide()
             print("Native dock visible on current desktop: \(delegate.panel.isVisible)")
             print("PASS: native rendering and window-state checks completed")
