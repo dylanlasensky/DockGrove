@@ -123,7 +123,7 @@ import AppKit
 
     func testPositionPickerPublishesOnlyDeliberateChangesToTheCompanionEdge() throws {
         let model = makeSettingsModel(self)
-        model.toolkit.edge = "Top"
+        model.toolkit.edge = "Left"
         var writes: [String] = []
         let observation = model.toolkit.$edge.dropFirst().sink { writes.append($0) }
         defer { observation.cancel() }
@@ -133,9 +133,16 @@ import AppKit
             try XCTUnwrap(host.segments().first { $0.label(forSegment: 0) == "Bottom" })
         }
 
-        XCTAssertEqual(try edge().selectedSegment, 1)
-        XCTAssertEqual(writes, [], "Opening Appearance should only read the saved position")
         let control = try edge()
+        XCTAssertEqual(control.selectedSegment, -1, "An unrecognized saved edge has no matching segment")
+        XCTAssertEqual(model.toolkit.edge, "Left", "Opening Appearance should preserve an unrecognized preference")
+        XCTAssertEqual(writes, [])
+        control.selectedSegment = 1
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(control.action), to: control.target, from: control))
+        host.settle()
+        XCTAssertEqual(try edge().selectedSegment, 1)
+        XCTAssertEqual(writes, ["Top"], "Choosing an available edge repairs the preference")
+        writes.removeAll()
         control.selectedSegment = 2
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(control.action), to: control.target, from: control))
         XCTAssertEqual(writes, ["Floating"], "A deliberate choice should be persisted by the native action")
