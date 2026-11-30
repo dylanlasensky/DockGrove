@@ -279,6 +279,8 @@ struct StackCalloutShape: Shape {
             self?.updateContents(index, model: model, panel: panel, visible: visible)
         }
         panel.showAppChoices(duration: 0.14, present: present)
+        // Only a presented stack can lose focus or be dismissed by clicking elsewhere.
+        guard panel.isVisible else { return }
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         monitors.append(NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
             if let self, event.window !== self.panel { self.dismiss() }
