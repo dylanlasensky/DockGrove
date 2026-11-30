@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 @MainActor extension NSPanel {
     func showAppChoices(duration: TimeInterval, reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
@@ -81,6 +82,12 @@ enum StackPopoverLayout {
     static let footer: CGFloat = 44
 
     static func gridColumns(count: Int) -> Int { min(gridMaxColumns, max(3, Int(Double(max(count, 1)).squareRoot().rounded(.up)))) }
+
+    static func visibleFanCount(in panelHeight: CGFloat) -> Int {
+        // Leave one full row for Open in Finder above the applications.
+        let rows = floor((panelHeight - arrowHeight - fanRow) / fanRow)
+        return Int(max(0, min(CGFloat(fanLimit), rows)))
+    }
 
     /// The popover's content size (without the arrow) for a resolved style and item count.
     static func contentSize(style: StackViewStyle, count: Int) -> CGSize {
@@ -220,11 +227,11 @@ struct StackCalloutShape: Shape {
     private var previousApplication: NSRunningApplication?
     private var monitors: [Any] = []
     private var resignObserver: NSObjectProtocol?
+    private var catalogObserver: AnyCancellable?
     private var dismissedAt: Date?
 
     /// The stack's contents: every catalogued application, in the stack's "Sort by" order.
-    static func contents(of kit: Toolkit, sort: StackSortOrder = .name) -> [(app: DockApp, name: String)] {
-        let index = kit.appIndex
+    static func contents(of index: AppSearchIndex, sort: StackSortOrder = .name) -> [(app: DockApp, name: String)] {
         let apps: [DockApp] = index.apps
         let byName: [(app: DockApp, name: String)] = zip(apps, index.records).map { ($0, $1.name.isEmpty ? $0.name : $1.name) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -251,38 +258,23 @@ struct StackCalloutShape: Shape {
         self.model = model
         self.anchor = anchor
         model.toolkit.scanApplications()
-        let contents = Self.contents(of: model.toolkit, sort: model.stackSort)
-        apps = contents.map(\.app)
-        let edge = model.effectiveEdge
-        // Fan needs to know the direction first; directions only differ on a floating Dock.
-        let probe = StackPopoverLayout.place(content: StackPopoverLayout.contentSize(style: .grid, count: apps.count), anchor: anchor, visible: visible, edge: edge)
-        style = model.applicationsStackStyle.resolved(itemCount: apps.count, opensUpward: probe.opensUpward)
-        let placement = StackPopoverLayout.place(content: StackPopoverLayout.contentSize(style: style, count: apps.count), anchor: anchor, visible: visible, edge: edge)
-        self.placement = placement
-        let columns: Int
-        switch style {
-        case .grid, .automatic: columns = StackPopoverLayout.gridColumns(count: apps.count)
-        case .list: columns = 1
-        case .fan: columns = -1
-        }
-        let displayed = style == .fan ? contents.prefix(StackPopoverLayout.fanLimit) : contents[...]
-        navigator.reset(names: displayed.map(\.name), columns: columns)
+        navigator.reset(names: [], columns: 1)
         navigator.activate = { [weak self] index in
             guard let self, self.apps.indices.contains(index) else { return }
             self.launch(self.apps[index])
         }
 
-        let panel = Panel(contentRect: placement.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.level = .popUpMenu; panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = style != .fan
+        let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .popUpMenu; panel.isOpaque = false; panel.backgroundColor = .clear
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
         panel.isReleasedWhenClosed = false
-        let root = AppsStackView(model: model, kit: model.toolkit, navigator: navigator, style: style, placement: placement, items: contents,
-                                 launch: { [weak self] in self?.launch($0) }, openInFinder: { [weak self] in self?.openInFinder() })
-            .preferredColorScheme(model.scheme)
-        panel.contentView = NSHostingView(rootView: root)
-        panel.setFrame(placement.frame, display: false)
-        panel.showAppChoices(duration: 0.14, present: present)
         self.panel = panel
+        // @Published sends the new index before the toolkit stores it. Use the emitted
+        // snapshot so a first scan can populate the already-open stack immediately.
+        catalogObserver = model.toolkit.$appIndex.sink { [weak self] index in
+            self?.updateContents(index, model: model, panel: panel, visible: visible)
+        }
+        panel.showAppChoices(duration: 0.14, present: present)
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         monitors.append(NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
             if let self, event.window !== self.panel { self.dismiss() }
@@ -296,6 +288,46 @@ struct StackCalloutShape: Shape {
         }
     }
 
+    private func updateContents(_ index: AppSearchIndex, model: DockModel, panel: NSPanel, visible: CGRect) {
+        let items = Self.contents(of: index, sort: model.stackSort)
+        let newApps = items.map(\.app)
+        let edge = model.effectiveEdge
+        let probe = StackPopoverLayout.place(content: StackPopoverLayout.contentSize(style: .grid, count: items.count), anchor: anchor, visible: visible, edge: edge)
+        let newStyle = items.isEmpty ? .list : model.applicationsStackStyle.resolved(itemCount: items.count, opensUpward: probe.opensUpward)
+        let layout = StackPopoverLayout.place(content: StackPopoverLayout.contentSize(style: newStyle, count: items.count), anchor: anchor, visible: visible, edge: edge)
+        let visibleCount = newStyle == .fan ? StackPopoverLayout.visibleFanCount(in: layout.frame.height) : items.count
+        let displayed = items.prefix(visibleCount)
+        let names = displayed.map(\.name)
+        let host = panel.contentView as? NSHostingView<AppsStackView>
+        // A launch-frequency or alias update alone does not change the visible stack.
+        guard host == nil || newApps != apps || names != navigator.names || newStyle != style || layout != placement else { return }
+
+        let selected = navigator.selection.flatMap { apps.indices.contains($0) ? apps[$0] : nil }
+        let columns: Int
+        switch newStyle {
+        case .grid, .automatic: columns = StackPopoverLayout.gridColumns(count: items.count)
+        case .list: columns = 1
+        case .fan: columns = -1
+        }
+        apps = newApps
+        style = newStyle
+        placement = layout
+        if let selected, let newSelection = displayed.firstIndex(where: { $0.app == selected }) {
+            navigator.names = names
+            navigator.columns = columns
+            navigator.selection = newSelection
+        } else {
+            navigator.reset(names: names, columns: columns)
+        }
+
+        let content = AppsStackView(model: model, kit: model.toolkit, navigator: navigator, style: newStyle, placement: layout, items: items,
+                                    launch: { [weak self] in self?.launch($0) }, openInFinder: { [weak self] in self?.openInFinder() })
+        if let host { host.rootView = content }
+        else { panel.contentView = NSHostingView(rootView: content) }
+        panel.hasShadow = newStyle != .fan
+        panel.setFrame(layout.frame, display: true)
+    }
+
     /// Closes because the user clicked elsewhere or the popover lost focus.
     func dismiss() {
         guard panel != nil else { return }
@@ -306,6 +338,7 @@ struct StackCalloutShape: Shape {
     func close(restorePrevious: Bool = false) {
         guard let panel else { return }
         self.panel = nil
+        catalogObserver = nil
         if restorePrevious, let previousApplication, previousApplication.processIdentifier != ProcessInfo.processInfo.processIdentifier { previousApplication.activate() }
         previousApplication = nil
         monitors.forEach(NSEvent.removeMonitor); monitors = []
@@ -372,6 +405,7 @@ struct AppsStackView: View {
         .onExitCommand { AppsStackPopover.shared.close(restorePrevious: true) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Applications stack")
+        .preferredColorScheme(model.scheme)
     }
 
     @ViewBuilder private var empty: some View {
@@ -431,34 +465,63 @@ struct AppsStackView: View {
 
     /// Items rise from the tile along a gentle arc, nearest first, with "Open in Finder" on top.
     private var fan: some View {
-        let shown = Array(items.prefix(StackPopoverLayout.fanLimit).enumerated())
-        let row = StackPopoverLayout.fanRow, bottom = placement.frame.height - StackPopoverLayout.arrowHeight
+        let shown = Array(items.prefix(StackPopoverLayout.visibleFanCount(in: placement.frame.height)).enumerated())
         return ZStack(alignment: .topLeading) {
             ForEach(shown, id: \.element.app.id) { index, item in
-                StackItemButton(app: item.app, name: item.name, selected: navigator.selection == index, style: .fan) { launch(item.app) }
-                    .frame(width: placement.frame.width, height: row)
-                    .rotationEffect(.degrees(-Double(index) * 0.9), anchor: .trailing)
-                    .position(x: placement.arrowX + Self.fanOffset(index), y: bottom - row * (CGFloat(index) + 0.5))
-            }
-            Button(action: openInFinder) {
-                HStack(spacing: 8) {
-                    Spacer(minLength: 0)
-                    Text("Open in Finder").font(.system(size: 12, weight: .semibold)).padding(.horizontal, 9).padding(.vertical, 3)
-                        .background(.black.opacity(0.55), in: Capsule()).foregroundStyle(.white)
-                    Image(systemName: "arrow.forward.circle.fill").font(.system(size: 34)).foregroundStyle(.white, .gray).frame(width: 48, height: 48)
-                    Spacer().frame(width: StackPopoverLayout.fanWidth / 2 - 24)
+                fanEntry(at: index) {
+                    StackItemButton(app: item.app, name: item.name, selected: navigator.selection == index, style: .fan,
+                                    fanLabelOnRight: fanLabelOnRight) { launch(item.app) }
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).accessibilityLabel("Open in Finder").help("Open Applications in Finder")
-            .frame(width: placement.frame.width, height: row)
-            .position(x: placement.arrowX + Self.fanOffset(shown.count), y: bottom - row * (CGFloat(shown.count) + 0.5))
+            fanEntry(at: shown.count, tilted: false) {
+                Button(action: openInFinder) {
+                    StackFanLabel(name: "Open in Finder", labelOnRight: fanLabelOnRight, highlighted: false,
+                                  icon: Image(systemName: "arrow.forward.circle.fill").font(.system(size: 34)).foregroundStyle(.white, .gray))
+                }
+                .buttonStyle(.plain).accessibilityLabel("Open in Finder").help("Open Applications in Finder")
+            }
         }
         .frame(width: placement.frame.width, height: placement.frame.height, alignment: .topLeading)
     }
 
-    /// Horizontal drift of the fan's `index`th item away from the tile.
-    static func fanOffset(_ index: Int) -> CGFloat { CGFloat(index * index) * 0.55 }
+    /// Keep labels on the roomy side of a tile close to either screen edge.
+    private var fanLabelOnRight: Bool { placement.arrowX < placement.frame.width * 0.45 }
+
+    private func fanEntry<Content: View>(at index: Int, tilted: Bool = true, @ViewBuilder content: () -> Content) -> some View {
+        let width = placement.frame.width
+        let iconRadius: CGFloat = 24, inset: CGFloat = 6
+        let direction: CGFloat = placement.arrowX > width * 0.6 ? -1 : 1
+        let drift = CGFloat(index * index) * 0.55
+        let iconCenter = min(width - inset - iconRadius, max(inset + iconRadius, placement.arrowX + drift * direction))
+        let start = fanLabelOnRight ? iconCenter - iconRadius : inset
+        let end = fanLabelOnRight ? width - inset : iconCenter + iconRadius
+        let row = StackPopoverLayout.fanRow
+        let y = placement.frame.height - StackPopoverLayout.arrowHeight - row * (CGFloat(index) + 0.5)
+        let angle = tilted ? -Double(index) * 0.9 * direction : 0
+        return content()
+            .rotationEffect(.degrees(angle), anchor: fanLabelOnRight ? .leading : .trailing)
+            .frame(width: max(0, end - start), height: row, alignment: fanLabelOnRight ? .leading : .trailing)
+            .position(x: (start + end) / 2, y: y)
+    }
+}
+
+private struct StackFanLabel<Icon: View>: View {
+    let name: String
+    let labelOnRight: Bool
+    let highlighted: Bool
+    let icon: Icon
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if labelOnRight { icon.frame(width: 48, height: 48) }
+            Text(name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                .padding(.horizontal, 9).padding(.vertical, 3)
+                .background(highlighted ? Color.accentColor : Color.black.opacity(0.55), in: Capsule())
+                .foregroundStyle(.white)
+            if !labelOnRight { icon.frame(width: 48, height: 48) }
+        }
+        .contentShape(Rectangle())
+    }
 }
 
 private struct StackItemButton: View {
@@ -466,6 +529,7 @@ private struct StackItemButton: View {
     let name: String
     let selected: Bool
     let style: StackViewStyle
+    var fanLabelOnRight = false
     let action: () -> Void
     @State private var hovered = false
 
@@ -493,13 +557,8 @@ private struct StackItemButton: View {
             .foregroundStyle(selected || hovered ? Color.white : Color.primary)
             .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(selected || hovered ? Color.accentColor : .clear))
         case .fan:
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
-                Text(name).font(.system(size: 12, weight: .semibold)).lineLimit(1).padding(.horizontal, 9).padding(.vertical, 3)
-                    .background(selected || hovered ? Color.accentColor : Color.black.opacity(0.55), in: Capsule()).foregroundStyle(.white)
-                Image(nsImage: app.icon).resizable().interpolation(.high).frame(width: 48, height: 48).shadow(color: .black.opacity(0.25), radius: 3, y: 1)
-                Spacer().frame(width: StackPopoverLayout.fanWidth / 2 - 24)
-            }
+            StackFanLabel(name: name, labelOnRight: fanLabelOnRight, highlighted: selected || hovered,
+                          icon: Image(nsImage: app.icon).resizable().interpolation(.high).shadow(color: .black.opacity(0.25), radius: 3, y: 1))
         default:
             VStack(spacing: 5) {
                 Image(nsImage: app.icon).resizable().interpolation(.high).frame(width: 56, height: 56)
