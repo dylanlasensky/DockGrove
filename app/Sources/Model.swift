@@ -298,14 +298,16 @@ struct DockApp: Identifiable, Equatable {
         var ordered=Set<String>()
         return entryOrder.compactMap { ordered.insert($0).inserted ? lookup[$0] : nil } + unique.filter { !ordered.contains($0.id) }
     }
-    func moveEntry(_ source: String, onto target: String) {
+    @discardableResult func moveEntry(_ source: String, onto target: String) -> Bool {
         let previous = orderedEntries.map(\.id)
-        guard canUseFeatures, let from = previous.firstIndex(of: source), let to = previous.firstIndex(of: target), from != to else { return }
+        let destination = target == DockEntry.applicationsID && showApplicationsStack ? previous.indices.first : previous.firstIndex(of: target)
+        guard canUseFeatures, let from = previous.firstIndex(of: source), let to = destination, from != to else { return false }
         rememberTileOrder(includingWidgets: true)
         var moved = previous
         moved.remove(at: from)
         moved.insert(source, at: to)
         writeTileOrder(moved, replacing: previous)
+        return true
     }
     func dropApp(_ path: String, onto target: DockApp) {
         guard let source = apps.firstIndex(where: { $0.id == path }), let destination = apps.firstIndex(of: target), source != destination else { return }

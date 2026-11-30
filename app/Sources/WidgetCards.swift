@@ -1,6 +1,30 @@
 import SwiftUI
 import AppKit
 
+private struct SystemUsageCard: View {
+    @ObservedObject var monitor: SystemMonitor
+    let kit: Toolkit
+    let color: Color
+    @State private var readerID = UUID()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("CPU", systemImage: "cpu").font(.system(size: 9, weight: .semibold))
+                    .tracking(0.5).foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                Text(monitor.available ? "\(Int(monitor.cpu))%" : "—")
+                    .font(.system(size: 12, weight: .semibold)).monospacedDigit()
+            }
+            Sparkline(values: monitor.history, color: color).frame(height: 26)
+        }.onAppear {
+            kit.beginSystemReading(readerID, showing: .chart)
+        }.onDisappear {
+            kit.endSystemReading(readerID)
+        }
+    }
+}
+
 struct RichWidgetCard: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.widgetEffects) private var effects
@@ -16,10 +40,12 @@ struct RichWidgetCard: View {
                     Button(action: open) { Color.clear.contentShape(Rectangle()) }
                         .buttonStyle(.plain)
                         .accessibilityLabel("\(kit.pet.displayName), \(kit.pet.state.mood). Open companion care.")
+                        .contextMenu { DockWidgetMenu(kind: kind, model: model) }
                 }
             } else {
                 HStack(spacing: 8) {
                     Button(action: open) { summary.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).contentShape(Rectangle()) }.buttonStyle(.plain)
+                        .contextMenu { DockWidgetMenu(kind: kind, model: model) }
                     controls
                 }
             }
@@ -51,10 +77,7 @@ struct RichWidgetCard: View {
                 }
             }
         case .system:
-            VStack(alignment: .leading, spacing: 6) {
-                HStack { eyebrow("CPU", icon: "cpu"); Spacer(); Text(kit.monitor.available ? "\(Int(kit.monitor.cpu))%" : "—").font(.system(size: 12, weight: .semibold)).monospacedDigit() }
-                Sparkline(values: kit.monitor.history, color: model.color).frame(height: 26)
-            }.onAppear { kit.monitor.start() }
+            SystemUsageCard(monitor: kit.monitor, kit: kit, color: model.color)
         case .water:
             HStack(spacing: 10) { RingMetric(value: Double(kit.utilities.water) / Double(kit.utilities.waterGoal), label: "\(kit.utilities.water)", color: model.color).frame(width: 47, height: 47)
                 VStack(alignment: .leading, spacing: 4) { Text("Stay hydrated").font(.system(size: 12, weight: .semibold)); Text(kit.utilities.waterDue ? "Time for a glass" : "\(kit.utilities.waterGoal) glasses today").font(.system(size: 10)).foregroundStyle(.secondary) }

@@ -845,6 +845,90 @@ import ServiceManagement
         XCTAssertTrue(stage.isPaused, "A hidden Dock must stop rendering")
         window.contentView = nil
     }
+
+    func testCompanionRespondsToLowPowerReduceMotionAndWindowOrdering() {
+        let stage = CompanionStage(frame: NSRect(x: 0, y: 0, width: 166, height: 64))
+        var lowPower = false, reducedMotion = false, reads = 0
+        stage.lowPowerPreference = { reads += 1; return lowPower }
+        stage.reduceMotionPreference = { reducedMotion }
+        let window = NSPanel(contentRect: stage.bounds, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let onscreen = NSScreen.main?.visibleFrame.origin ?? .zero
+        window.setFrameOrigin(onscreen)
+        window.alphaValue = 0.02
+        window.ignoresMouseEvents = true
+        window.level = .floating
+        window.contentView = stage
+        defer { window.orderOut(nil); window.contentView = nil; window.close() }
+        window.orderFrontRegardless()
+        IntegrationsUI.wait(1) { !stage.isPaused }
+        XCTAssertFalse(stage.isPaused)
+        window.setFrameOrigin(NSPoint(x: -18000, y: -18000))
+        IntegrationsUI.wait(1) { stage.isPaused }
+        XCTAssertTrue(stage.isPaused, "A floating window entirely outside the displays is invisible")
+        window.setFrameOrigin(onscreen)
+        IntegrationsUI.wait(1) { !stage.isPaused }
+        XCTAssertFalse(stage.isPaused)
+        XCTAssertEqual(stage.preferredFramesPerSecond, 60)
+
+        lowPower = true
+        NotificationCenter.default.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
+        XCTAssertEqual(stage.preferredFramesPerSecond, 30)
+        let unrelated = NSWindow(), previousReads = reads
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: unrelated)
+        XCTAssertEqual(reads, previousReads, "Other windows need no companion refresh")
+
+        reducedMotion = true
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        XCTAssertEqual(stage.preferredFramesPerSecond, 1)
+        stage.companionScene.receive(.init(destination: 0.66, arrival: .sip))
+        let still = stage.companionScene.motion
+        stage.receivePlay(1)
+        stage.receivePlay(2)
+        stage.companionScene.update(100)
+        XCTAssertEqual(stage.companionScene.motion, still)
+        XCTAssertEqual(still.activity, .sip)
+        lowPower = false
+        NotificationCenter.default.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
+        XCTAssertEqual(stage.preferredFramesPerSecond, 1)
+        reducedMotion = false
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        XCTAssertEqual(stage.preferredFramesPerSecond, 60)
+
+        window.orderOut(nil)
+        IntegrationsUI.wait(1) { stage.isPaused }
+        XCTAssertTrue(stage.isPaused, "An ordered-out floating Dock must stop without a manual refresh")
+        window.orderFrontRegardless()
+        IntegrationsUI.wait(1) { !stage.isPaused }
+        XCTAssertFalse(stage.isPaused)
+    }
+
+    func testCompanionsReachCareStationsAtBothFrameRates() {
+        let stations: [(Double, CompanionMotion.Activity)] = [(0.66, .sip), (0.88, .play), (0.44, .feed), (0.12, .sleep)]
+        for animal in CompanionDrawing.names.keys.sorted() {
+            func arrivalTimes(at rate: Int) -> [Double] {
+                let scene = CompanionSpriteScene(size: CGSize(width: 560, height: 245))
+                scene.animal = animal
+                scene.playroom = true
+                return stations.map { destination, action in
+                    scene.receive(.init(destination: destination, arrival: action))
+                    var frames = 0, walkingFrames = Set<Int>()
+                    while scene.motion.activity != action && frames < rate * 12 {
+                        scene.advance(1 / Double(rate))
+                        if scene.motion.activity == .walk { walkingFrames.insert(scene.frameIndex) }
+                        frames += 1
+                    }
+                    XCTAssertEqual(scene.motion.activity, action, "\(animal) at \(rate) fps")
+                    XCTAssertFalse(scene.sprite.isHidden)
+                    if action == .feed || action == .sip { XCTAssertGreaterThan(walkingFrames.count, 2) }
+                    return Double(frames) / Double(rate)
+                }
+            }
+            for (normal, lowPower) in zip(arrivalTimes(at: 60), arrivalTimes(at: 30)) {
+                XCTAssertEqual(normal, lowPower, accuracy: 0.10, "\(animal) care should run on elapsed time")
+            }
+        }
+    }
 }
 
 // MARK: - Codex usage

@@ -7,7 +7,7 @@ private func orEmpty<Element>(_ values: [Element]?) -> [Element] { if let values
 /// Top edge of the primary display, the origin for top-left (CG/Accessibility) coordinates.
 func primaryScreenTop(_ screens: [NSScreen] = NSScreen.screens) -> CGFloat { guard let first = screens.first else { return 0 }; return first.frame.maxY }
 
-/// Shows context menus; tests swap it so no modal menu loop runs.
+/// Presents the native Dock menu; tests can substitute a recorder for individual actions.
 enum DockContextMenu {
     static var present: @MainActor (NSMenu, NSEvent, NSView) -> Void = { menu, event, view in NSMenu.popUpContextMenu(menu, with: event, for: view) }
     /// How long a press on an app tile is held before its menu opens, as in the Mac Dock.
@@ -28,6 +28,8 @@ final class DockPanel: NSPanel {
     /// The button whose press opened a menu; its drags and release never reach SwiftUI.
     private var swallowing: NSEvent.EventType?
     private weak var previousKeyWindow: NSWindow?
+    // Sonoma predates AppKit’s configurable keyboard shortcut for context menus.
+    var systemProvidesMenuShortcut = NSView.instancesRespond(to: NSSelectorFromString("showContextMenuForSelection:"))
 
     private var dock: NSHostingView<DockView>? { contentView as? NSHostingView<DockView> }
 
@@ -55,7 +57,11 @@ final class DockPanel: NSPanel {
     private func handleDockKey(_ event: NSEvent, dock: NSHostingView<DockView>) -> Bool {
         let model = dock.rootView.model, keys = model.keyboard
         let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
-        guard keys.active, modifiers.isEmpty || (modifiers == .shift && event.keyCode == 48) else { return false }
+        guard keys.active else { return false }
+        if !systemProvidesMenuShortcut, modifiers == .control, event.keyCode == 36 {
+            return showFocusedTileMenu()
+        }
+        guard modifiers.isEmpty || (modifiers == .shift && event.keyCode == 48) else { return false }
         switch event.keyCode {
         case 123: keys.move(-1)
         case 124: keys.move(1)
@@ -79,12 +85,35 @@ final class DockPanel: NSPanel {
         let model = dock.rootView.model
         stopKeyboardNavigation()
         if id == "add" || id == "clock" {
-            if let frame = model.tileFrames[id] {
-                _ = openMenu(at: dock.convert(CGPoint(x: frame.midX, y: frame.midY), to: nil), in: dock, keyboard: true)
-            }
+            openTileMenu(id, in: dock)
         } else {
             model.keyboard.open.send(id)
         }
+    }
+
+    @available(macOS 15.0, *)
+    override func showContextMenuForSelection(_ sender: Any?) {
+        if !showFocusedTileMenu() {
+            _ = nextResponder?.tryToPerform(#selector(NSResponder.showContextMenuForSelection(_:)), with: sender)
+        }
+    }
+
+    /// The panel is the first responder during keyboard navigation. Its selection is
+    /// the highlighted tile, which can occupy a different page from the mouse pointer.
+    private func showFocusedTileMenu() -> Bool {
+        guard let dock else { return false }
+        let model = dock.rootView.model, keys = model.keyboard
+        guard keys.active, let id = keys.selection, !id.hasPrefix("dock:") else { return false }
+        keys.activate(id, mounted: model.tileFrames[id] != nil) { [weak self, weak dock] in
+            if let self, let dock { openTileMenu(id, in: dock) }
+        }
+        return true
+    }
+
+    private func openTileMenu(_ id: String, in dock: NSHostingView<DockView>) {
+        guard let frame = dock.rootView.model.tileFrames[id] else { return }
+        let point = dock.convert(CGPoint(x: frame.midX, y: frame.midY), to: nil)
+        _ = openMenu(at: point, in: dock, keyboard: true)
     }
 
     override func sendEvent(_ event: NSEvent) {
@@ -251,10 +280,8 @@ final class DockPanel: NSPanel {
         // Never join another application's native full-screen Space or Mission Control.
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone, .stationary, .ignoresCycle]
         panel.contentView = NSHostingView(rootView: DockView(model: model))
-        settings = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 780), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        settings.title = "DockGrove"; settings.isReleasedWhenClosed = false
-        settings.contentView = NSHostingView(rootView: SettingsView(model: model, showQuickStart: !model.defaults.bool(forKey: "hasLaunched02")))
-        settings.center()
+        settings = StudioWindow.make(for: model, showQuickStart: !model.defaults.bool(forKey: "hasLaunched02"),
+                                     visibleFrame: model.selectedScreen?.visibleFrame)
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.image = BrandIcon.menuImage
         status.button?.setAccessibilityLabel("DockGrove")

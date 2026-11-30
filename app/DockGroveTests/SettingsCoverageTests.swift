@@ -26,6 +26,103 @@ import AppKit
         return app
     }
 
+    func testSettingsFitSmallDisplaysAndKeepLibrarySearchReachable() throws {
+        let model = makeSettingsModel(self)
+        for screen in [NSRect(x: -1024, y: 24, width: 1024, height: 640),
+                       NSRect(x: 40, y: 0, width: 800, height: 600),
+                       NSRect(x: 0, y: 0, width: 1440, height: 900)] {
+            let window = StudioWindow.make(for: model, showQuickStart: true, visibleFrame: screen)
+            window.layoutIfNeeded()
+            let available = screen.insetBy(dx: 16, dy: 16)
+            XCTAssertTrue(available.contains(window.frame), "Settings extends beyond \(screen)")
+            XCTAssertEqual(window.frame.midX, available.midX, accuracy: 1)
+            XCTAssertEqual(window.frame.midY, available.midY, accuracy: 1)
+            if screen.width >= 1440 { XCTAssertEqual(window.contentView?.frame.size, NSSize(width: 1080, height: 780)) }
+            window.close()
+        }
+        model.isAdditionalDock = true
+        let secondary = StudioWindow.make(for: model, visibleFrame: nil)
+        XCTAssertEqual(secondary.title, model.dockName)
+        secondary.close()
+        let harness = settings(model, .library, width: 735, height: 475)
+        defer { harness.close() }
+        let tabs = try XCTUnwrap(harness.segments().first { $0.label(forSegment: 0) == "Widgets" })
+        harness.select(1, in: tabs)
+        let search = try XCTUnwrap(harness.textFields().first { $0.placeholderString == "Find an app" })
+        XCTAssertGreaterThanOrEqual(search.bounds.width, 100, "Keep enough space to read an app search")
+        XCTAssertTrue(harness.host.bounds.contains(search.convert(search.bounds, to: harness.host)))
+        harness.type("Safari", into: search)
+        XCTAssertEqual(search.stringValue, "Safari")
+        XCTAssertNotNil(harness.element("Browse for an app"))
+        harness.press("Quick start guide")
+        XCTAssertNotNil(harness.element("Browse widgets"))
+    }
+
+    func testLibraryAndAppearanceControlsFitAtCompactAndRegularWidths() throws {
+        let app = try tempApp("Spruce")
+        for size in [NSSize(width: 735, height: 475), NSSize(width: 1024, height: 640)] {
+            let model = makeSettingsModel(self)
+            model.toolkit.appIndexStore = AppIndexStore(url: nil)
+            model.toolkit.applicationRoots = [app.deletingLastPathComponent().path]
+            let harness = settings(model, .library, width: size.width, height: size.height)
+            defer { harness.close() }
+            func frame(_ name: String) throws -> CGRect {
+                let element = try XCTUnwrap(harness.element(name), name)
+                let screen = try XCTUnwrap(DockHarness.get(element, "accessibilityFrame") as? NSValue, name).rectValue
+                return harness.window.convertFromScreen(screen)
+            }
+            func show(_ name: String, sidebar: Bool = false) throws -> CGRect {
+                let scroll = try XCTUnwrap(harness.views(NSScrollView.self).first {
+                    $0.bounds.height > 100 && ($0.convert($0.bounds, to: harness.host).midX < 200) == sidebar
+                })
+                let document = try XCTUnwrap(scroll.documentView)
+                document.scrollToVisible(document.convert(try frame(name), from: nil))
+                harness.settle()
+                let bounds = try frame(name)
+                XCTAssertFalse(bounds.isEmpty, name)
+                XCTAssertTrue(harness.host.bounds.contains(harness.host.convert(bounds, from: nil)), name)
+                XCTAssertTrue(scroll.contentView.bounds.contains(scroll.contentView.convert(bounds, from: nil)), name)
+                return bounds
+            }
+            func click(_ name: String, sidebar: Bool = false) throws {
+                let rect = try show(name, sidebar: sidebar)
+                harness.click(CGPoint(x: rect.midX, y: rect.midY))
+            }
+            let widgetSearch = try XCTUnwrap(harness.textFields().first { $0.placeholderString == "Search widgets or tasks" })
+            harness.type("pomodoro", into: widgetSearch)
+            try click("Focus, add to Dock")
+            XCTAssertTrue(model.toolkit.enabled.contains("focus"))
+            let tabs = try XCTUnwrap(harness.segments().first { $0.label(forSegment: 0) == "Widgets" })
+            harness.select(1, in: tabs)
+            let search = try XCTUnwrap(harness.textFields().first { $0.placeholderString == "Find an app" })
+            XCTAssertGreaterThanOrEqual(search.bounds.width, 125)
+            let browse = try show("Browse for an app")
+            let searchRect = search.convert(search.bounds, to: nil)
+            if size.width == 735 { XCTAssertLessThan(browse.maxY, searchRect.minY) }
+            else { XCTAssertEqual(browse.midY, searchRect.midY, accuracy: 2) }
+            _ = try show("Refresh installed apps")
+            harness.type("Spruce", into: search)
+            let scanDeadline = Date().addingTimeInterval(5)
+            while model.toolkit.scanningApps && Date() < scanDeadline { harness.settle() }
+            XCTAssertFalse(model.toolkit.scanningApps)
+            try click("Add Spruce to Dock")
+            XCTAssertEqual(model.apps, [DockApp(url: app)])
+
+            try click("Appearance", sidebar: true)
+            let first = try show("Automatic")
+            let last = try show("Pearl")
+            if size.width == 735 { XCTAssertLessThan(last.maxY, first.minY) }
+            else { XCTAssertEqual(last.midY, first.midY, accuracy: 1) }
+            try click("Pearl")
+            XCTAssertEqual(model.theme, "Pearl")
+            try click("White accent")
+            XCTAssertEqual(model.accent, "White")
+            _ = try show("Custom color")
+            try click("Quick start guide", sidebar: true)
+            XCTAssertNotNil(harness.element("Browse widgets"))
+        }
+    }
+
     func testQuickStartCanBeSkippedAndReopenedAtMinimumSize() throws {
         let model = makeSettingsModel(self)
         let originalApps = model.apps.map(\.id), originalWidgets = model.toolkit.enabled

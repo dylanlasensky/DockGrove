@@ -331,12 +331,25 @@ struct NotchWidgetControls: View {
     }
 }
 
+/// A new controls window is made for each widget. Closing it also releases the
+/// hosted controls, which may own live readings, even if AppKit retains the window.
+private final class NotchWidgetWindow: NSWindow {
+    weak var dock: DockModel?
+
+    override func close() {
+        super.close()
+        contentView = nil
+        if dock?.appPickerWindow === self { dock?.appPickerWindow = nil }
+    }
+}
+
 extension DockModel {
     func showNotchWidgetControls(_ kind: ToolKind) {
         guard canAccess(kind) else { settingsAction?(); return }
         if kind == .pet { showCompanionPlayroom(); return }
         appPickerWindow?.close()
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 420, height: 560), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = NotchWidgetWindow(contentRect: CGRect(x: 0, y: 0, width: 420, height: 560), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.dock = self
         window.isReleasedWhenClosed = false
         window.title = kind.title
         let content = NSHostingView(rootView: NotchWidgetControls(kind: kind, model: self))

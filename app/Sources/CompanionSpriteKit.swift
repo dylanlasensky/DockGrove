@@ -60,10 +60,21 @@ final class CompanionSpriteScene: SKScene {
     let sprite = SKSpriteNode()
     private(set) var motion = CompanionMotion()
     private(set) var frameIndex = 8
-    var animal = "Miso" { didSet { if animal != oldValue { motion = CompanionMotion(seed: Self.seed(animal)); bowl = nil; walkCycle = 0; lastTime = nil; renderPose() } } }
-    var resting = false
-    var reducedMotion = false
-    var playroom = false
+    var animal = "Miso" {
+        didSet {
+            guard animal != oldValue else { return }
+            motion = CompanionMotion(seed: Self.seed(animal))
+            bowl = nil; walkCycle = 0; lastTime = nil
+            refreshGeometry()
+            advance(0)
+        }
+    }
+    var resting = false { didSet { if resting != oldValue { advance(0) } } }
+    var reducedMotion = false { didSet { if reducedMotion != oldValue { resetClock(); advance(0) } } }
+    var playroom = false {
+        didSet { if playroom != oldValue { refreshGeometry(); renderPose() } }
+    }
+    private var geometry: CompanionSceneGeometry?
     private var lastTime: TimeInterval?
     private var lastPlayRequest: Int?
     private var lastSceneRequest: UUID?
@@ -98,29 +109,32 @@ final class CompanionSpriteScene: SKScene {
         scaleMode = .resizeFill
         sprite.anchorPoint = CGPoint(x: 0.5, y: 0)
         addChild(sprite)
+        refreshGeometry()
         renderPose()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func didChangeSize(_ oldSize: CGSize) {
-        if let bowl, let geometry = Self.geometry(for: animal, size: size, playroom: playroom) {
+        refreshGeometry()
+        renderPose()
+    }
+    private func refreshGeometry() {
+        geometry = Self.geometry(for: animal, size: size, playroom: playroom)
+        if let bowl, let geometry {
             let approach = geometry.approach(bowl.destination, for: bowl.arrival)
             motion.alignStation(at: approach.x, facing: approach.facing)
         }
-        renderPose()
     }
     func resetClock() { lastTime = nil }
     func receivePlay(_ request: Int) {
         defer { lastPlayRequest = request }
-        if let lastPlayRequest, request != lastPlayRequest, !resting { motion.play() }
+        if let lastPlayRequest, request != lastPlayRequest, !resting, !reducedMotion { motion.play() }
     }
     func receive(_ request: CompanionSceneRequest?) {
         guard let request, request.id != lastSceneRequest else { return }
         lastSceneRequest = request.id
         guard request.destination.isFinite, !resting || request.arrival == .sleep else { return }
         bowl = request.arrival == .feed || request.arrival == .sip ? request : nil
-        let approach = bowl.flatMap { _ in
-            Self.geometry(for: animal, size: size, playroom: playroom)?.approach(request.destination, for: request.arrival)
-        }
+        let approach = bowl.flatMap { _ in geometry?.approach(request.destination, for: request.arrival) }
         let destination = approach?.x ?? request.destination
         if reducedMotion {
             guard request.arrival != .look else { return }
@@ -131,12 +145,12 @@ final class CompanionSpriteScene: SKScene {
         }
     }
     override func update(_ currentTime: TimeInterval) {
+        guard !reducedMotion else { return }
         let delta = lastTime.map { currentTime - $0 } ?? 0
         lastTime = currentTime
         advance(delta)
     }
     func advance(_ delta: TimeInterval) {
-        let geometry = Self.geometry(for: animal, size: size, playroom: playroom)
         let movementScale = playroom ? geometry.map { Double($0.spriteSize.width / max(1, $0.travel)) * 1.5 } ?? 1 : 1
         let before = motion.travelDistance
         motion.advance(delta, animal: animal, resting: resting, reducedMotion: reducedMotion, movementScale: movementScale)
@@ -151,10 +165,11 @@ final class CompanionSpriteScene: SKScene {
     }
     private func renderPose() {
         let textures = Self.textures(for: animal)
-        guard textures.count == 16, let geometry = Self.geometry(for: animal, size: size, playroom: playroom) else { sprite.isHidden = true; return }
+        guard textures.count == 16, let geometry else { sprite.isHidden = true; return }
         sprite.isHidden = false
         frameIndex = CompanionDrawing.frameIndex(animal: animal, motion: motion, reducedMotion: reducedMotion, walkCycle: walkCycle)
-        sprite.texture = textures[frameIndex]
+        let texture = textures[frameIndex]
+        if sprite.texture !== texture { sprite.texture = texture }
         sprite.xScale = motion.facing < 0 ? -1 : 1
         let pose = CompanionDrawing.pose(animal: animal, motion: motion, reducedMotion: reducedMotion)
         sprite.size = CGSize(width: geometry.spriteSize.width, height: geometry.spriteSize.height * pose.height)
@@ -181,7 +196,9 @@ final class CompanionStage: SKView {
     var onSelectDestination: ((Double) -> Void)?
     /// Reads the live Mac preference; tests supply both values without changing OS settings.
     var reduceMotionPreference: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    var lowPowerPreference: () -> Bool = { ProcessInfo.processInfo.isLowPowerModeEnabled }
     private var observers: [NSObjectProtocol] = []
+    private var visibleObservation: NSKeyValueObservation?
     override init(frame: NSRect) {
         super.init(frame: frame)
         allowsTransparency = true
@@ -191,8 +208,15 @@ final class CompanionStage: SKView {
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.refreshScene() })
-        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeKeyNotification, NSApplication.didHideNotification, NSApplication.didUnhideNotification] {
-            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.refreshScene() })
+        observers.append(NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in self?.refreshScene() })
+        for name in [NSApplication.didHideNotification, NSApplication.didUnhideNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.refreshVisibility() })
+        }
+        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeKeyNotification, NSWindow.didChangeScreenNotification, NSWindow.didMoveNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let self, let window = self.window, note.object as? NSWindow === window else { return }
+                self.refreshVisibility()
+            })
         }
         observers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
             guard let self, note.object as? NSWindow === self.window else { return }
@@ -208,10 +232,21 @@ final class CompanionStage: SKView {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
     }
-    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refreshScene() }
-    override func viewDidHide() { super.viewDidHide(); refreshScene() }
-    override func viewDidUnhide() { super.viewDidUnhide(); refreshScene() }
-    override func layout() { super.layout(); companionScene.size = bounds.size; refreshScene() }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // Floating panels can order out without an occlusion notification.
+        visibleObservation = window?.observe(\.isVisible) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.refreshVisibility() }
+        }
+        refreshScene()
+    }
+    override func viewDidHide() { super.viewDidHide(); refreshVisibility() }
+    override func viewDidUnhide() { super.viewDidUnhide(); refreshVisibility() }
+    override func layout() {
+        super.layout()
+        if companionScene.size != bounds.size { companionScene.size = bounds.size }
+        refreshVisibility()
+    }
     // The Dock stays decorative; only the dedicated room captures clicks.
     override func hitTest(_ point: NSPoint) -> NSView? { onSelectDestination == nil ? nil : super.hitTest(point) }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { onSelectDestination != nil }
@@ -221,13 +256,15 @@ final class CompanionStage: SKView {
     func receivePlay(_ request: Int) { companionScene.receivePlay(request) }
     func refreshScene() {
         companionScene.reducedMotion = reduceMotionPreference()
-        preferredFramesPerSecond = companionScene.reducedMotion ? 1 : 60
+        let rate = companionScene.reducedMotion ? 1 : (lowPowerPreference() ? 30 : 60)
+        if preferredFramesPerSecond != rate { preferredFramesPerSecond = rate }
+        refreshVisibility()
+    }
+    private func refreshVisibility() {
         // Floating Dock panels can remain visibly on screen while AppKit omits the
         // occlusion flag. Their own visibility is the authoritative hide signal.
-        let visible = window.map { $0.isVisible && ($0.level > .normal || $0.occlusionState.contains(.visible)) } ?? false
-        let pause = !visible || isHiddenOrHasHiddenAncestor
-        if pause != isPaused { companionScene.resetClock() }
-        isPaused = pause
-        companionScene.advance(0)
+        let visible = window.map { $0.isVisible && !$0.isMiniaturized && $0.screen != nil && ($0.level > .normal || $0.occlusionState.contains(.visible)) } ?? false
+        let pause = !visible || NSApplication.shared.isHidden || isHiddenOrHasHiddenAncestor
+        if pause != isPaused { companionScene.resetClock(); isPaused = pause }
     }
 }

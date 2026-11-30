@@ -554,6 +554,34 @@ private func usageResponse() throws -> UsageResponse {
         XCTAssertEqual(kit.files, ["/tmp/a"])
     }
 
+    func testSystemSamplingFollowsAccessEvenWhenAnOldPanelRemainsMounted() async throws {
+        let store = defaults()
+        store.set(["system"], forKey: "widgets")
+        let dock = model(store)
+        let kit = dock.toolkit
+        let reader = UUID()
+        defer { kit.endSystemReading(reader); kit.monitor.stop() }
+        XCTAssertFalse(kit.canAccess(.system))
+        XCTAssertNil(kit.monitor.timer)
+        kit.beginSystemReading(reader, showing: .details)
+        XCTAssertNil(kit.monitor.timer)
+        XCTAssertTrue(kit.memory.isEmpty && kit.storage.isEmpty)
+        await grant(plusAccess)
+        await waitUntil { kit.monitor.timer != nil }
+        XCTAssertNotNil(kit.monitor.timer)
+        XCTAssertFalse(kit.memory.isEmpty)
+        kit.monitor.available = true
+        kit.monitor.history = [65]
+        await grant([])
+        await waitUntil { kit.monitor.timer == nil }
+        XCTAssertNil(kit.monitor.timer)
+        XCTAssertFalse(kit.monitor.available)
+        XCTAssertTrue(kit.monitor.history.isEmpty, "Reopening cannot present an old reading as current")
+        kit.beginSystemReading(reader, showing: .details)
+        kit.enabled.append("tasks")
+        XCTAssertNil(kit.monitor.timer, "A late appearance cannot restart a locked System panel")
+    }
+
     func testToolkitTickTimerAndClipboard() async throws {
         let kit = Toolkit(store: defaults(), purchasesEnabled: true)
         kit.focusEnd = Date().addingTimeInterval(-1)

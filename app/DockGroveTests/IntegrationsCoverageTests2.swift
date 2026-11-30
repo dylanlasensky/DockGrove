@@ -233,6 +233,165 @@ final class IntegrationsAudio: AudioHardware {
 }
 
 @MainActor final class IntegrationsSystemTests: XCTestCase {
+    /// Mounts independent instances of the app’s widget-detail view in disposable windows.
+    private func systemReader(_ model: DockModel) -> (view: NSHostingView<AnyView>, window: NSWindow) {
+        let host = NSHostingView(rootView: AnyView(NotchWidgetControls(kind: .system, model: model)))
+        let window = NSWindow(contentRect: CGRect(x: -16000, y: -16000, width: 360, height: 380),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        host.layoutSubtreeIfNeeded()
+        IntegrationsUI.spin(0.08)
+        return (host, window)
+    }
+
+    func testUnpinnedSystemDetailsStopAfterTheirLastReaderCloses() throws {
+        let store = IntegrationsUI.defaults(self)
+        store.set([String](), forKey: "widgets")
+        let model = DockModel(defaults: store, purchasesEnabled: false)
+        let kit = model.toolkit
+        defer { kit.monitor.stop() }
+        XCTAssertNil(kit.monitor.timer)
+        let first = systemReader(model)
+        let timer = try XCTUnwrap(kit.monitor.timer)
+        XCTAssertFalse(kit.memory.isEmpty)
+        let second = systemReader(model)
+        XCTAssertTrue(kit.monitor.timer === timer)
+        first.view.rootView = AnyView(EmptyView())
+        first.window.close()
+        IntegrationsUI.spin(0.08)
+        XCTAssertTrue(kit.monitor.timer === timer, "Another open system panel still needs live readings")
+        second.view.rootView = AnyView(EmptyView())
+        second.window.close()
+        IntegrationsUI.spin(0.08)
+        XCTAssertNil(kit.monitor.timer, "Closing the last unpinned System panel should release its repeating sampler")
+        XCTAssertFalse(timer.isValid)
+    }
+
+    func testClosingTheActualNotchSystemWindowReleasesUnpinnedReadings() throws {
+        let store = IntegrationsUI.defaults(self)
+        store.set([String](), forKey: "widgets")
+        let model = DockModel(defaults: store, purchasesEnabled: false)
+        let present = DockSystemEffect.handler
+        DockSystemEffect.handler = { effect in
+            if case .present(let window) = effect {
+                window.setFrameOrigin(CGPoint(x: -16000, y: -16000))
+                window.orderFront(nil)
+            }
+        }
+        defer { DockSystemEffect.handler = present; model.toolkit.monitor.stop() }
+        model.showNotchWidgetControls(.system)
+        let first = try XCTUnwrap(model.appPickerWindow)
+        IntegrationsUI.spin(0.1)
+        let timer = try XCTUnwrap(model.toolkit.monitor.timer)
+        first.performClose(nil)
+        IntegrationsUI.spin(0.1)
+        XCTAssertNil(model.toolkit.monitor.timer, "The native Close command must unmount a retained widget window")
+        XCTAssertFalse(timer.isValid)
+        XCTAssertNil(model.appPickerWindow)
+        model.showNotchWidgetControls(.system)
+        let next = try XCTUnwrap(model.appPickerWindow)
+        first.close()
+        XCTAssertTrue(model.appPickerWindow === next, "An older window cannot clear its replacement")
+        next.close()
+    }
+
+    func testSavedAndOffPageSystemChartsKeepHistoryUntilNoChartOrReaderNeedsIt() throws {
+        let store = IntegrationsUI.defaults(self)
+        store.set(["system"], forKey: "widgets")
+        let model = DockModel(defaults: store, purchasesEnabled: false)
+        let kit = model.toolkit
+        defer { kit.monitor.stop() }
+        let timer = try XCTUnwrap(kit.monitor.timer, "A saved chart starts history even on an unopened Dock page")
+        let reader = systemReader(model)
+        reader.view.rootView = AnyView(EmptyView())
+        IntegrationsUI.spin(0.08)
+        XCTAssertTrue(kit.monitor.timer === timer, "A pinned chart keeps sampling between Dock pages")
+        kit.toggle(.system, false)
+        XCTAssertNil(kit.monitor.timer)
+        kit.toggle(.system, true)
+        let nextTimer = try XCTUnwrap(kit.monitor.timer)
+        reader.view.rootView = AnyView(NotchWidgetControls(kind: .system, model: model))
+        IntegrationsUI.spin(0.08)
+        kit.toggle(.system, false)
+        XCTAssertTrue(kit.monitor.timer === nextTimer, "Removing the pin first preserves readings for an open panel")
+        reader.view.rootView = AnyView(EmptyView())
+        reader.window.close()
+        IntegrationsUI.spin(0.08)
+        XCTAssertNil(kit.monitor.timer)
+    }
+
+    func testCompactSystemTileReadsItsCaptionAndSamplesOnlyWhileDetailsAreOpen() throws {
+        let store = IntegrationsUI.defaults(self)
+        store.set([String](), forKey: "widgets")
+        store.set(false, forKey: "richWidgets")
+        let model = DockModel(defaults: store, purchasesEnabled: false)
+        let kit = model.toolkit
+        defer { kit.monitor.stop() }
+        kit.battery = "Unsampled"
+        for _ in 0..<15 { kit.tickNow() }
+        XCTAssertEqual(kit.battery, "Unsampled")
+        XCTAssertTrue(kit.memory.isEmpty && kit.storage.isEmpty)
+        kit.toggle(.system, true)
+        XCTAssertNotEqual(kit.battery, "Unsampled", "A compact tile needs its real battery caption immediately")
+        XCTAssertTrue(kit.memory.isEmpty && kit.storage.isEmpty, "A compact battery caption does not need disk or memory probes")
+        XCTAssertNil(kit.monitor.timer)
+        let tile = WidgetHost(ToolTile(kind: .system, model: model, kit: kit), width: 110, height: 82)
+        var panel: NSPopover?
+        let shown = NotificationCenter.default.addObserver(forName: NSPopover.didShowNotification, object: nil, queue: nil) { note in
+            MainActor.assumeIsolated { panel = note.object as? NSPopover }
+        }
+        defer { NotificationCenter.default.removeObserver(shown); tile.close() }
+        XCTAssertTrue(tile.press(ToolKind.system.title))
+        XCTAssertTrue(IntegrationsUI.wait { panel?.isShown == true }, "Wait for the actual popover to finish opening")
+        XCTAssertNotNil(kit.monitor.timer)
+        XCTAssertFalse(kit.memory.isEmpty)
+        XCTAssertFalse(kit.storage.isEmpty)
+        let popover = try XCTUnwrap(panel)
+        popover.performClose(nil)
+        XCTAssertTrue(IntegrationsUI.wait { !popover.isShown })
+        XCTAssertTrue(IntegrationsUI.wait { kit.monitor.timer == nil }, "Dismissing the compact tile's actual popover should stop its sampler")
+        tile.close()
+        kit.richWidgets = true
+        XCTAssertNotNil(kit.monitor.timer)
+        kit.widgetShapes["system"] = "circle"
+        XCTAssertNil(kit.monitor.timer, "A shaped tile has no history graph")
+        kit.widgetShapes.removeValue(forKey: "system")
+        XCTAssertNotNil(kit.monitor.timer)
+    }
+
+    func testLiveRichSystemChartShowsFreshSamplesAndReleasesItsReader() {
+        let model = DockModel(defaults: IntegrationsUI.defaults(self), purchasesEnabled: false)
+        let kit = model.toolkit
+        defer { kit.monitor.stop() }
+        let chart = WidgetHost(ToolTile(kind: .system, model: model, kit: kit), width: 210, height: 80)
+        XCTAssertNotNil(kit.monitor.timer)
+        kit.monitor.available = true
+        kit.monitor.cpu = 43
+        chart.pump()
+        XCTAssertTrue(chart.labels().contains { $0.contains("43%") }, "Current chart labels: \(chart.labels())")
+        chart.close()
+        IntegrationsUI.spin(0.12)
+        XCTAssertNil(kit.monitor.timer, "An unmounted unpinned chart should release its reader")
+    }
+
+    func testSystemSamplesUpdateTheChartWithoutInvalidatingOtherDockWidgets() {
+        let kit = Toolkit(store: IntegrationsUI.defaults(self), purchasesEnabled: false)
+        kit.tick?.invalidate()
+        IntegrationsUI.spin(0.08)
+        var dockChanges = 0, chartChanges = 0
+        let dock = kit.objectWillChange.sink { dockChanges += 1 }
+        let chart = kit.monitor.objectWillChange.sink { chartChanges += 1 }
+        kit.monitor.cpu = 42
+        kit.monitor.history = [42]
+        IntegrationsUI.spin(0.08)
+        XCTAssertGreaterThan(chartChanges, 0)
+        XCTAssertEqual(dockChanges, 0, "CPU samples should update their chart, rather than every Dock widget")
+        dock.cancel()
+        chart.cancel()
+    }
+
     func testSamplingAndTimer() {
         let monitor = SystemMonitor()
         monitor.sample()
@@ -288,13 +447,13 @@ final class IntegrationsAudio: AudioHardware {
     }
 
     func testViews() {
-        let monitor = SystemMonitor()
         let kit = Toolkit(store: IntegrationsUI.defaults(self))
-        IntegrationsUI.render(SystemDetailView(monitor: monitor, kit: kit))
+        let monitor = kit.monitor
+        IntegrationsUI.render(SystemDetailView(kit: kit))
         monitor.available = true; monitor.history = [10, 50, 30]
-        IntegrationsUI.render(SystemDetailView(monitor: monitor, kit: kit), dark: true)
+        IntegrationsUI.render(SystemDetailView(kit: kit), dark: true)
         monitor.stop()
-        let detail = SystemDetailView(monitor: monitor, kit: kit)
+        let detail = SystemDetailView(kit: kit)
         IntegrationsUI.appear(IntegrationsUI.body(detail))
         XCTAssertNotNil(monitor.timer)
         monitor.stop()

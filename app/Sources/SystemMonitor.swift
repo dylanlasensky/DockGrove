@@ -21,9 +21,23 @@ struct SystemSample {
     private var previousNetwork: (UInt64, UInt64, Date)?
     func start() {
         guard timer == nil else { return }; sample()
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in Task { @MainActor in self?.sample() } }
+        let timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sample() }
+        }
+        timer.tolerance = 0.2
+        self.timer = timer
     }
-    func stop() { timer?.invalidate(); timer = nil; previousNetwork = nil; previousCPU = nil }
+    func stop() {
+        guard timer != nil else { return }
+        timer?.invalidate()
+        timer = nil
+        previousNetwork = nil
+        previousCPU = nil
+        available = false
+        history.removeAll()
+        download = 0
+        upload = 0
+    }
     deinit { timer?.invalidate() }
     static func rate(previous: UInt64, current: UInt64, elapsed: Double) -> Double {
         guard elapsed > 0, current >= previous else { return 0 }; return Double(current - previous) / elapsed
@@ -38,7 +52,7 @@ struct SystemSample {
             let idle = UInt64(ticks.2), total = UInt64(ticks.0) + UInt64(ticks.1) + idle + UInt64(ticks.3)
             if let old = previousCPU, total > old.0, idle >= old.1 {
                 cpu = max(0, min(100, 100 * (1 - Double(idle - old.1) / Double(total - old.0))))
-                history.append(cpu); history = Array(history.suffix(40)); available = true
+                history = Array(history.suffix(39)) + [cpu]; available = true
             }
             previousCPU = (total, idle)
         }
@@ -148,9 +162,27 @@ struct CoreAudioHardware: AudioHardware {
         if hardware.setDefaultOutput(id) { refresh() } else { status = "Could not change the audio output." }
     }
 }
+/// AppKit retains a closed popover. Unmount the live reader when the presentation
+/// closes even if the System tile keeps its popover host for the next opening.
+struct PresentedSystemDetails: View {
+    let kit: Toolkit
+    @ObservedObject var interaction: TileInteraction
+
+    var body: some View {
+        if interaction.expanded { SystemDetailView(kit: kit) }
+    }
+}
+
 struct SystemDetailView: View {
     @ObservedObject var monitor: SystemMonitor
     @ObservedObject var kit: Toolkit
+    @State private var readerID = UUID()
+
+    init(kit: Toolkit) {
+        self.kit = kit
+        self.monitor = kit.monitor
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack { Label("CPU", systemImage: "cpu"); Spacer(); Text(monitor.available ? "\(Int(monitor.cpu))%" : "Sampling…").monospacedDigit() }
@@ -160,7 +192,11 @@ struct SystemDetailView: View {
             HStack { Label(SystemMonitor.speed(monitor.download), systemImage: "arrow.down"); Spacer(); Label(SystemMonitor.speed(monitor.upload), systemImage: "arrow.up") }.font(.caption).monospacedDigit()
             Divider(); Text(kit.battery); Text(kit.memory); Text(kit.storage)
             Text("CPU sampled every 2 seconds. Memory includes active, wired and compressed pages. Network totals include active interfaces; VPN traffic may be counted twice.").font(.caption).foregroundStyle(.secondary)
-        }.onAppear { monitor.start() }
+        }.onAppear {
+            kit.beginSystemReading(readerID, showing: .details)
+        }.onDisappear {
+            kit.endSystemReading(readerID)
+        }
     }
 }
 struct AudioControlView: View {

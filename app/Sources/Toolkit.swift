@@ -136,10 +136,30 @@ struct DockProfile: Codable, Identifiable {
         panel.message = "Locate the file or folder for “" + filename + "”."
         return panel.runModal() == .OK ? panel.url : nil
     }
-    @Published var enabled: [String] { didSet { store.set(enabled, forKey: "widgets"); if !enabled.contains("system") { monitor.stop() }; startEnabledUsage(); if !enabled.contains("claudeCodeUsage") && !enabled.contains("anthropicUsage") { claudeCodeUsage.stop() }; if !enabled.contains("geminiUsage") { geminiUsage.stop() } } }
+    @Published var enabled: [String] {
+        didSet {
+            store.set(enabled, forKey: "widgets")
+            if enabled.contains(ToolKind.system.rawValue) != oldValue.contains(ToolKind.system.rawValue) {
+                systemConfigurationChanged()
+            }
+            startEnabledUsage()
+            if !enabled.contains("claudeCodeUsage") && !enabled.contains("anthropicUsage") { claudeCodeUsage.stop() }
+            if !enabled.contains("geminiUsage") { geminiUsage.stop() }
+        }
+    }
     @Published var profiles: [DockProfile] { didSet { save(profiles, "profiles") } }
-    @Published var widgetShapes: [String: String] { didSet { store.set(widgetShapes, forKey: "widgetShapes") } }
-    @Published var richWidgets: Bool { didSet { store.set(richWidgets, forKey: "richWidgets") } }
+    @Published var widgetShapes: [String: String] {
+        didSet {
+            store.set(widgetShapes, forKey: "widgetShapes")
+            if oldValue[ToolKind.system.rawValue] != widgetShapes[ToolKind.system.rawValue] { systemConfigurationChanged() }
+        }
+    }
+    @Published var richWidgets: Bool {
+        didSet {
+            store.set(richWidgets, forKey: "richWidgets")
+            if oldValue != richWidgets { systemConfigurationChanged() }
+        }
+    }
     @Published var autoHide: Bool { didSet { store.set(autoHide, forKey: "autoHide") } }
     @Published var hideOnOverlap: Bool { didSet { store.set(hideOnOverlap, forKey: "hideOnOverlap") } }
     @Published var showRunning: Bool { didSet { store.set(showRunning, forKey: "showRunning") } }
@@ -195,6 +215,9 @@ struct DockProfile: Codable, Identifiable {
     @Published var storage = ""
     let pet: Companion
     let monitor = SystemMonitor()
+    // A chart and one or more detail panels can be mounted independently on the Dock and notch.
+    enum SystemReader { case chart, details }
+    private var systemReaders: [UUID: SystemReader] = [:]
     let audio = AudioControl()
     let currency = CurrencyWidget()
     let voiceMemo = VoiceMemo()
@@ -241,7 +264,7 @@ struct DockProfile: Codable, Identifiable {
         hideOnOverlap = store.object(forKey: "hideOnOverlap") as? Bool ?? true
         autoHide = store.bool(forKey: "autoHide"); showRunning = store.object(forKey: "showRunning") as? Bool ?? true
         edge = store.string(forKey: "edge") ?? "Bottom"; screenIndex = store.integer(forKey: "screenIndex")
-        for publisher in [pet.objectWillChange, claudeCodeUsage.objectWillChange, geminiUsage.objectWillChange, monitor.objectWillChange, audio.objectWillChange, currency.objectWillChange, voiceMemo.objectWillChange, groups.objectWillChange, calendar.objectWillChange, googleCalendar.objectWillChange, spotify.objectWillChange, appleMusic.objectWillChange, openaiUsage.objectWillChange, anthropicUsage.objectWillChange, cursorUsage.objectWillChange] {
+        for publisher in [pet.objectWillChange, claudeCodeUsage.objectWillChange, geminiUsage.objectWillChange, audio.objectWillChange, currency.objectWillChange, voiceMemo.objectWillChange, groups.objectWillChange, calendar.objectWillChange, googleCalendar.objectWillChange, spotify.objectWillChange, appleMusic.objectWillChange, openaiUsage.objectWillChange, anthropicUsage.objectWillChange, cursorUsage.objectWillChange] {
             publisher.receive(on: RunLoop.main).sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &observers)
         }
         NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)
@@ -256,7 +279,7 @@ struct DockProfile: Codable, Identifiable {
             focusFinished = saved.finished
             updateFocus(sound: false)
         }
-        sampleSystem()
+        systemConfigurationChanged()
         tick = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor [weak self] in self?.tickNow() } }
     }
     deinit { tick?.invalidate() }
@@ -268,7 +291,7 @@ struct DockProfile: Codable, Identifiable {
         (purchasesEnabled || LicenseManager.shared.permitsFeatures) && (!purchasesEnabled || PurchaseManager.shared.tier >= kind.requiredAccess)
     }
     func stopLockedWidgets() {
-        if !canAccess(.system) { monitor.stop() }
+        systemConfigurationChanged()
         if !canAccess(.claudeCodeUsage) { claudeCodeUsage.stop() }
         if !canAccess(.geminiUsage) { geminiUsage.stop() }
         if !canAccess(.clipboard) { clipboard = [] }
@@ -277,7 +300,7 @@ struct DockProfile: Codable, Identifiable {
     func tickNow() {
         updateFocus(sound: true)
         ticks += 1
-        if ticks % 15 == 0 { sampleSystem(); pet.tick() }
+        if ticks % 15 == 0 { sampleSystemIfNeeded(); pet.tick() }
         if canAccess(.clipboard) && clipboardEnabled && pasteboard.changeCount != pasteboardChange {
             pasteboardChange = pasteboard.changeCount
             let forbidden = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType", "org.nspasteboard.AutoGeneratedType"]
@@ -532,18 +555,61 @@ struct DockProfile: Codable, Identifiable {
             return comparison == .orderedSame ? $0.path < $1.path : comparison == .orderedAscending
         }
     }
-    func sampleSystem() {
-        memory = ByteCountFormatter.string(fromByteCount: Int64(ProcessInfo.processInfo.physicalMemory), countStyle: .memory) + " RAM installed"
-        if let data = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()), let free = data[.systemFreeSize] as? NSNumber {
-            storage = ByteCountFormatter.string(fromByteCount: free.int64Value, countStyle: .file) + " disk available"
+    func beginSystemReading(_ id: UUID, showing reader: SystemReader) {
+        let hadDetails = systemReaders.values.contains(.details)
+        systemReaders[id] = reader
+        reconcileSystemSampling()
+        if reader == .details && !hadDetails { sampleSystemIfNeeded() }
+    }
+
+    func endSystemReading(_ id: UUID) {
+        systemReaders.removeValue(forKey: id)
+        reconcileSystemSampling()
+    }
+
+    private var systemChartPinned: Bool {
+        enabled.contains(ToolKind.system.rawValue) && richWidgets && shape(for: .system) == .rounded
+    }
+
+    private func systemConfigurationChanged() {
+        reconcileSystemSampling()
+        sampleSystemIfNeeded()
+    }
+
+    private func reconcileSystemSampling() {
+        if (systemChartPinned || !systemReaders.isEmpty) && canAccess(.system) {
+            monitor.start()
+        } else {
+            monitor.stop()
         }
+    }
+
+    private func sampleSystemIfNeeded() {
+        let details = systemReaders.values.contains(.details)
+        let batteryCaption = enabled.contains(ToolKind.system.rawValue) && !systemChartPinned
+        guard (details || batteryCaption) && canAccess(.system) else { return }
+        if details {
+            if memory.isEmpty {
+                memory = ByteCountFormatter.string(fromByteCount: Int64(ProcessInfo.processInfo.physicalMemory), countStyle: .memory) + " RAM installed"
+            }
+            if let data = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()), let free = data[.systemFreeSize] as? NSNumber {
+                let currentStorage = ByteCountFormatter.string(fromByteCount: free.int64Value, countStyle: .file) + " disk available"
+                if storage != currentStorage { storage = currentStorage }
+            }
+        }
+        let currentBattery = Self.systemBatteryDescription()
+        if battery != currentBattery { battery = currentBattery }
+    }
+
+    private static func systemBatteryDescription() -> String {
         if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(), let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] {
             for source in list {
                 if let values = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any], let current = values[kIOPSCurrentCapacityKey] as? Int, let max = values[kIOPSMaxCapacityKey] as? Int, max > 0 {
-                    battery = "\(current * 100 / max)%" + ((values[kIOPSIsChargingKey] as? Bool == true) ? " charging" : " battery")
+                    return "\(current * 100 / max)%" + ((values[kIOPSIsChargingKey] as? Bool == true) ? " charging" : " battery")
                 }
             }
         }
+        return "Desktop"
     }
     func fetchWeather() {
         Task { @MainActor in await loadWeather() }

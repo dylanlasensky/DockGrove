@@ -14,7 +14,6 @@ DockBehavior.swift: closure #1 in CarbonHotKeyRegistrar.register(_:handler:) # C
 DockBehavior.swift: closure #1 in closure #1 in CarbonHotKeyRegistrar.register(_:handler:) # Carbon event callback, only called for a real hot key press
 DockBehavior.swift: CarbonHotKeyRegistrar.fire(_:) # dispatches a real hot key press from the Carbon callback
 DockBehavior.swift: CarbonHotKeyRegistrar.unregisterAll() # UnregisterEventHotKey/RemoveEventHandler for the real registration
-App.swift: closure #1 in variable initialization expression of static DockContextMenu.present # production default runs a real modal NSMenu; tests inject a fake presenter
 AppWindows.swift: static DockSystemEffect.perform(_:) # presents/activates windows, opens files/Finder, hides/quits apps — real system effects
 Companion.swift: closure #1 in DockModel.showCompanionPlayroom() # toggles a real macOS full-screen Space; button dispatch is tested with a callback, while the Space transition needs separate native review
 NativeStudioDragSource.swift: NativeStudioDragSource.SourceView.startSession(_:event:) # starts a real system drag session
@@ -101,7 +100,7 @@ Utilities.swift: SystemPicker.chooseFile(message:) # builds and runs a modal NSO
 ~ Design.swift: closure #1 in DockPlate.body.getter # the CI VM takes the material fallback, so the Liquid Glass line never runs there
 ~ Design.swift: NativeDockGlass.makeNSView(context:) # NSGlassEffectView is only created when the macOS 26 renderer draws the dock plate
 ~ Design.swift: NativeDockGlass.updateNSView(_:context:) # as above
-~ Toolkit.swift: Toolkit.sampleSystem() # battery line runs only on machines with a power source (CI VMs have none)
+~ Toolkit.swift: static Toolkit.systemBatteryDescription() # IOKit battery descriptors only exist on machines with a power source (CI VMs have none)
 ~ SystemMonitor.swift: implicit closure #1 in CoreAudioHardware.volume(_:) # `&&` tail runs only when the default output device reports a main volume scalar (Bluetooth outputs such as AirPods do not)
 ~ SystemMonitor.swift: implicit closure #2 in CoreAudioHardware.volume(_:) # as above
 AIUsage.swift: implicit closure #1 in variable initialization expression of static AIUsageWidget.loadsSavedKey # short-circuited under XCTest; only a real app launch evaluates the UI-test flags

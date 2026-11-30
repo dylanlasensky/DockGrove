@@ -195,24 +195,17 @@ struct ToolTile: View {
                 }.buttonStyle(.plain).help(kind.title)
             }
         }
-        .contextMenu {
-            Menu("Widget shape") {
-                ForEach(WidgetShapeStyle.allCases) { shape in
-                    Button(shape.title) { model.setWidgetShape(shape, for: kind) }
-                }
-            }
-            Button("Widget Settings…") {
-                if kind.hasConnectionSettings { model.openConnectionSettings(kind) } else { model.settingsAction?() }
-            }
-            Divider()
-            DockWidgetLayoutCommands(kind: kind, model: model)
-        }
+        .contextMenu { DockWidgetMenu(kind: kind, model: model) }
         .onReceive(model.keyboard.open) { if $0 == kind.rawValue { open() } }
         .popover(isPresented: $interaction.expanded, arrowEdge: kit.edge == "Top" ? .bottom : .top) {
             VStack(alignment: .leading, spacing: 15) {
                 HStack { Label(kind.title, systemImage: kind.icon).font(.headline); Spacer(); BrandIcon().frame(width: 23, height: 23) }
                 Divider()
-                contents
+                if kind == .system {
+                    PresentedSystemDetails(kit: kit, interaction: interaction)
+                } else {
+                    contents
+                }
             }.padding(22).frame(width: 350).preferredColorScheme(model.scheme)
         }
     }
@@ -224,6 +217,25 @@ struct ToolTile: View {
     }
     var contents: some View {
         ToolTileContents(kind: kind, model: model, kit: kit, interaction: interaction).environment(\.connectionSettingsAction, { model.openConnectionSettings(kind) })
+    }
+}
+
+/// Both the full tile and its primary accessible button present the same commands.
+struct DockWidgetMenu: View {
+    let kind: ToolKind
+    @ObservedObject var model: DockModel
+
+    var body: some View {
+        Menu("Widget shape") {
+            ForEach(WidgetShapeStyle.allCases) { shape in
+                Button(shape.title) { model.setWidgetShape(shape, for: kind) }
+            }
+        }
+        Button("Widget Settings…") {
+            if kind.hasConnectionSettings { model.openConnectionSettings(kind) } else { model.settingsAction?() }
+        }
+        Divider()
+        DockWidgetLayoutCommands(kind: kind, model: model)
     }
 }
 
@@ -321,7 +333,7 @@ struct ToolTileContents: View {
                 if let undo = kit.shelfUndoTitle { Button(undo, action: kit.undoShelfRemoval) }
             }
             Text("Removing a shortcut leaves the original file in place.").font(.caption).foregroundStyle(.secondary)
-        case .system: SystemDetailView(monitor: kit.monitor, kit: kit)
+        case .system: SystemDetailView(kit: kit)
         case .calendar: CalendarAgendaView(calendar: kit.calendar)
         case .clipboard:
             Toggle("Capture copied text", isOn: $kit.clipboardEnabled)

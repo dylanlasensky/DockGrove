@@ -21,7 +21,7 @@ Unavailable pinned apps keep their saved position, including when restoring a la
 
 ## Windows and companions
 
-To use the Dock with a keyboard, choose **Focus DockGrove** in its menu bar menu. Control-F8 (or Fn-Control-F8) reaches the Mac’s status menus. Left and Right or Tab and Shift-Tab select a tile across pages. Return or Space opens it, and Escape leaves the Dock.
+To use the Dock with a keyboard, choose **Focus DockGrove** in its menu bar menu. Control-F8 (or Fn-Control-F8) reaches the Mac’s status menus. Left and Right or Tab and Shift-Tab select a tile across pages. Return or Space opens it. Control-Return opens the selected tile’s shortcut menu. On macOS 15 and later, use your configured contextual menu shortcut if you’ve changed it, or use the Menu key on a supported keyboard. With VoiceOver, press VO-Shift-M on the tile. Escape closes the menu, then Escape again leaves the Dock.
 
 The overlapping-windows button at the side of every Dock page opens **Your windows**, a resizable overview grouped by app. Type to filter, choose a window with Up or Down and press Return to bring it forward. You can also click a card. Escape closes the overview. For a browser tab, open its browser window and select the tab there. Restoring and focusing windows uses Accessibility permission. Mission Control opens macOS’s live window previews.
 
@@ -234,7 +234,7 @@ The current version has these limits:
 - Up to four independent docks, each selecting a display. Left/right vertical layout and automatic profile switching are not implemented.
 - Weather refreshes when you request it and uses the first matching city. Include a state or country for names shared by several places. Temperatures follow your Mac’s regional settings.
 - Tasks and Focus sessions are saved on this Mac. A running Focus timer keeps its deadline while DockGrove is closed. If it finishes while you’re away, your companion receives the session credit when you return. Stopwatch laps last until you quit. Apple Reminders is a separate opt-in widget.
-- System monitoring samples while enabled; CPU history is limited to the current session. Hardware temperature and peripheral battery telemetry are not implemented.
+- The System chart keeps CPU history for the current session while pinned, including on other Dock pages. Compact and shaped System tiles show the battery. Opening details starts CPU, memory and network readings. Closing the last details panel stops those readings when no chart is pinned. Hardware temperature and peripheral battery telemetry are not implemented.
 - No native minimized-window tiles, arbitrary third-party notification badges, Handoff, or system-wide workspace reservation. Public-API window controls and document drops improve everyday use but do not provide full native Dock parity.
 - No automatic update service, Apple notarization, or App Store distribution yet. Login startup needs an installed app and may require macOS approval.
 - Codex allowances, supported Claude Code allowance windows, Gemini CLI session tokens, GitHub, OpenAI/Claude API usage, and Cursor team analytics are supported. Gemini consumer-chat quotas, ordinary ChatGPT message counts, and mail integrations remain unimplemented. Commerce is a local/test candidate and has not been validated with live provider credentials. API metrics and session tokens do not represent consumer-plan limits.

@@ -132,19 +132,23 @@ private final class WindowOverviewWindow: NSWindow {
         super.sendEvent(event)
     }
     var onClose: (() -> Void)?
-    func fit(in visibleFrame: NSRect, centered: Bool) {
-        let available = visibleFrame.insetBy(dx: 16, dy: 16)
-        let size = NSSize(width: min(frame.width, available.width), height: min(frame.height, available.height))
-        minSize = NSSize(width: min(620, available.width), height: min(440, available.height))
-        let origin = centered
-            ? NSPoint(x: available.midX - size.width / 2, y: available.midY - size.height / 2)
-            : NSPoint(x: min(max(frame.minX, available.minX), available.maxX - size.width), y: min(max(frame.minY, available.minY), available.maxY - size.height))
-        setFrame(NSRect(origin: origin, size: size), display: false)
-    }
     override func close() {
         onClose?()
         contentView = nil
         super.close()
+    }
+}
+
+extension NSWindow {
+    /// Fit the entire window, including the title bar, inside the screen's working area.
+    @MainActor func fit(in visibleFrame: NSRect, minimum: NSSize, centered: Bool) {
+        let available = visibleFrame.insetBy(dx: 16, dy: 16)
+        let size = NSSize(width: min(frame.width, available.width), height: min(frame.height, available.height))
+        minSize = NSSize(width: min(minimum.width, available.width), height: min(minimum.height, available.height))
+        let origin = centered
+            ? NSPoint(x: available.midX - size.width / 2, y: available.midY - size.height / 2)
+            : NSPoint(x: min(max(frame.minX, available.minX), available.maxX - size.width), y: min(max(frame.minY, available.minY), available.maxY - size.height))
+        setFrame(NSRect(origin: origin, size: size), display: false)
     }
 }
 
@@ -153,7 +157,7 @@ extension WindowManager {
         let visibleFrame = visibleFrame ?? NSScreen.main?.visibleFrame
         if let overviewWindow {
             overviewWindow.deminiaturize(nil)
-            if let visibleFrame, !overviewWindow.styleMask.contains(.fullScreen) { (overviewWindow as? WindowOverviewWindow)?.fit(in: visibleFrame, centered: false) }
+            if let visibleFrame, !overviewWindow.styleMask.contains(.fullScreen) { overviewWindow.fit(in: visibleFrame, minimum: NSSize(width: 620, height: 440), centered: false) }
             DockSystemEffect.handler(.present(overviewWindow)); refresh(); return
         }
         // A real key window, rather than a popover on a nonactivating Dock panel, lets
@@ -172,7 +176,7 @@ extension WindowManager {
         window.onClose = { [weak self] in self?.cancelDiscovery(); self?.overviewWindow = nil }
         overviewWindow = window
         window.center()
-        if let visibleFrame { window.fit(in: visibleFrame, centered: true) }
+        if let visibleFrame { window.fit(in: visibleFrame, minimum: NSSize(width: 620, height: 440), centered: true) }
         DockSystemEffect.handler(.present(window))
     }
 }
