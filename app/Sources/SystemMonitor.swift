@@ -17,8 +17,22 @@ struct SystemSample {
     @Published var history: [Double] = []
     @Published var available = false
     private(set) var timer: Timer?
+    private let readCPU: (mach_port_t) -> host_cpu_load_info?
     private var previousCPU: (UInt64, UInt64)?
     private var previousNetwork: (UInt64, UInt64, Date)?
+    init(readCPU: @escaping (mach_port_t) -> host_cpu_load_info? = SystemMonitor.hostCPULoad) {
+        self.readCPU = readCPU
+    }
+
+    private nonisolated static func hostCPULoad(_ host: mach_port_t) -> host_cpu_load_info? {
+        var load = host_cpu_load_info()
+        var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &load) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics(host, HOST_CPU_LOAD_INFO, $0, &count) }
+        }
+        return result == KERN_SUCCESS ? load : nil
+    }
+
     func start() {
         guard timer == nil else { return }; sample()
         let timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
@@ -45,10 +59,7 @@ struct SystemSample {
     func sample() {
         let host = mach_host_self()
         defer { mach_port_deallocate(mach_task_self_, host) }
-        var load = host_cpu_load_info(), count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.size / MemoryLayout<integer_t>.size)
-        let result = withUnsafeMutablePointer(to: &load) { ptr in ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics(host, HOST_CPU_LOAD_INFO, $0, &count) } }
-        if result == KERN_SUCCESS {
-            let ticks = load.cpu_ticks
+        if let ticks = readCPU(host)?.cpu_ticks {
             let idle = UInt64(ticks.2), total = UInt64(ticks.0) + UInt64(ticks.1) + idle + UInt64(ticks.3)
             if let old = previousCPU, total > old.0, idle >= old.1 {
                 cpu = max(0, min(100, 100 * (1 - Double(idle - old.1) / Double(total - old.0))))

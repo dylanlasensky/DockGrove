@@ -392,6 +392,42 @@ final class IntegrationsAudio: AudioHardware {
         chart.cancel()
     }
 
+    func testCPUSamplingUsesAdvancingCountersAndRestartsWithAFreshBaseline() throws {
+        var counts: host_cpu_load_info? = host_cpu_load_info(cpu_ticks: (10, 5, 80, 5))
+        let monitor = SystemMonitor(readCPU: { _ in counts })
+        monitor.start()
+        defer { monitor.stop() }
+        let timer = try XCTUnwrap(monitor.timer)
+        timer.fire()
+        XCTAssertFalse(monitor.available)
+        XCTAssertTrue(monitor.history.isEmpty, "Unchanged counters do not produce a CPU reading")
+
+        counts = host_cpu_load_info(cpu_ticks: (22, 9, 84, 5))
+        timer.fire()
+        XCTAssertTrue(monitor.available)
+        XCTAssertEqual(monitor.cpu, 80, accuracy: 0.0001)
+        counts = nil
+        timer.fire()
+        counts = host_cpu_load_info(cpu_ticks: (3, 2, 4, 1))
+        timer.fire()
+        XCTAssertEqual(monitor.history, [80], "A failed read or reset must not append a spurious reading")
+        counts = host_cpu_load_info(cpu_ticks: (8, 3, 8, 1))
+        timer.fire()
+        XCTAssertEqual(monitor.history, [80, 60])
+
+        monitor.stop()
+        counts = host_cpu_load_info(cpu_ticks: (100, 20, 200, 10))
+        monitor.start()
+        XCTAssertFalse(monitor.available)
+        XCTAssertTrue(monitor.history.isEmpty, "Restarting discards the interval spent stopped")
+        let restarted = try XCTUnwrap(monitor.timer)
+        for n in UInt32(1)...45 {
+            counts = host_cpu_load_info(cpu_ticks: (100 + n, 20, 200 + n, 10))
+            restarted.fire()
+        }
+        XCTAssertEqual(monitor.history, Array(repeating: 50.0, count: 40))
+    }
+
     func testSamplingAndTimer() {
         let monitor = SystemMonitor()
         monitor.sample()
