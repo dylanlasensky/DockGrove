@@ -313,17 +313,6 @@ final class DockFakeSharingService: NSSharingService {
     override func perform(withItems items: [Any]) { performed.append(items) }
 }
 
-@MainActor final class DockFakeWindows: AppWindowListing {
-    @Published var windows: [ManagedWindow] = []
-    @Published var status = "Fake status"
-    @Published var trusted = false
-    @Published var selectedID = ""
-    var calls: [String] = []
-    func requestAccess() { calls.append("request") }
-    func refresh() { calls.append("refresh") }
-    @discardableResult func focus() async -> Bool { calls.append("focus:" + selectedID); return true }
-}
-
 final class DockRecordingSource: NativeStudioDragSource.SourceView {
     var sessions: [[NSDraggingItem]] = []
     override func startSession(_ items: [NSDraggingItem], event: NSEvent) { sessions.append(items) }
@@ -770,7 +759,9 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         let existing = try file("Existing.txt")
         model.toolkit.files = [existing.path, scratch.appendingPathComponent("Gone.txt").path]
         controller.setExpanded(true); controller.showingFiles = true
-        let harness = DockHarness(NotchTrayStrip(model: model, kit: model.toolkit, controller: controller), size: CGSize(width: 1800, height: 120))
+        let fileActions = WidgetEffectLog()
+        let harness = DockHarness(NotchTrayStrip(model: model, kit: model.toolkit, controller: controller)
+            .environment(\.widgetEffects, fileActions.handler), size: CGSize(width: 1800, height: 120))
         defer { harness.close() }
         XCTAssertTrue(harness.has("File tray drop zone"), "\(harness.labels())")
         let panel = DockFakeOpenPanel(); panel.response = .cancel
@@ -810,10 +801,10 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
 
         // Tray items: open, reveal, remove; clearing keeps originals.
         harness.press("Existing.txt")
-        if case .open(let url)? = effects.last { XCTAssertEqual(url.path, existing.path) } else { XCTFail("Tray item should open its file") }
+        if case .open(let url)? = fileActions.effects.last { XCTAssertEqual(url.path, existing.path) } else { XCTFail("Tray item should open its file") }
         let itemPoint = try XCTUnwrap(harness.center("Existing.txt"))
         harness.choose("Reveal in Finder", inMenuAt: itemPoint)
-        if case .reveal(let urls)? = effects.last { XCTAssertEqual(urls.map(\.path), [existing.path]) } else { XCTFail("Reveal should go through effects") }
+        if case .reveal(let urls)? = fileActions.effects.last { XCTAssertEqual(urls.map(\.path), [existing.path]) } else { XCTFail("Reveal should go through effects") }
         harness.choose("Remove shortcut", inMenuAt: itemPoint)
         XCTAssertEqual(controller.trayMessage, "Shortcut removed. Original file is unchanged.")
         harness.act("Remove shortcut")
@@ -827,6 +818,44 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         locked.close()
         let placeholder = DockHarness(NotchFocusPlaceholder(), size: CGSize(width: 400, height: 100))
         placeholder.close()
+    }
+
+    func testShelfReportsARejectedOpenAndCanRetryFromWidgetAndNotch() throws {
+        let model = dockModel(widgets: ["files"])
+        let document = try file("Meeting notes.txt")
+        model.toolkit.addFile(document)
+        let key = try XCTUnwrap(model.toolkit.files.first)
+        let folder = try XCTUnwrap(model.toolkit.shelfFile(at: key)).deletingLastPathComponent().path
+        let log = WidgetEffectLog()
+        let widget = DockHarness(VStack {
+            ToolTileContents(kind: .files, model: model, kit: model.toolkit, interaction: TileInteraction())
+        }.environment(\.widgetEffects, log.handler), size: CGSize(width: 350, height: 370))
+        let notch = DockHarness(NotchTrayView(model: model, kit: model.toolkit, controller: notchController(model), item: .file(key))
+            .environment(\.widgetEffects, log.handler), size: CGSize(width: 350, height: 84))
+        defer { widget.close(); notch.close() }
+        for host in [widget, notch] {
+            func status() -> String? { host.node(document.lastPathComponent).flatMap { DockHarness.get($0, "accessibilityValue") as? String } }
+            wait { status() == folder }
+            let point = try XCTUnwrap(host.center(document.lastPathComponent))
+            let reveal = try XCTUnwrap(host.menuItem(["Reveal in Finder"], at: point))
+            XCTAssertTrue(reveal.isEnabled)
+            log.openResult = false
+            host.click(point)
+            XCTAssertTrue(status()?.contains("Couldn’t open this item.") == true, "A rejected open must be visible to someone using assistive technology")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: document.path))
+            host.choose("Reveal in Finder", inMenuAt: point)
+            if case .reveal(let urls)? = log.effects.last {
+                XCTAssertEqual(urls.map(\.standardizedFileURL), [document.standardizedFileURL])
+            } else { XCTFail("Reveal should still locate the original after a rejected open") }
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+            host.spin(0.1)
+            XCTAssertTrue(status()?.contains("Couldn’t open this item.") == true, "An ordinary refresh should keep the open error")
+            log.openResult = true
+            host.press(document.lastPathComponent)
+            XCTAssertEqual(status(), folder, "A successful retry should clear the error and announce the containing folder")
+            XCTAssertEqual(model.toolkit.files, [key])
+        }
+        XCTAssertEqual(log.effects.compactMap { if case .open(let url) = $0 { url.standardizedFileURL } else { nil } }, Array(repeating: document.standardizedFileURL, count: 4))
     }
 
     func testNotchHomeAndMusicCard() throws {
@@ -2488,43 +2517,39 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         openFileEffects.last?(nil, NSError(domain: NSCocoaErrorDomain, code: 1))
         wait { model.systemError == "This app could not open the dropped file." }
 
+        let original = AccessibilityClient.current
+        defer { AccessibilityClient.current = original }
+        var trusted = false
+        var requested = 0
+        AccessibilityClient.current.isTrusted = { trusted }
+        AccessibilityClient.current.promptForTrust = { requested += 1 }
+        AccessibilityClient.current.runningApplications = { [] }
+        model.theme = "Pearl"
         model.showAppWindows(app)
-        model.showAppWindows(app)
-        XCTAssertEqual(model.appPickerWindow?.title, "App windows")
-        model.appPickerWindow?.close()
-
-        let manager = DockFakeWindows()
-        manager.windows = [ManagedWindow(id: "main", owner: .current, element: AXUIElementCreateApplication(getpid()), title: "Main window")]
-        let harness = DockHarness(AppWindowsView(manager: manager, app: app), size: CGSize(width: 440, height: 400))
+        let window = try XCTUnwrap(model.appPickerWindow)
+        XCTAssertEqual(window.appearance?.name, .aqua)
+        XCTAssertEqual(requested, 0)
+        XCTAssertEqual(window.title, app.name + " windows")
+        XCTAssertTrue(window.styleMask.contains(.resizable))
+        let host = try XCTUnwrap(window.contentView)
+        window.setFrameOrigin(CGPoint(x: -20000, y: -20000))
+        let harness = DockHarness(view: host, size: host.frame.size, window: window)
         defer { harness.close() }
-        XCTAssertEqual(manager.calls.first, "refresh")
         harness.press("Allow Accessibility")
-        harness.press("Refresh")
-        var tables: [NSTableView] = []
-        func collect(_ view: NSView) { if let table = view as? NSTableView { tables.append(table) }; view.subviews.forEach(collect) }
-        collect(harness.host)
-        let table = try XCTUnwrap(tables.first)
-        XCTAssertEqual(table.numberOfRows, 1)
-        let cell = try XCTUnwrap(table.view(atColumn: 0, row: 0, makeIfNecessary: true))
-        var pressed = false
-        func walk(_ any: Any, _ depth: Int) {
-            guard !pressed, depth < 30, let node = any as? NSObject else { return }
-            if (DockHarness.get(node, "accessibilityLabel") as? String) == "Main window" || (DockHarness.get(node, "accessibilityTitle") as? String) == "Main window" {
-                _ = node.perform(Selector(("accessibilityPerformPress"))); pressed = true; return
-            }
-            for child in (DockHarness.get(node, "accessibilityChildren") as? [Any]) ?? [] { walk(child, depth + 1) }
-        }
-        walk(table, 0)
-        if !pressed { walk(cell, 0) }
-        if !pressed {
-            let rowFrame = table.convert(table.rect(ofRow: 0), to: nil)
-            harness.click(CGPoint(x: rowFrame.minX + 30, y: rowFrame.midY))
-        }
-        harness.spin()
-        XCTAssertEqual(manager.calls.suffix(3), ["request", "refresh", "focus:main"])
-        manager.trusted = true
-        harness.spin(0.1)
+        XCTAssertEqual(requested, 1)
+        trusted = true
+        harness.press("Refresh windows")
+        wait { harness.has("Minimized") }
         XCTAssertFalse(harness.has("Allow Accessibility"))
+        window.orderOut(nil)
+        model.theme = "Graphite"
+        model.showAppWindows(app)
+        XCTAssertTrue(model.appPickerWindow === window, "Reopening the same app preserves its search and filters")
+        XCTAssertEqual(window.appearance?.name, .darkAqua)
+        window.close()
+        model.showAppWindows(app)
+        XCTAssertFalse(model.appPickerWindow === window)
+        model.appPickerWindow?.close()
     }
 
     func testUsageTileAndDetails() throws {

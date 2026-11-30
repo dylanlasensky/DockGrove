@@ -136,7 +136,7 @@ struct StudioEntryPreview: View {
             case .app(let app):
                 VStack(spacing: 3) {
                     Image(nsImage: app.icon).resizable().frame(width: model.iconSize, height: model.iconSize)
-                    Circle().fill(app.isRunning ? Color.primary.opacity(0.7) : .clear).frame(width: 3, height: 3)
+                    Circle().fill(model.runningApplication(app) != nil ? Color.primary.opacity(0.7) : .clear).frame(width: 3, height: 3)
                 }
             case .tool(let kind):
                 if kind == .separator { Divider().frame(height: 42) }

@@ -39,7 +39,6 @@ struct DockApp: Identifiable, Equatable {
         }
     }
     var icon: NSImage { NSWorkspace.shared.icon(forFile: url.path) }
-    var isRunning: Bool { NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.standardizedFileURL.path == id } }
 }
 
 /// All docks in a workspace share the outstanding launches requested from their tiles or chooser.
@@ -54,7 +53,16 @@ struct DockApp: Identifiable, Equatable {
 }
 
 @MainActor final class DockModel: ObservableObject {
-    @Published var apps: [DockApp] = []
+    @Published var apps: [DockApp] = [] { didSet { bundleLocations.removeAll(keepingCapacity: true) } }
+    // A pin keeps its saved URL, while macOS can report a different path to the same bundle.
+    // Resolve locations once between app and volume changes, outside repeated tile comparisons.
+    private var bundleLocations: [URL: String] = [:]
+    func bundleLocation(_ url: URL) -> String {
+        if let location = bundleLocations[url] { return location }
+        let location = url.resolvingSymlinksInPath().standardizedFileURL.path
+        bundleLocations[url] = location
+        return location
+    }
     @Published var entryOrder: [String] = [] { didSet { defaults.set(entryOrder, forKey:"entryOrder") } }
     @Published var iconSize: Double { didSet { defaults.set(iconSize, forKey: "iconSize") } }
     @Published var accent: String {
@@ -245,7 +253,10 @@ struct DockApp: Identifiable, Equatable {
         }
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification, NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
             observations.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.objectWillChange.send() }
+                Task { @MainActor [weak self] in
+                    self?.bundleLocations.removeAll(keepingCapacity: true)
+                    self?.objectWillChange.send()
+                }
             })
         }
         timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
@@ -333,7 +344,13 @@ struct DockApp: Identifiable, Equatable {
     }
     var runningApps: [DockApp] {
         guard toolkit.showRunning else { return [] }
-        return NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap { $0.bundleURL.map { DockApp(url: $0) } }.filter { !apps.contains($0) && !["DockGrove.app", "WaveDock.app"].contains($0.url.lastPathComponent) }
+        var represented = Set(apps.map { bundleLocation($0.url) })
+        return DockSystemEffect.runningApplications().compactMap { running in
+            guard running.activationPolicy == .regular, let url = running.bundleURL,
+                  !["DockGrove.app", "WaveDock.app"].contains(url.lastPathComponent),
+                  represented.insert(bundleLocation(url)).inserted else { return nil }
+            return DockApp(url: url)
+        }
     }
     func pin(_ app: DockApp) { _ = chooseApp(app, replacing: nil) }
     var orderedEntries: [DockEntry] { orderedEntries(includingLiveItems: true) }

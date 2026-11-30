@@ -446,7 +446,8 @@ struct AppTileMenu: View {
     var body: some View {
         let running = model.runningApplication(app), pinned = model.apps.contains(app)
         if running != nil {
-            let open = windows.windows.filter { $0.owner.bundleURL?.standardizedFileURL.path == app.id }
+            let location = model.bundleLocation(app.url)
+            let open = windows.windows.filter { $0.owner.bundleURL.map(model.bundleLocation) == location }
             ForEach(open) { window in Button(window.menuTitle + (window.isMinimized ? " — Minimized" : "")) { windows.selectedID = window.id; Task { await windows.focus() } } }
             if !open.isEmpty { Divider() }
         }

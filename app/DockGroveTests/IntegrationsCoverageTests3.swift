@@ -262,7 +262,8 @@ import ServiceManagement
         let pet = Companion(defaults: IntegrationsUI.defaults(self))
         pet.rename("Pixel")
         var fullscreenRequests = 0
-        let harness = DockHarness(CompanionPlayroomView(pet: pet, accent: .blue, fullscreen: { fullscreenRequests += 1 }), size: CGSize(width: 980, height: 660))
+        let harness = DockHarness(CompanionPlayroomView(pet: pet, accent: .blue, fullscreen: { fullscreenRequests += 1 })
+            .transformEnvironment(\.self) { $0._accessibilityReduceMotion = false }, size: CGSize(width: 980, height: 660))
         defer { harness.close() }
         func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
         let stage = try XCTUnwrap(descendants(harness.host).compactMap { $0 as? CompanionStage }.first)
@@ -448,7 +449,8 @@ import ServiceManagement
 
     func testPlayroomActionsAndRestingInput() throws {
         let pet = Companion(defaults: IntegrationsUI.defaults(self))
-        let harness = SettingsHarness(CompanionPlayroomView(pet: pet, accent: .blue), width: 980, height: 660)
+        let harness = SettingsHarness(CompanionPlayroomView(pet: pet, accent: .blue)
+            .transformEnvironment(\.self) { $0._accessibilityReduceMotion = false }, width: 980, height: 660)
         defer { harness.close() }
         let stage = try XCTUnwrap(harness.views(CompanionStage.self).first)
         stage.reduceMotionPreference = { false }
@@ -571,6 +573,55 @@ import ServiceManagement
         }
         XCTAssertEqual(scene.motion.activity, .play)
         XCTAssertEqual(scene.motion.x, 0.88)
+    }
+
+    func testReducedMotionFloorClicksPreserveBowlAlignmentAfterResizing() throws {
+        for animal in Companion.animals {
+            for (activity, station) in [(CompanionMotion.Activity.feed, 0.44), (.sip, 0.66)] {
+                let scene = CompanionSpriteScene(size: CGSize(width: 712, height: 310))
+                scene.animal = animal; scene.playroom = true; scene.reducedMotion = true
+                scene.receive(CompanionSceneRequest(destination: station, arrival: activity))
+                let caring = scene.motion
+                scene.receive(CompanionSceneRequest(destination: 0.25))
+                XCTAssertEqual(scene.motion, caring, "Reduce Motion ignores an empty-floor click")
+                for size in [CGSize(width: 452, height: 310), CGSize(width: 1200, height: 620)] {
+                    scene.size = size
+                    let lane = try XCTUnwrap(CompanionSpriteScene.geometry(for: animal, size: size, playroom: true))
+                    XCTAssertEqual(scene.motion.activity, activity)
+                    XCTAssertEqual(scene.sprite.position.x + lane.muzzleReach * scene.motion.facing,
+                                   lane.x(at: station), accuracy: 0.01,
+                                   "\(animal) must stay at its \(activity.rawValue) bowl after an ignored click and room resize")
+                }
+            }
+        }
+    }
+
+    func testReducedMotionRoomExplorationKeepsTheCurrentCareRequest() throws {
+        for (label, activity, station) in [("Food bowl", CompanionMotion.Activity.feed, 0.44), ("Water bowl", .sip, 0.66)] {
+            let pet = Companion(defaults: IntegrationsUI.defaults(self))
+            pet.animal = "Orange cat"
+            let view = CompanionPlayroomView(pet: pet, accent: .blue)
+                .transformEnvironment(\.self) { $0._accessibilityReduceMotion = true }
+            let harness = DockHarness(view, size: CGSize(width: 760, height: 520))
+            defer { harness.close() }
+            func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+            let stage = try XCTUnwrap(descendants(harness.host).compactMap { $0 as? CompanionStage }.first)
+            stage.reduceMotionPreference = { true }; stage.refreshScene()
+            harness.press(label)
+            let caredFor = pet.state
+            let floor = stage.convert(NSPoint(x: stage.bounds.midX, y: stage.bounds.maxY - 20), to: nil)
+            harness.click(floor)
+            harness.act("Explore the room")
+            XCTAssertEqual(pet.state, caredFor, "Exploration must not add another meal or drink")
+            for _ in 0..<2 {
+                harness.press("Details")
+                let lane = try XCTUnwrap(CompanionSpriteScene.geometry(for: pet.animal, size: stage.bounds.size, playroom: true))
+                XCTAssertEqual(stage.companionScene.motion.activity, activity)
+                XCTAssertEqual(stage.companionScene.sprite.position.x + lane.muzzleReach * stage.companionScene.motion.facing,
+                               lane.x(at: station), accuracy: 0.01,
+                               "Opening and closing Details must keep the active care pose at its bowl")
+            }
+        }
     }
 
     func testEveryMuzzleMeetsBothBowlsAfterResizingOrChangingSides() throws {

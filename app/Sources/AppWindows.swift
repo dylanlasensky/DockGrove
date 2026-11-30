@@ -3,18 +3,6 @@ import SwiftUI
 import Combine
 import UniformTypeIdentifiers
 
-/// The window list an app tile's Windows sheet reads; WindowManager is the live source.
-@MainActor protocol AppWindowListing: ObservableObject {
-    var windows: [ManagedWindow] { get }
-    var status: String { get }
-    var trusted: Bool { get }
-    var selectedID: String { get set }
-    func requestAccess()
-    func refresh()
-    @discardableResult func focus() async -> Bool
-}
-extension WindowManager: AppWindowListing {}
-
 /// System work behind Dock tiles and windows, replaceable so tests never activate DockGrove,
 /// open Finder or other apps, or hide or quit real applications.
 @MainActor enum DockSystemEffect {
@@ -43,22 +31,6 @@ extension WindowManager: AppWindowListing {}
     }
 }
 
-struct AppWindowsView<Manager: AppWindowListing>: View {
-    @ObservedObject var manager: Manager
-    let app: DockApp
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("\(app.name) windows").font(.headline)
-            Text(manager.status).font(.caption)
-            if !manager.trusted { Button("Allow Accessibility", action: manager.requestAccess) }
-            Button("Refresh", action: manager.refresh)
-            List(manager.windows.filter { $0.owner.bundleURL?.standardizedFileURL.path == app.id }) { window in
-                Button(window.title + (window.isMinimized ? " — Minimized" : "")) { manager.selectedID = window.id; Task { await manager.focus() } }
-            }.frame(height: 240)
-            Text("Choose a window to restore and bring it forward.").font(.caption).foregroundStyle(.secondary)
-        }.padding(20).frame(width: 440).onAppear { manager.refresh() }
-    }
-}
 extension ManagedWindow {
     /// The window's own title, without the owning app's name that the Windows widget leads with.
     var menuTitle: String {
@@ -68,15 +40,19 @@ extension ManagedWindow {
 }
 extension DockModel {
     func runningApplication(_ app: DockApp) -> NSRunningApplication? {
-        DockSystemEffect.runningApplications().first { $0.bundleURL?.standardizedFileURL.path == app.id }
+        let location = bundleLocation(app.url)
+        return DockSystemEffect.runningApplications().first { $0.bundleURL.map(bundleLocation) == location }
     }
     func showAppWindows(_ app: DockApp) {
         guard canUseFeatures else { settingsAction?(); return }
-        appPickerWindow?.close()
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 360), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false; window.title = "App windows"
-        window.contentView = NSHostingView(rootView: AppWindowsView(manager: toolkit.windows, app: app).preferredColorScheme(scheme))
-        appPickerWindow = window; window.center(); DockSystemEffect.handler(.present(window))
+        let manager: WindowManager
+        if let list = (appPickerWindow as? WindowOverviewWindow)?.source, list.application == app {
+            manager = list
+        } else {
+            appPickerWindow?.close()
+            manager = WindowManager(for: app)
+        }
+        appPickerWindow = manager.showOverview(visibleFrame: selectedScreen?.visibleFrame, scheme: scheme)
     }
     func acceptFiles(_ providers: [NSItemProvider], for app: DockApp) -> Bool {
         guard canUseFeatures else { return false }
@@ -118,6 +94,7 @@ struct WindowShelfButton: View {
 }
 
 private final class WindowOverviewWindow: NSWindow {
+    weak var source: WindowManager?
     let searchMovement = PassthroughSubject<Int, Never>()
     override func sendEvent(_ event: NSEvent) {
         // Keep text editing, input-method composition, and navigation of other controls native.
@@ -153,17 +130,23 @@ extension NSWindow {
 }
 
 extension WindowManager {
-    func showOverview(visibleFrame: NSRect? = nil) {
+    var overviewTitle: String { application.map { $0.name + " windows" } ?? "Your windows" }
+
+    @discardableResult func showOverview(visibleFrame: NSRect? = nil, scheme: ColorScheme? = nil) -> NSWindow {
         let visibleFrame = visibleFrame ?? NSScreen.main?.visibleFrame
+        let appearance = scheme.flatMap { NSAppearance(named: $0 == .dark ? .darkAqua : .aqua) }
         if let overviewWindow {
+            overviewWindow.appearance = appearance
             overviewWindow.deminiaturize(nil)
             if let visibleFrame, !overviewWindow.styleMask.contains(.fullScreen) { overviewWindow.fit(in: visibleFrame, minimum: NSSize(width: 620, height: 440), centered: false) }
-            DockSystemEffect.handler(.present(overviewWindow)); refresh(); return
+            DockSystemEffect.handler(.present(overviewWindow)); refresh(); return overviewWindow
         }
         // A real key window, rather than a popover on a nonactivating Dock panel, lets
         // search always accept typing and gives the overview room to grow.
         let window = WindowOverviewWindow(contentRect: NSRect(x: 0, y: 0, width: 840, height: 620), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Your windows"
+        window.source = self
+        window.appearance = appearance
+        window.title = overviewTitle
         window.minSize = NSSize(width: 620, height: 440)
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.fullScreenPrimary]
@@ -178,6 +161,7 @@ extension WindowManager {
         window.center()
         if let visibleFrame { window.fit(in: visibleFrame, minimum: NSSize(width: 620, height: 440), centered: true) }
         DockSystemEffect.handler(.present(window))
+        return window
     }
 }
 
@@ -226,7 +210,7 @@ struct WindowShelfView: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Your windows").font(.system(size: 27, weight: .bold))
+                    Text(manager.overviewTitle).font(.system(size: 27, weight: .bold)).lineLimit(2)
                     if manager.trusted { Text("↑ ↓ to select a window · Return to open").foregroundStyle(.secondary) }
                 }
                 Spacer()
@@ -256,7 +240,7 @@ struct WindowShelfView: View {
                 HStack(spacing: 14) {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        TextField("Search apps or window titles", text: $query).textFieldStyle(.plain)
+                        TextField(manager.application == nil ? "Search apps or window titles" : "Search window titles", text: $query).textFieldStyle(.plain)
                             .focused($searchFocused)
                             .accessibilityHint("Use the Up and Down Arrow keys to choose a window, then press Return to open it.")
                             .onSubmit(restoreSelectedResult)

@@ -59,6 +59,10 @@ struct AccessibilityClient {
     static var current = AccessibilityClient()
 }
 @MainActor final class WindowManager: ObservableObject {
+    // Each app-specific overview scans only its own bundle. Other window controls keep their full list.
+    let application: DockApp?
+    init(for application: DockApp? = nil) { self.application = application }
+
     @Published var windows: [ManagedWindow] = []
     @Published var status = "Allow Accessibility to list, move and resize app windows."
     @Published var loading = false
@@ -108,7 +112,10 @@ struct AccessibilityClient {
         // cancelled scan never resumes another app's partially read window list.
         let cursor = appPID == nil ? discoveryCursor : scopedCursor
         if appPID == nil && cursor == nil { cycleWindowIDs = [:]; cycleUnavailablePIDs = [] }
-        let worker = Task.detached(priority: .userInitiated) { Self.discover(using: ax, appPID: appPID, startingAt: cursor) }
+        let bundleURL = application?.url
+        let worker = Task.detached(priority: .userInitiated) {
+            Self.discover(using: ax, appPID: appPID, startingAt: cursor, bundleURL: bundleURL)
+        }
         discovery = worker
         Task {
             let result = await worker.value
@@ -157,9 +164,10 @@ struct AccessibilityClient {
         var unavailablePIDs: Set<pid_t> = []
         var livePIDs: Set<pid_t>
     }
-    nonisolated static func discover(using ax: AccessibilityClient, appPID: pid_t? = nil, startingAt cursor: WindowDiscoveryCursor? = nil) -> WindowDiscovery {
+    nonisolated static func discover(using ax: AccessibilityClient, appPID: pid_t? = nil, startingAt cursor: WindowDiscoveryCursor? = nil, bundleURL: URL? = nil) -> WindowDiscovery {
         // Cooperative budget: an in-flight AX call can finish after this deadline.
         let deadline = ax.uptime() + 3
+        let requestedPath = bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path
         let apps = ax.runningApplications().filter { app in
             guard app.activationPolicy != .prohibited,
                   app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return false }
@@ -167,6 +175,7 @@ struct AccessibilityClient {
             // as menu-bar agents and software cursors. An explicitly chosen accessory
             // app can still expose its own windows through its Dock tile's menu.
             if let appPID { return app.processIdentifier == appPID }
+            if let requestedPath { return app.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path == requestedPath }
             return app.activationPolicy == .regular
         }
         var result = WindowDiscovery(windows: [], partial: false, livePIDs: Set(apps.map(\.processIdentifier)))
