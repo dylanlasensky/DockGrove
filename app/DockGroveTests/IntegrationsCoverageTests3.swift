@@ -346,6 +346,48 @@ import ServiceManagement
         XCTAssertFalse(pet.state.resting)
     }
 
+    func testPlayTossesTheVisibleRibbonBallWithEitherMotionPreference() throws {
+        for reduceMotion in [false, true] {
+            let pet = Companion(defaults: IntegrationsUI.defaults(self))
+            let view = CompanionPlayroomView(pet: pet, accent: .blue)
+                .transformEnvironment(\.self) { $0._accessibilityReduceMotion = reduceMotion }
+            let harness = DockHarness(view, size: CGSize(width: 760, height: 520))
+            defer { harness.close() }
+            // The display link advances SwiftUI's illustrated ball only while the window is onscreen.
+            harness.window.center()
+            harness.window.orderFrontRegardless()
+            harness.spin(0.2)
+
+            func artwork(at point: CGPoint) throws -> Data {
+                let sample = NSRect(x: point.x - 10, y: point.y - 10, width: 20, height: 20)
+                let rect = harness.host.convert(sample, from: nil)
+                let bitmap = try XCTUnwrap(harness.host.bitmapImageRepForCachingDisplay(in: rect))
+                harness.host.cacheDisplay(in: rect, to: bitmap)
+                return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            }
+            let start = try XCTUnwrap(harness.center("Ribbon ball"))
+            let initialArtwork = try artwork(at: start)
+            harness.press("Play")
+            XCTAssertEqual(pet.playRequest, 1)
+            let landing = try XCTUnwrap(harness.center("Ribbon ball"))
+            XCTAssertLessThan(landing.x, start.x)
+            let expected = reduceMotion ? "enjoyed playing with you" : "is chasing the ribbon ball"
+            let feedback = harness.nodes().first { DockHarness.get($0, "accessibilityIdentifier") as? String == "companion-feedback" }
+            let spoken = try XCTUnwrap(feedback)
+            XCTAssertTrue(["accessibilityValue", "accessibilityLabel", "accessibilityTitle"].contains {
+                (DockHarness.get(spoken, $0) as? String)?.contains(expected) == true
+            })
+            harness.spin(reduceMotion ? 0.06 : 0.7)
+            XCTAssertNotEqual(try artwork(at: start), initialArtwork, "The illustrated ball must leave its old spot")
+            let landedArtwork = try artwork(at: landing)
+            harness.click(landing)
+            XCTAssertEqual(pet.playRequest, 2, "Clicking the landed ball tosses it back")
+            harness.spin(reduceMotion ? 0.06 : 0.7)
+            XCTAssertNotEqual(try artwork(at: landing), landedArtwork)
+            XCTAssertEqual(try XCTUnwrap(harness.center("Ribbon ball")).x, start.x, accuracy: 1)
+        }
+    }
+
     func testPlayroomUsesReusableKeyWindowAndPreservesPet() throws {
         let defaults = IntegrationsUI.defaults(self)
         let model = DockModel(defaults: defaults)

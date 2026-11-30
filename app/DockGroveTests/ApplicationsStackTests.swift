@@ -317,6 +317,25 @@ import SwiftUI
         XCTAssertNil(panel.contentView)
     }
 
+    func testAppChoicePanelsFinishTheirAnimatedPresentationAndDismissal() async throws {
+        let panel = NSPanel(contentRect: NSRect(x: 40, y: 40, width: 120, height: 80),
+                            styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        panel.contentView = NSView()
+        panel.showAppChoices(duration: 0.02, reduceMotion: false) { shown in
+            XCTAssertEqual(shown.alphaValue, 0)
+            shown.orderFront(nil)
+        }
+        for _ in 0..<100 where panel.alphaValue < 0.99 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(panel.alphaValue, 1, accuracy: 0.01)
+        panel.dismissAppChoices(duration: 0.02, reduceMotion: false)
+        for _ in 0..<100 where panel.contentView != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertNil(panel.contentView)
+    }
+
     /// Reduce Transparency and Increase Contrast, offscreen: opaque plates, a full border and a clear gap.
     /// DockPlate takes its non-glass path here, so this says nothing about real Liquid Glass.
     func testPlatesStayOpaqueAndOutlinedForAccessibilitySettings() throws {
