@@ -1,6 +1,30 @@
 import SwiftUI
 import AppKit
 import SpriteKit
+import ScreenCaptureKit
+
+/// Capture only this test's own window. WindowServer preserves SwiftUI layers in
+/// front of the Metal scene, including the food bowl when a pet walks behind it.
+@MainActor private func captureOwnWindow(_ window: NSWindow) async throws -> NSBitmapImageRep {
+    let windowID = CGWindowID(window.windowNumber)
+    let unavailable = NSError(domain: "DockGrove.NativePreview", code: 4,
+                              userInfo: [NSLocalizedDescriptionKey: "The native preview window could not be captured"])
+    if #available(macOS 14.4, *) {
+        let allowed = try await SCShareableContent.currentProcess
+        guard let own = allowed.windows.first(where: { $0.windowID == windowID }) else { throw unavailable }
+        let filter = SCContentFilter(desktopIndependentWindow: own)
+        let configuration = SCStreamConfiguration()
+        configuration.showsCursor = false
+        configuration.ignoreShadowsSingleWindow = true
+        configuration.width = Int((window.frame.width * window.backingScaleFactor).rounded())
+        configuration.height = Int((window.frame.height * window.backingScaleFactor).rounded())
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        return NSBitmapImageRep(cgImage: image)
+    }
+    // Sonoma 14.0–14.3 predates the current-process filter.
+    guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow, windowID, [.boundsIgnoreFraming, .bestResolution]) else { throw unavailable }
+    return NSBitmapImageRep(cgImage: image)
+}
 
 /// AppKit's bitmap capture omits Metal layers. Put the scene's current illustrated pose
 /// into exactly the rectangle the live stage displays, without capturing the user's screen.
@@ -60,7 +84,7 @@ import SpriteKit
 }
 
 /// Renders real components using isolated --native-test model; never changes OS appearance.
-@MainActor func renderReleaseViews(model: DockModel, output: URL) throws {
+@MainActor func renderReleaseViews(model: DockModel, output: URL) async throws {
     func control(_ label: String, in node: NSObject) -> NSObject? {
         for key in ["accessibilityLabel", "accessibilityTitle"] {
             let selector = NSSelectorFromString(key)
@@ -72,11 +96,10 @@ import SpriteKit
         }
         return nil
     }
-    func capture<V: View>(_ view: V, _ name: String, width: CGFloat, height: CGFloat, pressing labels: [String] = [], requiresCompanion: Bool = false) throws {
+    func prepare<V: View>(_ view: V, _ name: String, width: CGFloat, height: CGFloat, pressing labels: [String]) throws -> (NSHostingView<V>, NSWindow) {
         let host = NSHostingView(rootView: view)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = host
-        defer { window.orderOut(nil) }
         window.appearance = NSAppearance(named: name.hasSuffix("light") ? .aqua : .darkAqua)
         window.center(); window.orderFront(nil)
         host.setFrameSize(NSSize(width: width, height: height)); host.layoutSubtreeIfNeeded()
@@ -84,12 +107,18 @@ import SpriteKit
         for label in labels {
             let press = NSSelectorFromString("accessibilityPerformPress")
             guard let button = control(label, in: host), button.responds(to: press) else {
+                window.close()
                 throw NSError(domain: "DockGrove.NativePreview", code: 1, userInfo: [NSLocalizedDescriptionKey: "Missing preview control “\(label)” in \(name)"])
             }
             _ = button.perform(press)
             RunLoop.main.run(until: Date().addingTimeInterval(0.15))
         }
         host.layoutSubtreeIfNeeded()
+        return (host, window)
+    }
+    func capture<V: View>(_ view: V, _ name: String, width: CGFloat, height: CGFloat, pressing labels: [String] = [], requiresCompanion: Bool = false) throws {
+        let (host, window) = try prepare(view, name, width: width, height: height, pressing: labels)
+        defer { window.close() }
         if let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
             host.cacheDisplay(in: host.bounds, to: bitmap)
             let companions = try captureCompanions(in: host, bitmap: bitmap)
@@ -98,6 +127,15 @@ import SpriteKit
             }
             if let png = bitmap.representation(using: .png, properties: [:]) { try png.write(to: output.appendingPathComponent(name + ".png")) }
         }
+    }
+    func captureRoom<V: View>(_ view: V, _ name: String, width: CGFloat, height: CGFloat, pressing labels: [String] = []) async throws {
+        let (_, window) = try prepare(view, name, width: width, height: height, pressing: labels)
+        defer { window.close() }
+        let bitmap = try await captureOwnWindow(window)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else {
+            throw NSError(domain: "DockGrove.NativePreview", code: 5, userInfo: [NSLocalizedDescriptionKey: "Unable to encode " + name])
+        }
+        try png.write(to: output.appendingPathComponent(name + ".png"))
     }
     let firstLaunchDomain = "DockGrove.NativePreview." + UUID().uuidString
     let firstLaunchDefaults = UserDefaults(suiteName: firstLaunchDomain)!
@@ -134,8 +172,8 @@ import SpriteKit
         try capture(SettingsView(model: model, section: .behavior).environment(\.colorScheme, scheme), "behavior-minimum-" + label, width: 960, height: 690)
         try capture(SettingsView(model: model, section: .connections).environment(\.colorScheme, scheme), "connections-minimum-" + label, width: 960, height: 690)
         try capture(AppsLauncherView(model: model, kit: model.toolkit, state: AppsChooserState(), mode: model.apps.first.map { .replace($0) } ?? .add, close: {}).environment(\.colorScheme, scheme), "app-picker-" + label, width: 760, height: 560)
-        try capture(CompanionPlayroomView(pet: homePet, accent: .blue).environment(\.colorScheme, scheme), "companion-playroom-" + label, width: 980, height: 660, requiresCompanion: true)
-        try capture(CompanionPlayroomView(pet: homePet, accent: .blue).environment(\.colorScheme, scheme), "companion-playroom-minimum-details-" + label, width: 760, height: 520, pressing: ["Details"])
+        try await captureRoom(CompanionPlayroomView(pet: homePet, accent: .blue).environment(\.colorScheme, scheme), "companion-playroom-" + label, width: 980, height: 660)
+        try await captureRoom(CompanionPlayroomView(pet: homePet, accent: .blue).environment(\.colorScheme, scheme), "companion-playroom-minimum-details-" + label, width: 760, height: 520, pressing: ["Details"])
         try capture(CompanionDetailsView(pet: model.toolkit.pet, accent: model.color).padding(20).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, scheme), "companion-details-" + label, width: 280, height: 520)
     }
     // The website's desktop illustration uses an actual Dock with disposable sample content.
