@@ -452,6 +452,7 @@ import ServiceManagement
         defer { harness.close() }
         let stage = try XCTUnwrap(harness.views(CompanionStage.self).first)
         stage.reduceMotionPreference = { false }
+        stage.lowPowerPreference = { false }
         stage.refreshScene()
         XCTAssertFalse(stage.companionScene.reducedMotion)
         XCTAssertEqual(stage.preferredFramesPerSecond, 60)
