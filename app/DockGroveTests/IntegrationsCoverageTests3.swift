@@ -193,8 +193,8 @@ import ServiceManagement
         pet.animal = "Miso"
         let legacy = Companion(defaults: store)
         XCTAssertEqual(legacy.animal, "Miso"); XCTAssertEqual(legacy.state.sessions, 9)
-        XCTAssertEqual(legacy.displayName, "Cream cat"); XCTAssertEqual(legacy.state.name, "Miso")
-        XCTAssertEqual(Companion.displayName("Miso"), "Cream cat")
+        XCTAssertEqual(legacy.displayName, "Siamese cat"); XCTAssertEqual(legacy.state.name, "Miso")
+        XCTAssertEqual(Companion.displayName("Miso"), "Siamese cat")
         XCTAssertEqual(Companion.displayName("Fox"), "Fox")
         pet.state.sessions = 0
         pet.rename("  Pixel  "); XCTAssertEqual(pet.state.name, "Pixel")

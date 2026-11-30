@@ -171,7 +171,7 @@ import AppKit
         XCTAssertEqual(model.toolkit.enabled, originalWidgets)
         XCTAssertEqual(Companion.displayName("Black cat"), "Tuxedo cat")
         XCTAssertEqual(Companion.displayName("Golden dog"), "Golden retriever")
-        XCTAssertEqual(Companion.displayName("Miso"), "Cream cat")
+        XCTAssertEqual(Companion.displayName("Miso"), "Siamese cat")
         XCTAssertEqual(Companion.displayName("Fox"), "Fox")
     }
 

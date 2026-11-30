@@ -30,7 +30,7 @@ struct CompanionState: Codable, Equatable {
     static let animals = ["Miso", "Black cat", "Orange cat", "Golden dog", "Husky", "Dragon", "Cow", "Rabbit", "Fox"]
     static func displayName(_ animal: String) -> String {
         switch animal {
-        case "Miso": return "Cream cat"
+        case "Miso": return "Siamese cat"
         case "Black cat": return "Tuxedo cat"
         case "Golden dog": return "Golden retriever"
         default: return animal

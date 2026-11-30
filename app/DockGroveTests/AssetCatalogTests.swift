@@ -28,6 +28,20 @@ import SpriteKit
     for animal in Companion.animals {
         precondition(CompanionArtwork.frames(animal).count == 6, "Missing legacy sheet")
         let atlas = CompanionDrawing.rig(animal)!
+        let openEye = NSBitmapImageRep(cgImage: atlas.frames[8])
+        let closedEye = NSBitmapImageRep(cgImage: atlas.frames[10])
+        var eyelid = CGRect.null
+        for y in 0..<openEye.pixelsHigh {
+            for x in 0..<openEye.pixelsWide {
+                let awake = openEye.colorAt(x: x, y: y)!
+                let blink = closedEye.colorAt(x: x, y: y)!
+                precondition(awake.alphaComponent == blink.alphaComponent, "A blink moved the silhouette of \(animal)")
+                if awake != blink {
+                    eyelid = eyelid.union(CGRect(x: x, y: y, width: 1, height: 1))
+                }
+            }
+        }
+        precondition(!eyelid.isNull && eyelid.width <= 12 && eyelid.height <= 12, "Blink must change only the eye of \(animal)")
         let bounds = atlas.frames.prefix(12).map { frame -> CGRect in
             let bitmap = NSBitmapImageRep(cgImage: frame)
             var minX = frame.width, maxX = -1, maxY = -1

@@ -120,7 +120,7 @@ test('recovery only collects an email when the service is configured',()=>{
 
 test('home redesign keeps all companions, interactive previews and the marketing checkout gate',()=>{
  assert.equal(fs.readdirSync(path.join(out,'assets/pets')).filter(f=>!f.endsWith('-thumb.webp')).length,9);
- assert(html.includes('Show Cream cat') && !html.includes('Show Miso'),'Descriptive display name with the existing sprite asset');
+ assert(html.includes('Show Siamese cat') && !html.includes('Show Miso'),'Descriptive display name with the existing sprite asset');
  assert(fs.existsSync(path.join(out,'assets/pets/miso.webp')),'Asset names stay stable');
  assert(html.includes('Everything within reach.') && html.includes('Choose a companion'));
  assert(html.includes('Sample data') && html.includes('API spend is separate'));
