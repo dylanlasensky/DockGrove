@@ -27,6 +27,27 @@ extension SettingsView where Store == PurchaseManager {
     }
 }
 
+@MainActor enum StudioWindow {
+    static let minimumContent = NSSize(width: 720, height: 440)
+
+    static func make(for model: DockModel, showQuickStart: Bool = false, visibleFrame: NSRect?) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 780),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.title = model.isAdditionalDock ? model.dockName : "DockGrove"
+        let host = NSHostingView(rootView: SettingsView(model: model, showQuickStart: showQuickStart))
+        host.sizingOptions = []
+        window.contentView = host
+        window.contentMinSize = minimumContent
+        if let visibleFrame {
+            window.fit(in: visibleFrame, minimum: window.frameRect(forContentRect: NSRect(origin: .zero, size: minimumContent)).size, centered: true)
+        } else {
+            window.center()
+        }
+        return window
+    }
+}
+
 struct SettingsView<Store: PurchaseStore>: View {
     @ObservedObject var model: DockModel
     @ObservedObject private var purchases: Store
@@ -78,7 +99,7 @@ struct SettingsView<Store: PurchaseStore>: View {
                     }
             }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(minWidth: 960, idealWidth: 1080, minHeight: 690, idealHeight: 780)
+        .frame(idealWidth: 1080, maxWidth: .infinity, idealHeight: 780, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor)).preferredColorScheme(model.scheme)
         .toggleStyle(.switch)
         .onReceive(model.studioSectionRequests) { navigate(to: $0) }
@@ -161,6 +182,17 @@ struct SettingsView<Store: PurchaseStore>: View {
     }
 
     private var sidebar: some View {
+        GeometryReader { viewport in
+            ScrollView {
+                sidebarContents
+                    .frame(minHeight: max(0, viewport.size.height - 36), alignment: .topLeading)
+                    .padding(18)
+            }
+        }.frame(width: 200)
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
+    }
+
+    private var sidebarContents: some View {
         VStack(alignment: .leading, spacing: 28) {
             HStack(spacing: 9) { BrandIcon().frame(width: 32, height: 32); Text("DockGrove").font(.system(size: 17, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.9) }
             VStack(alignment: .leading, spacing: 6) {
@@ -190,8 +222,7 @@ struct SettingsView<Store: PurchaseStore>: View {
                 Button("Restore Apple Dock…") { model.restoreAppleDockAction?() }.buttonStyle(.link)
                 Button("Quit DockGrove") { terminate(nil) }.buttonStyle(.link)
             }
-        }.padding(18).frame(width: 200).frame(maxHeight: .infinity)
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -357,6 +388,7 @@ private struct StudioLibrary: View {
     @State private var category = "All"
     @State private var dockWidgetsOnly = false
     @State private var dockAppsOnly = false
+    @State private var compactToolbar = false
 
     init(model: DockModel, initialTab: StudioLibraryTab, initialWidgetQuery: String, focusSearchOnOpen: Bool, openPurchases: @escaping () -> Void) {
         self.model = model; kit = model.toolkit; self.openPurchases = openPurchases
@@ -390,32 +422,40 @@ private struct StudioLibrary: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Picker("Library", selection: $library) { Text("Widgets").tag(StudioLibraryTab.widgets); Text("Apps").tag(StudioLibraryTab.apps) }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 155)
-                let query = library == .widgets ? $widgetQuery : $appQuery
-                HStack {
-                    Button { searchFocused = true } label: { Image(systemName: "magnifyingglass") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
-                        .keyboardShortcut("f", modifiers: .command)
-                        .accessibilityLabel("Focus Library search").help("Search the Library (⌘F)")
-                    TextField(library == .widgets ? "Search widgets or tasks" : "Find an app", text: query)
-                        .textFieldStyle(.plain).focused($searchFocused)
-                    if !query.wrappedValue.isEmpty {
-                        Button { query.wrappedValue = ""; searchFocused = true } label: { Image(systemName: "xmark.circle.fill") }
+            let toolbar = compactToolbar && library == .apps
+                ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 8))
+                : AnyLayout(HStackLayout(spacing: 12))
+            toolbar {
+                HStack(spacing: 12) {
+                    Picker("Library", selection: $library) { Text("Widgets").tag(StudioLibraryTab.widgets); Text("Apps").tag(StudioLibraryTab.apps) }
+                        .pickerStyle(.segmented).labelsHidden().frame(width: 155)
+                    let query = library == .widgets ? $widgetQuery : $appQuery
+                    HStack {
+                        Button { searchFocused = true } label: { Image(systemName: "magnifyingglass") }
                             .buttonStyle(.plain).foregroundStyle(.secondary)
-                            .accessibilityLabel("Clear search").help("Clear search")
-                    }
-                }.padding(8).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
-                Toggle("In my Dock", isOn: library == .widgets ? $dockWidgetsOnly : $dockAppsOnly)
-                    .toggleStyle(.button).controlSize(.small)
-                    .help("Show only items already in this Dock")
+                            .keyboardShortcut("f", modifiers: .command)
+                            .accessibilityLabel("Focus Library search").help("Search the Library (⌘F)")
+                        TextField(library == .widgets ? "Search widgets or tasks" : "Find an app", text: query)
+                            .textFieldStyle(.plain).focused($searchFocused)
+                        if !query.wrappedValue.isEmpty {
+                            Button { query.wrappedValue = ""; searchFocused = true } label: { Image(systemName: "xmark.circle.fill") }
+                                .buttonStyle(.plain).foregroundStyle(.secondary)
+                                .accessibilityLabel("Clear search").help("Clear search")
+                        }
+                    }.padding(8).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                    Toggle("In my Dock", isOn: library == .widgets ? $dockWidgetsOnly : $dockAppsOnly)
+                        .toggleStyle(.button).controlSize(.small)
+                        .help("Show only items already in this Dock")
+                }
                 if library == .apps {
-                    Button("Browse…", action: browseApp).accessibilityLabel("Browse for an app").help("Choose an application from any folder or mounted drive")
-                    Button { kit.scanApplications(force: true) } label: { Image(systemName: "arrow.clockwise") }
-                        .disabled(kit.scanningApps).help("Refresh installed apps").accessibilityLabel("Refresh installed apps")
+                    HStack(spacing: 12) {
+                        Button("Browse…", action: browseApp).accessibilityLabel("Browse for an app").help("Choose an application from any folder or mounted drive")
+                        Button { kit.scanApplications(force: true) } label: { Image(systemName: "arrow.clockwise") }
+                            .disabled(kit.scanningApps).help("Refresh installed apps").accessibilityLabel("Refresh installed apps")
+                    }
                 }
             }
+            .onGeometryChange(for: Bool.self) { $0.size.width < 600 } action: { compactToolbar = $0 }
             if library == .widgets {
                 ScrollView(.horizontal) {
                     HStack(spacing: 7) {
@@ -648,23 +688,13 @@ struct StudioAppearance: View {
     @ViewBuilder private var themeControls: some View {
         let selectedTheme = model.theme == "System" ? "Automatic" : model.theme
         StudioPanel(title: "Theme") {
-            HStack(spacing: 12) {
-                ForEach(StudioFinish.allCases, id: \.self) { finish in
-                    let theme = finish.rawValue
-                    Button { model.theme = theme } label: {
-                        VStack(spacing: 4) {
-                            HStack(spacing: 5) { ForEach(0..<4) { i in RoundedRectangle(cornerRadius: 5).fill([Color.blue, .purple, .orange, .green][i].gradient).frame(width: 19, height: 23) } }
-                                .padding(10).background {
-                                    LinearGradient(stops: finish.stops, startPoint: .topLeading, endPoint: .bottomTrailing)
-                                        .clipShape(RoundedRectangle(cornerRadius: 13))
-                                        .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.primary.opacity(0.12)))
-                                }.padding(.bottom, 4)
-                            Text(theme).font(.caption.weight(.medium))
-                            Text(finish.detail).font(.caption2).foregroundStyle(.secondary)
-                        }.frame(maxWidth: .infinity).padding(12).background(selectedTheme == theme ? Color.accentColor.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 14))
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(selectedTheme == theme ? Color.accentColor : .secondary.opacity(0.15)))
-                    }.buttonStyle(.plain).accessibilityLabel(theme).accessibilityHint(finish.detail)
-                        .accessibilityAddTraits(selectedTheme == theme ? .isSelected : [])
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    ForEach(StudioFinish.allCases, id: \.self) { finishCard($0, selected: selectedTheme) }
+                }
+                VStack(spacing: 12) {
+                    HStack(spacing: 12) { finishCard(.automatic, selected: selectedTheme); finishCard(.glass, selected: selectedTheme) }
+                    HStack(spacing: 12) { finishCard(.graphite, selected: selectedTheme); finishCard(.pearl, selected: selectedTheme) }
                 }
             }
         }
@@ -672,6 +702,24 @@ struct StudioAppearance: View {
             StudioColorPacks(model: model)
             Text("Color packs adapt to light and dark appearance. Your custom color stays available.").font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    private func finishCard(_ finish: StudioFinish, selected selectedTheme: String) -> some View {
+        let theme = finish.rawValue
+        return Button { model.theme = theme } label: {
+            VStack(spacing: 4) {
+                HStack(spacing: 5) { ForEach(0..<4) { i in RoundedRectangle(cornerRadius: 5).fill([Color.blue, .purple, .orange, .green][i].gradient).frame(width: 19, height: 23) } }
+                    .padding(10).background {
+                        LinearGradient(stops: finish.stops, startPoint: .topLeading, endPoint: .bottomTrailing)
+                            .clipShape(RoundedRectangle(cornerRadius: 13))
+                            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.primary.opacity(0.12)))
+                    }.padding(.bottom, 4)
+                Text(theme).font(.caption.weight(.medium))
+                Text(finish.detail).font(.caption2).foregroundStyle(.secondary)
+            }.frame(maxWidth: .infinity).padding(12).background(selectedTheme == theme ? Color.accentColor.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(selectedTheme == theme ? Color.accentColor : .secondary.opacity(0.15)))
+        }.buttonStyle(.plain).accessibilityLabel(theme).accessibilityHint(finish.detail)
+            .accessibilityAddTraits(selectedTheme == theme ? .isSelected : [])
     }
 
     private var positionControls: some View {

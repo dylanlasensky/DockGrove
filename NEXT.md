@@ -4,15 +4,15 @@ What is left before DockGrove ships. Items here need the owner of the Cloudflare
 dockgrove.com (`222552fe7a46283461a3d7a48edca0e1`) or the GitHub repo settings. They cannot be done from
 the repository.
 
-Last checked: 2026-11-03.
+The original checklist dates to November 3, 2026. Website publication was verified again on November 30. See [release setup](SETUP.md) for current deployment instructions.
 
 ## dockgrove.com (Cloudflare)
 
-### 1. Turn on automatic deploys — blocking
-The Website workflow's "Deploy to Cloudflare" job is skipped on every push to `main`, because the
-`production` environment has no `CLOUDFLARE_API_TOKEN`. The job still shows green. Since this change it
-logs a warning: "The live site was NOT updated". Until the token is added, someone has to deploy by hand
-(`npx wrangler deploy --config website/wrangler.jsonc` after `npm run build` in `website/web`).
+### 1. Enable automatic website publication
+The Website workflow builds and checks the site on GitHub. Its Cloudflare deployment fails when the
+`production` environment lacks `CLOUDFLARE_API_TOKEN`. For PR #46, an authorized local Cloudflare
+session published the tested `web-export` from the merged commit. Both dockgrove.com and
+www.dockgrove.com served the updated pages and artwork. Add the credential to enable automatic publication.
 
 1. In Cloudflare, go to My Profile › API Tokens › Create Token › "Edit Cloudflare Workers". Limit it to account
    `222552fe…` and the zone `dockgrove.com`.
@@ -68,12 +68,11 @@ setup and isn't deployed. To go live, the owner needs to:
 - **CSP:** the policy allows `'unsafe-inline'` scripts because the Next.js static export uses inline
   bootstrap scripts. Switching to hashes or a nonce would tighten it.
 
-## App (open PRs)
-- [#15](https://github.com/dylanlasensky/DockGrove/pull/15): notch hover options, Apps-style chooser,
+## App review notes from November 3
+- [#15](https://github.com/dylanlasensky/DockGrove/pull/15) covered notch hover options, Apps-style chooser,
   Mac Dock menus, Dock controls and Claude plan limits.
-- [#16](https://github.com/dylanlasensky/DockGrove/pull/16): settings audit doc. Stacked on #15, so merge
-  #15 first.
-- **Product decisions still open:**
+- [#16](https://github.com/dylanlasensky/DockGrove/pull/16) documented the settings audit.
+- **Questions recorded in that review**
   - Should the chooser's Icons/List switch move into a "…" menu?
   - Category names.
   - Should ⌥⌘D hide all Docks or only the main one?
@@ -81,7 +80,7 @@ setup and isn't deployed. To go live, the owner needs to:
   - Should Esc require Accessibility permission?
   - Where should the Size panel go?
   - Should presets turn Fit off?
-- **Known gaps:**
+- **Observations recorded in that review**
   - The Studio Size preview is one tile narrower than the real Dock, because it leaves out the Applications stack.
   - The Claude card's 5-hour row hasn't been checked against real `/usage` output, since Claude Code isn't
     printing a 5-hour line yet.

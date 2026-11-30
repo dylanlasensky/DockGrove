@@ -38,11 +38,7 @@ struct DockView: View {
         // from the same render pass, including in the gesture and drop closures.
         let entries = model.canUseFeatures ? model.dockEntries : []
         let screen = screenLookup(model)
-        let widths = entries.map { $0.width(iconSize: model.iconSize, rich: model.toolkit.richWidgets, shapes: model.toolkit.widgetShapes, tileHeight: model.tileHeight) }
-        let width = model.toolbarWidth(screenWidth: screen?.frame.width ?? 1440, widths: widths)
-        let pages = DockPageLayout.pages(widths: widths, available: width - DockPageLayout.chrome).map { indices in
-            indices.map { entries[$0] }
-        }
+        let (width, pages) = layout(entries, on: screen)
         let current = min(page, pages.count - 1)
         let keyboardPages = pages.map { page in
             page.compactMap { entry -> String? in
@@ -62,7 +58,7 @@ struct DockView: View {
                 }
             HStack(spacing: DockPageLayout.gap) {
                 ForEach(pages[current]) { item in
-                    tile(item)
+                    tile(item, in: entries)
                 }
             }.frame(width: max(1, width - DockPageLayout.chrome), height: model.tileHeight, alignment: .leading).clipped()
             VStack(spacing: 3) {
@@ -84,7 +80,7 @@ struct DockView: View {
         .contentShape(Rectangle())
         .dropDestination(for: DockStudioItem.self) { items, _ in
             guard items.count == 1 else { return false }
-            return model.placeStudioItem(items[0])
+            return placeAndReveal(items[0], before: nil)
         } isTargeted: { studioBarTarget = $0 }
         // This recognizer belongs to the stable Dock, not a tile removed by paging.
         .highPriorityGesture(DragGesture(minimumDistance:8,coordinateSpace:.global)
@@ -101,16 +97,13 @@ struct DockView: View {
                 defer { clearDrag() }
                 guard let source = draggedID else { return }
                 if let target = model.tileFrames.first(where: { $0.key != source && $0.value.contains(value.location) })?.key {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { model.moveEntry(source, onto: target) }
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { moveAndReveal(source, onto: target) }
                 } else if let direction = arrowFrames.first(where: { $0.value.insetBy(dx:-5,dy:-8).contains(value.location) })?.key {
                     let destination = turnedDuringDrag ? current : current + direction
                     guard pages.indices.contains(destination), destination != current || turnedDuringDrag else { return }
                     let candidates = pages[destination].map(\.id).filter { $0 != source }
                     guard let target = direction > 0 ? candidates.first : candidates.last else { return }
-                    model.moveEntry(source,onto:target)
-                    let moved = model.dockEntries
-                    let updated = DockPageLayout.pages(widths:moved.map { $0.width(iconSize:model.iconSize,rich:model.toolkit.richWidgets,shapes:model.toolkit.widgetShapes,tileHeight:model.tileHeight) },available:width-DockPageLayout.chrome)
-                    if let index = moved.firstIndex(where: { $0.id == source }), let destinationPage = updated.firstIndex(where: { $0.contains(index) }) { page = destinationPage }
+                    moveAndReveal(source, onto: target)
                 }
             })
         .onReceive(draggedID != nil && dragging ? dragClock.eraseToAnyPublisher() : Empty<Date, Never>().eraseToAnyPublisher()) { date in
@@ -155,7 +148,8 @@ struct DockView: View {
             } else if let id = keyboard.selection, let title = keyboardTitle(id, entries: entries) {
                 HStack(spacing: 6) {
                     Text(title).fontWeight(.semibold)
-                    Text("← → to move · Return to open · Esc to leave").foregroundStyle(.secondary)
+                    Text(id.hasPrefix("dock:") ? "← → move · Return open · Esc leave" : "← → move · Return open · ⌃Return menu · Esc leave")
+                        .foregroundStyle(.secondary)
                 }
                 .font(.system(size: 10)).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 2)
                 .background(.regularMaterial, in: Capsule()).allowsHitTesting(false).accessibilityHidden(true)
@@ -174,13 +168,33 @@ struct DockView: View {
             accessibleTile = selected
         }
         .onReceive(keyboard.open) { id in
+            showSelectedPage(id, in: keyboardPages)
             if id == DockKeyboardNavigation.settings || id == DockKeyboardNavigation.activation { model.settingsAction?() }
             else if id == DockKeyboardNavigation.windows, model.canUseFeatures { model.toolkit.windows.showOverview() }
+            else if id == ToolKind.pet.rawValue, model.toolkit.enabled.contains(id) { model.showCompanionPlayroom() }
             else if case .app(let app) = entries.first(where: { $0.id == id }) { model.activateFromDock(app) }
         }
     }
     private func showSelectedPage(_ id: String?, in pages: [[String]]) {
         if let id, let destination = pages.firstIndex(where: { $0.contains(id) }) { page = destination }
+    }
+    private func layout(_ entries: [DockEntry], on screen: NSScreen?) -> (width: CGFloat, pages: [[DockEntry]]) {
+        let widths = entries.map { $0.width(iconSize: model.iconSize, rich: model.toolkit.richWidgets, shapes: model.toolkit.widgetShapes, tileHeight: model.tileHeight) }
+        let width = model.toolbarWidth(screenWidth: screen?.frame.width ?? 1440, widths: widths)
+        let pages = DockPageLayout.pages(widths: widths, available: width - DockPageLayout.chrome)
+        return (width, pages.map { indices in indices.map { entries[$0] } })
+    }
+    private func revealAfterDrop(_ id: String) {
+        let pages = layout(model.dockEntries, on: screenLookup(model)).pages
+        showSelectedPage(id, in: pages.map { $0.map(\.id) })
+    }
+    private func moveAndReveal(_ source: String, onto target: String) {
+        if model.moveEntry(source, onto: target) { revealAfterDrop(source) }
+    }
+    private func placeAndReveal(_ item: DockStudioItem, before target: String?) -> Bool {
+        guard model.placeStudioItem(item, before: target) else { return false }
+        revealAfterDrop(item.id)
+        return true
     }
     private func keyboardTitle(_ id: String, entries: [DockEntry]) -> String? {
         switch id {
@@ -193,15 +207,17 @@ struct DockView: View {
     private func keyboardTarget(_ id: String) -> DockKeyboardTarget {
         DockKeyboardTarget(id: id, selected: keyboard.selection == id, accessibleTile: $accessibleTile)
     }
-    private func tile(_ item: DockEntry) -> some View {
-        UnifiedDockTile(item:item,model:model,targeted:dropTarget == item.id || studioDropTarget == item.id,dragged:draggedID == item.id,content:{ entry(item) })
-            .frame(width:item.width(iconSize:model.iconSize,rich:model.toolkit.richWidgets,shapes:model.toolkit.widgetShapes,tileHeight:model.tileHeight),height:model.tileHeight)
+    private func tile(_ item: DockEntry, in entries: [DockEntry]) -> some View {
+        let width = item.width(iconSize: model.iconSize, rich: model.toolkit.richWidgets, shapes: model.toolkit.widgetShapes, tileHeight: model.tileHeight)
+        return UnifiedDockTile(item:item,model:model,targeted:dropTarget == item.id || studioDropTarget == item.id,dragged:draggedID == item.id,content:{ entry(item) })
+            .frame(width: width, height: model.tileHeight)
             .modifier(keyboardTarget(item.id))
             .dropDestination(for: DockStudioItem.self) { items, point in
                 guard items.count == 1 else { return false }
-                let next = model.studioEntries.drop(while: { $0.id != item.id }).dropFirst().first?.id
-                let target = item.id == "add" ? nil : item.id == DockEntry.applicationsID ? next : point.x < item.width(iconSize: model.iconSize, rich: model.toolkit.richWidgets, shapes: model.toolkit.widgetShapes, tileHeight: model.tileHeight) / 2 ? item.id : next
-                return model.placeStudioItem(items[0], before: target)
+                let fromTile = entries.drop(while: { $0.id != item.id })
+                let candidates = point.x < width / 2 ? fromTile : fromTile.dropFirst()
+                let target = item.id == "add" ? nil : firstSavedTile(in: candidates)
+                return placeAndReveal(items[0], before: target)
             } isTargeted: { active in
                 if active { studioDropTarget = item.id }
                 else if studioDropTarget == item.id { studioDropTarget = nil }
@@ -209,10 +225,14 @@ struct DockView: View {
     }
     private func acceptStudioPageDrop(_ items: [DockStudioItem], destination: Int, pages: [[DockEntry]]) -> Bool {
         guard items.count == 1, pages.indices.contains(destination) else { return false }
-        let target = pages[destination].first { $0.id != "add" && $0.id != DockEntry.applicationsID }?.id
-        guard model.placeStudioItem(items[0], before: target) else { return false }
-        page = destination
-        return true
+        let target = firstSavedTile(in: pages[destination...].joined())
+        return placeAndReveal(items[0], before: target)
+    }
+    // The fixed Applications stack and temporary running apps have no saved position.
+    // Use the first editable tile at or beyond the drop so it stays near the pointer.
+    private func firstSavedTile(in candidates: some Sequence<DockEntry>) -> String? {
+        let savedIDs = Set(model.studioEntries.map(\.id))
+        return candidates.first { savedIDs.contains($0.id) }?.id
     }
     private func clearDrag() { draggedID = nil; dropTarget = nil; turnedDuringDrag = false; dwell.reset() }
     private func arrowGeometry(_ direction: Int) -> some View {
@@ -363,7 +383,7 @@ struct AppTile: View {
             if hovering { model.refreshLoginItems() }
         }
         .animation(reduceMotion ? nil : .spring(response: 0.23, dampingFraction: 0.65), value: interaction.hovered)
-        .contextMenu { AppTileMenu(app: app, model: model, windows: model.toolkit.windows, utilities: model.toolkit.utilities, forceQuit: DockSystemEffect.modifiers().contains(.option)) }
+        .contextMenu { AppTileMenu(app: app, model: model, windows: model.toolkit.windows, utilities: model.toolkit.utilities) }
     }
 }
 
@@ -375,7 +395,7 @@ struct AppTileMenu: View {
     @ObservedObject var model: DockModel
     @ObservedObject var windows: WindowManager
     @ObservedObject var utilities: Utilities
-    let forceQuit: Bool
+    var supportsLiveQuitAlternate = true
     var body: some View {
         let running = model.runningApplication(app), pinned = model.apps.contains(app)
         if running != nil {
@@ -405,10 +425,21 @@ struct AppTileMenu: View {
             Button("Show All Windows") { model.showAppWindows(app) }
             Button(running.isHidden ? "Show" : "Hide") { DockSystemEffect.handler(.setHidden(running, !running.isHidden)) }
             Divider()
-            // SwiftUI builds this menu with the view, so Option is checked again when Quit is chosen.
-            Button(forceQuit ? "Force Quit" : "Quit") { DockSystemEffect.handler(DockSystemEffect.modifiers().contains(.option) ? .forceTerminate(running) : .terminate(running)) }
+            if #available(macOS 15, *), supportsLiveQuitAlternate {
+                quitButton(for: running, force: false)
+                    .modifierKeyAlternate(.option) { quitButton(for: running, force: true) }
+            } else {
+                // Older systems keep the command chosen when the menu was built.
+                quitButton(for: running, force: DockSystemEffect.modifiers().contains(.option))
+            }
         } else {
             Button("Open") { model.open(app) }
+        }
+    }
+
+    private func quitButton(for running: NSRunningApplication, force: Bool) -> some View {
+        Button(force ? "Force Quit" : "Quit") {
+            DockSystemEffect.handler(force ? .forceTerminate(running) : .terminate(running))
         }
     }
 }

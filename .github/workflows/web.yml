@@ -140,4 +140,6 @@ jobs:
         with:
           node-version: '24'
       - name: Verify published pages and assets
-        run: node website/scripts/verify-deployment.mjs https://dockgrove.com website/web/out
+        run: |
+          node website/scripts/verify-deployment.mjs https://dockgrove.com website/web/out
+          node website/scripts/verify-deployment.mjs https://www.dockgrove.com website/web/out

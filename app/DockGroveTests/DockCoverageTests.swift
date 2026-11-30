@@ -159,7 +159,9 @@ import ServiceManagement
         return true
     }
 
-    func menuTitles(at point: CGPoint) -> [String] { menu(at: point)?.items.map(\.title) ?? [] }
+    func menuTitles(at point: CGPoint) -> [String] {
+        menu(at: point)?.items.filter { !$0.isAlternate }.map(\.title) ?? []
+    }
 
     /// Follows submenu titles, as `["Options", "Keep in Dock"]`, to an item of the menu at `point`.
     func menuItem(_ path: [String], at point: CGPoint) -> NSMenuItem? {
@@ -949,6 +951,66 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         return model
     }
 
+    func testLibraryDropOnApplicationsStackStaysAtTheFrontOfAPagedDock() throws {
+        let model = dockModel(widgets: ["focus", "notes", "tasks", "stopwatch", "water", "habits"])
+        model.showApplicationsStack = true
+        model.showClock = false
+        let original = model.studioEntries.map(\.id)
+        let harness = DockHarness(DockView(model: model, screenLookup: { _ in nil }))
+        defer { harness.close() }
+        harness.resize(harness.host.fittingSize)
+        let applications = try XCTUnwrap(model.tileFrames[DockEntry.applicationsID])
+        XCTAssertLessThan(model.tileFrames.count, model.dockEntries.count)
+
+        let point = harness.windowPoint(CGPoint(x: applications.midX, y: applications.midY))
+        XCTAssertTrue(drop(try studioPasteboard(DockStudioItem(kind: .clock)), at: point, in: harness))
+        let expected = ["clock"] + original
+        XCTAssertEqual(model.studioEntries.map(\.id), expected)
+        XCTAssertNotNil(model.tileFrames["clock"], "The dropped clock should stay on the visible first page")
+        XCTAssertEqual(DockModel(defaults: model.defaults).studioEntries.map(\.id), expected)
+        model.undoStudioLayout()
+        XCTAssertEqual(model.studioEntries.map(\.id), original)
+    }
+
+    func testDraggingPinnedAppOntoApplicationsStackMovesItFirst() throws {
+        let model = dockModel(widgets: ["focus", "notes", "tasks"])
+        model.showApplicationsStack = true
+        let original = model.studioEntries.map(\.id)
+        let harness = DockHarness(DockView(model: model, screenLookup: { _ in nil }))
+        defer { harness.close() }
+        harness.resize(harness.host.fittingSize)
+        let secondID = try XCTUnwrap(original.dropFirst().first)
+        let source = try XCTUnwrap(model.tileFrames[secondID])
+        let stack = try XCTUnwrap(model.tileFrames[DockEntry.applicationsID])
+        harness.drag(from: harness.windowPoint(CGPoint(x: source.midX, y: source.midY)),
+                     to: harness.windowPoint(CGPoint(x: stack.midX, y: stack.midY)))
+        let expected = [secondID] + original.filter { $0 != secondID }
+        XCTAssertEqual(model.studioEntries.map(\.id), expected)
+        XCTAssertEqual(DockModel(defaults: model.defaults).studioEntries.map(\.id), expected)
+        model.undoStudioLayout()
+        XCTAssertEqual(model.studioEntries.map(\.id), original)
+    }
+
+    func testLibraryDropOnPageArrowSkipsFixedTilesAtPageBoundary() throws {
+        let model = dockModel(widgets: ["notes", "tasks", "stopwatch"])
+        model.apps = []
+        model.persistApps()
+        model.showApplicationsStack = true
+        model.showUsageCard = true
+        model.showClock = false
+        let original = model.studioEntries.map(\.id)
+        let harness = DockHarness(DockView(model: model, screenLookup: { _ in nil }))
+        defer { harness.close() }
+        harness.resize(harness.host.fittingSize)
+        XCTAssertEqual(Set(model.tileFrames.keys), Set([DockEntry.applicationsID, "add"]))
+        harness.press("Next Dock page")
+        let arrow = try XCTUnwrap(harness.center("Previous Dock page"))
+        let calendar = DockStudioItem(kind: .widget, value: "calendar")
+        XCTAssertTrue(drop(try studioPasteboard(calendar), at: arrow, in: harness))
+        XCTAssertEqual(model.studioEntries.map(\.id), [calendar.id] + original)
+        XCTAssertNotNil(model.tileFrames[calendar.id], "Follow the inserted calendar when the fixed controls leave too little space on page one")
+    }
+
     func testDockViewPagingDragsAndDrops() throws {
         let model = dockModel(widgets: ["focus", "notes", "tasks", "spacer", "separator", "stopwatch", "water", "habits", "progress", "clocks", "converter"])
         var settings = 0
@@ -1090,7 +1152,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         // Render the menu content itself so AppKit's cached contextual menu cannot
         // stand in for reevaluating availability when an application starts or quits.
         let harness = DockHarness(VStack {
-            AppTileMenu(app: app, model: model, windows: model.toolkit.windows, utilities: model.toolkit.utilities, forceQuit: false)
+            AppTileMenu(app: app, model: model, windows: model.toolkit.windows, utilities: model.toolkit.utilities)
         }, size: CGSize(width: 400, height: 480))
         defer { harness.close() }
         XCTAssertTrue(harness.has("Open"))
@@ -1114,6 +1176,67 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         harness.press("Open")
         XCTAssertEqual(launches, [app.url, app.url])
         XCTAssertEqual(model.apps, [app], "running state changes must preserve the pinned app")
+    }
+
+    func testQuitMenuActionsAlwaysMatchTheChosenCommand() throws {
+        let model = dockModel(widgets: [])
+        let app = hostApp
+        let previousModifiers = DockSystemEffect.modifiers
+        defer { DockSystemEffect.modifiers = previousModifiers }
+        DockSystemEffect.modifiers = { [] }
+        let tile = DockHarness(AppTile(app: app, model: model), size: CGSize(width: 80, height: 80))
+        defer { tile.close() }
+        let menu = try XCTUnwrap(tile.menu(at: CGPoint(x: 40, y: 45)))
+        let quit = try XCTUnwrap(menu.item(withTitle: "Quit"))
+
+        // Keep the same open menu and its exact item. A late modifier must never
+        // change the action behind a command which still identifies itself as Quit.
+        DockSystemEffect.modifiers = { .option }
+        menu.performActionForItem(at: menu.index(of: quit))
+        guard case .terminate(let target)? = effects.last else { return XCTFail("Quit performed a different action after Option was pressed") }
+        XCTAssertEqual(target.processIdentifier, getpid())
+        if #available(macOS 15, *) {
+            let force = try XCTUnwrap(menu.item(withTitle: "Force Quit"))
+            XCTAssertTrue(force.isAlternate)
+            XCTAssertEqual(force.keyEquivalentModifierMask, .option)
+            XCTAssertEqual(menu.index(of: force), menu.index(of: quit) + 1)
+            DockSystemEffect.modifiers = { [] }
+            menu.performActionForItem(at: menu.index(of: force))
+            guard case .forceTerminate(let target)? = effects.last else { return XCTFail("Force Quit performed a different action after Option was released") }
+            XCTAssertEqual(target.processIdentifier, getpid())
+        }
+    }
+
+    func testFixedQuitCommandsKeepTheirTitlesAndActionsWhenModifiersChange() throws {
+        let model = dockModel(widgets: [])
+        let app = hostApp
+        let previousModifiers = DockSystemEffect.modifiers
+        defer { DockSystemEffect.modifiers = previousModifiers }
+        for force in [false, true] {
+            DockSystemEffect.modifiers = { force ? .option : [] }
+            let tile = DockHarness(Color.blue.contextMenu {
+                AppTileMenu(app: app, model: model, windows: model.toolkit.windows, utilities: model.toolkit.utilities,
+                            supportsLiveQuitAlternate: false)
+            }, size: CGSize(width: 80, height: 80))
+            defer { tile.close() }
+            let menu = try XCTUnwrap(tile.menu(at: CGPoint(x: 40, y: 45)))
+            let command = try XCTUnwrap(menu.item(withTitle: force ? "Force Quit" : "Quit"))
+            XCTAssertNil(menu.item(withTitle: force ? "Quit" : "Force Quit"))
+            DockSystemEffect.modifiers = { force ? [] : .option }
+            let count = effects.count
+            menu.performActionForItem(at: menu.index(of: command))
+            XCTAssertEqual(effects.count, count + 1)
+            switch effects.last {
+            case .terminate(let target)?:
+                XCTAssertFalse(force)
+                XCTAssertEqual(target.processIdentifier, getpid())
+            case .forceTerminate(let target)?:
+                XCTAssertTrue(force)
+                XCTAssertEqual(target.processIdentifier, getpid())
+            default:
+                XCTFail("The selected command must operate on its own running app")
+            }
+        }
     }
 
     func testAppTileActions() throws {
@@ -1179,8 +1302,6 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         harness.choose("Quit", inMenuAt: point)
         if case .terminate(let running)? = effects.last { XCTAssertEqual(running.processIdentifier, getpid()) } else { XCTFail("Quit should go through effects") }
         DockSystemEffect.modifiers = { .option }
-        harness.choose("Quit", inMenuAt: point)
-        if case .forceTerminate? = effects.last {} else { XCTFail("Option held while choosing Quit force quits") }
         hoverVisibleTile(harness)
         harness.hover(CGPoint(x: 200, y: 200), entering: false)
         harness.choose("Force Quit", inMenuAt: point)
@@ -1353,13 +1474,16 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertEqual(launched, [firstApp.url])
         XCTAssertFalse(model.keyboard.active)
         begin()
-        move(to: "pet")
-        XCTAssertNotNil(model.tileFrames["pet"], "The selected pet is on the displayed page")
-        XCTAssertNil(model.tileFrames[DockEntry.applicationsID], "Moving right crossed the page boundary")
-        key(123)
-        key(124, settle: false) // A fast Return must reach a tile on the page SwiftUI is about to display.
-        key(49)
-        XCTAssertNotNil(model.companionWindow, "Space uses the pet's existing playroom action")
+        move(to: DockEntry.applicationsID)
+        XCTAssertNil(model.tileFrames["pet"], "The pet lives on another page")
+        var traversed = Set<String>()
+        while let current = model.keyboard.selection, current != "pet", traversed.insert(current).inserted {
+            key(124, settle: false)
+        }
+        XCTAssertEqual(model.keyboard.selection, "pet")
+        XCTAssertNil(model.tileFrames["pet"], "SwiftUI has not mounted the selected page yet")
+        key(49, settle: false)
+        XCTAssertNotNil(model.companionWindow, "Opening a separate playroom window does not require a mounted tile")
         begin()
         move(to: DockKeyboardNavigation.windows)
         key(36)
@@ -1373,6 +1497,27 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         key(36)
         XCTAssertTrue(menus.last?.contains("Browse Widgets…") == true, "Keyboard opens the Add options: \(menus)")
         begin()
+        move(to: DockEntry.applicationsID)
+        XCTAssertNil(model.tileFrames["notes"], "Notes lives on another page")
+        var beforeNotes = Set<String>()
+        while let current = model.keyboard.selection, current != "notes", beforeNotes.insert(current).inserted {
+            key(124, settle: false)
+        }
+        XCTAssertEqual(model.keyboard.selection, "notes")
+        XCTAssertNil(model.tileFrames["notes"])
+        let windowsBeforeNotes = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
+        key(36, settle: false)
+        // The Notes popover needs the tile's new position as its anchor.
+        let deadline = Date().addingTimeInterval(2)
+        func newPopover() -> NSWindow? {
+            NSApp.windows.first { $0.isVisible && !windowsBeforeNotes.contains(ObjectIdentifier($0)) }
+        }
+        while newPopover() == nil, Date() < deadline { harness.spin(0.02) }
+        let notesPopover = try XCTUnwrap(newPopover(), "Rapid cross-page Return presents the Notes popover")
+        XCTAssertNotNil(model.tileFrames["notes"])
+        XCTAssertFalse(model.keyboard.active)
+        notesPopover.orderOut(nil)
+        begin()
         move(to: "usage")
         let visibleBeforeUsage = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
         key(36)
@@ -1385,6 +1530,186 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertFalse(model.keyboard.active)
         XCTAssertFalse(panel.isKeyWindow)
         XCTAssertEqual(launched.count, 1)
+    }
+
+    func testFocusedDockTileOpensItsOwnShortcutMenuAndKeepsSelection() throws {
+        let model = dockModel(widgets: ["notes", "focus", "pet"])
+        model.showApplicationsStack = false
+        model.toolkit.showRunning = false
+        let app = try XCTUnwrap(model.apps.first)
+        let panel = DockPanel(contentRect: CGRect(x: -20000, y: -20000, width: 600, height: 150),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: DockView(model: model))
+        let harness = DockHarness(view: host, size: host.fittingSize, window: panel)
+        defer { harness.close() }
+        var launches = 0
+        model.openApplication = { _, done in launches += 1; done(nil) }
+        var menus: [NSMenu] = []
+        let show = DockContextMenu.present
+        DockContextMenu.present = { menu, _, _ in menus.append(menu) }
+        defer { DockContextMenu.present = show }
+        // Count any menu AppKit displays by itself as well. Cancel its modal tracking
+        // in-process so the test never clicks a real application or changes user preferences.
+        let watching = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+            MainActor.assumeIsolated {
+                if let menu = note.object as? NSMenu { menus.append(menu); menu.cancelTrackingWithoutAnimation() }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(watching) }
+        func showMenu() {
+            if #available(macOS 15.0, *) {
+                _ = panel.tryToPerform(#selector(NSResponder.showContextMenuForSelection(_:)), with: nil)
+            } else {
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                    context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
+                panel.sendEvent(event)
+            }
+            harness.spin()
+        }
+        model.keyboard.begin()
+        panel.focusForKeyboard()
+        harness.spin()
+        let appID = "app:" + app.id
+        XCTAssertEqual(model.keyboard.selection, appID)
+        showMenu()
+        XCTAssertTrue(menus.last?.items.contains { $0.title == "Replace app…" } == true, "The app shortcut menu should open")
+        XCTAssertTrue(model.keyboard.active)
+        XCTAssertEqual(model.keyboard.selection, appID)
+        XCTAssertEqual(launches, 0)
+        var visited = Set<String>()
+        while let id = model.keyboard.selection, id != "pet", visited.insert(id).inserted {
+            model.keyboard.move(1); harness.spin()
+        }
+        XCTAssertEqual(model.keyboard.selection, "pet")
+        showMenu()
+        let widget = try XCTUnwrap(menus.last)
+        let remove = widget.indexOfItem(withTitle: "Remove from Dock")
+        XCTAssertNotEqual(remove, -1, "The focused widget has its own editing commands")
+        if remove >= 0 { widget.performActionForItem(at: remove); harness.spin() }
+        XCTAssertFalse(model.toolkit.enabled.contains("pet"))
+        XCTAssertNil(model.companionWindow, "Opening the pet menu must not launch its playroom")
+        XCTAssertTrue(model.keyboard.active)
+        XCTAssertNotEqual(model.keyboard.selection, "pet", "A removed tile cannot keep selection")
+        let count = menus.count
+        panel.orderOut(nil)
+        showMenu()
+        XCTAssertEqual(menus.count, count, "An idle Dock cannot intercept shortcut menu requests")
+    }
+
+    func testMacContextMenuKeyAndAccessibilityShowMenuForAppAndWidget() throws {
+        let model = dockModel(widgets: ["pet"])
+        let app = try XCTUnwrap(model.apps.first)
+        model.showApplicationsStack = false
+        model.toolkit.showRunning = false
+        let panel = DockPanel(contentRect: CGRect(x: -20000, y: -20000, width: 600, height: 150),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        // A tracking menu belongs on the display with its Dock. The real Dock stays
+        // visible while AppKit changes focus for its menu.
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        let host = NSHostingView(rootView: DockView(model: model))
+        let harness = DockHarness(view: host, size: host.fittingSize, window: panel)
+        defer { harness.close() }
+        panel.center()
+        model.keyboard.begin()
+        panel.focusForKeyboard()
+        harness.spin()
+        XCTAssertTrue(panel.isKeyWindow)
+        var opened: [[String]] = []
+        var sendEscape = false
+        var sentEscape = false
+        var trackedMenu: NSMenu?
+        var dismissTimer: Timer?
+        var escapeTimeout: Timer?
+        var escapeTimedOut = false
+        let watch = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+            MainActor.assumeIsolated {
+                guard trackedMenu == nil, let menu = note.object as? NSMenu else { return }
+                trackedMenu = menu
+                opened.append(menu.items.map(\.title))
+                let dismiss = Timer(timeInterval: 0.08, repeats: false) { _ in
+                    MainActor.assumeIsolated {
+                        guard trackedMenu === menu else { return }
+                        if sendEscape {
+                            let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+                                characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+                            sentEscape = true
+                            NSApp.postEvent(escape, atStart: true)
+                        } else {
+                            menu.cancelTrackingWithoutAnimation()
+                        }
+                    }
+                }
+                dismissTimer = dismiss
+                RunLoop.main.add(dismiss, forMode: .common)
+                RunLoop.main.add(dismiss, forMode: .eventTracking)
+                if sendEscape {
+                    let timeout = Timer(timeInterval: 0.8, repeats: false) { _ in
+                        MainActor.assumeIsolated { escapeTimedOut = true; menu.cancelTrackingWithoutAnimation() }
+                    }
+                    escapeTimeout = timeout
+                    RunLoop.main.add(timeout, forMode: .eventTracking)
+                    RunLoop.main.add(timeout, forMode: .common)
+                }
+            }
+        }
+        // Native menus can also be cancelled by AppKit. A pending test Escape must
+        // never escape its tracking session and dismiss the underlying Dock.
+        let finished = NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { note in
+            MainActor.assumeIsolated {
+                guard let menu = note.object as? NSMenu, trackedMenu === menu else { return }
+                dismissTimer?.invalidate()
+                escapeTimeout?.invalidate()
+                trackedMenu = nil
+            }
+        }
+        defer {
+            dismissTimer?.invalidate()
+            escapeTimeout?.invalidate()
+            NotificationCenter.default.removeObserver(watch)
+            NotificationCenter.default.removeObserver(finished)
+        }
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        if #available(macOS 15.0, *) {
+            sendEscape = true
+            panel.contextMenuKeyDown(event)
+            escapeTimeout?.invalidate()
+            sendEscape = false
+            XCTAssertTrue(sentEscape, "Escape must be sent during the menu's own tracking session")
+            XCTAssertFalse(escapeTimedOut, "A real Escape event closes AppKit's tracking menu")
+            XCTAssertTrue(opened.last?.contains("Replace app…") == true, "The system shortcut or hardware Menu key opens the app menu")
+            XCTAssertTrue(model.keyboard.active, "Cancelling the system menu should keep the Dock selection; panel key=\(panel.isKeyWindow)")
+        }
+        let node = try XCTUnwrap(harness.node(app.name))
+        let showMenu = NSSelectorFromString("accessibilityPerformShowMenu")
+        XCTAssertTrue(node.responds(to: showMenu))
+        opened = []
+        _ = node.perform(showMenu)
+        harness.spin()
+        XCTAssertTrue(opened.last?.contains("Replace app…") == true, "The native Accessibility ShowMenu action should present the same app menu")
+        XCTAssertTrue(model.keyboard.active, "Cancelling Accessibility ShowMenu should keep the Dock selection; panel key=\(panel.isKeyWindow)")
+        opened = []
+        panel.systemProvidesMenuShortcut = false // Sonoma lacks AppKit’s system-wide menu-key routing.
+        panel.sendEvent(event)
+        XCTAssertTrue(opened.last?.contains("Replace app…") == true, "Control-Return opens the menu on the older event path")
+        XCTAssertEqual(model.keyboard.selection, "app:" + app.id, "Dismissing a shortcut menu preserves keyboard selection")
+        var visited = Set<String>()
+        while let id = model.keyboard.selection, id != "pet", visited.insert(id).inserted {
+            model.keyboard.move(1); harness.spin()
+        }
+        let pet = model.toolkit.pet
+        let petButton = try XCTUnwrap(harness.node("\(pet.displayName), \(pet.state.mood). Open companion care."))
+        XCTAssertTrue(petButton.responds(to: showMenu))
+        opened = []
+        _ = petButton.perform(showMenu)
+        harness.spin()
+        XCTAssertTrue(opened.last?.contains("Widget Settings…") == true, "The widget’s accessibility action should show its editing commands. Received \(opened)")
+        XCTAssertNil(model.companionWindow)
     }
 
     func testKeyboardHandlesAChangingLayoutWithoutOpeningAStaleTile() {

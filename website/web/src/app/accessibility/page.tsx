@@ -64,7 +64,10 @@ export default function AccessibilityPage() {
             Press Control-F8 (or Fn-Control-F8) to reach the Mac’s status menus. Use the arrow keys to
             reach DockGrove and choose <strong>Focus DockGrove</strong>. If you use more than one Dock,
             choose its name. Left and Right or Tab and Shift-Tab move between tiles, including across pages.
-            Return or Space opens the selection. Escape leaves the Dock. An auto-hidden Dock stays
+            Return or Space opens the selection. Control-Return opens an app or widget’s shortcut menu.
+            On macOS 15 and later, use your chosen contextual menu shortcut if you’ve changed it, or
+            use the Menu key on a supported keyboard. With VoiceOver, press VO-Shift-M on the tile.
+            Escape closes the menu. Press Escape again to leave the Dock. An auto-hidden Dock stays
             visible while you navigate.
           </li>
           <li>
@@ -141,10 +144,6 @@ export default function AccessibilityPage() {
           <li>
             <strong>VoiceOver.</strong> Some icon-only buttons rely on a tooltip instead of an
             explicit label. App tiles expose their running state to assistive technology.
-          </li>
-          <li>
-            <strong>Tile menus.</strong> App and widget shortcut menus open with a right-click or
-            Control-click. Keyboard access to the full set of shortcut-menu actions still needs testing.
           </li>
           <li>
             <strong>Window snapping.</strong> Snapping to screen edges needs a pointer drag. Use the
