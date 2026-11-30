@@ -130,7 +130,7 @@ struct SettingsView<Store: PurchaseStore>: View {
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 11)
                             .background(section == item ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 10))
-                            .foregroundStyle(section == item ? Color.accentColor : .primary)
+                            .foregroundStyle(.primary)
                     }.buttonStyle(.plain).accessibilityAddTraits(section == item ? .isSelected : [])
                 }
             }
