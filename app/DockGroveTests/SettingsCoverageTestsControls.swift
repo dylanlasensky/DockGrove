@@ -121,32 +121,64 @@ import AppKit
         XCTAssertLessThan(model.widthFraction, 0.45)
     }
 
-    func testAppearanceEveryControl() {
+    func testAppearanceEveryControl() throws {
         let model = makeSettingsModel(self)
         model.isAdditionalDock = true
-        let harness = SettingsHarness(StudioAppearance(model: model).padding(), width: 900, height: 4200)
+        model.theme = "System"
+        var visibilityChanges = 0
+        model.visibilityAction = { visibilityChanges += 1 }
+        let harness = SettingsHarness(StudioAppearance(model: model).padding(), width: 800, height: 850)
         defer { harness.close() }
-        let wells = { harness.views(NSColorWell.self).map { $0.convert($0.bounds, to: nil) } }
-        // Color wells open the shared color panel; set them directly instead.
-        harness.clickAll { frame in !wells().contains { $0.intersects(frame) } }
-        XCTAssertTrue(["Automatic", "Glass", "Graphite", "Pearl"].contains(model.theme))
-        // Filtering color groups shifts later controls, so click the toggles again. A toggle's
-        // frame is its whole labelled row: wide and short (16 pt here, taller on older SDKs).
-        // Clicking the Dock length slider or Fit length re-lays the panel, so stop at the first click that
-        // flips Rich widget cards instead of sweeping past it (a second pass could flip it back).
-        let rich = model.toolkit.richWidgets
-        var index = 0
-        while model.toolkit.richWidgets == rich {
-            harness.settle(0.1) // control frames only move after the hosting view redraws
-            let frames = harness.controls().filter { $0.height <= 22 && $0.width >= 100 }
-            guard index < frames.count else { break }
-            harness.click(frames[index]); index += 1
-        }
-        XCTAssertNotEqual(model.toolkit.richWidgets, rich, "one of the switches is Rich widget cards")
-        harness.select(2, in: harness.segments().last!)
+        let panes = try XCTUnwrap(harness.segments().first)
+        XCTAssertEqual((0..<panes.segmentCount).map { panes.label(forSegment: $0) ?? "" }, ["Theme & Color", "Size & Position", "Widgets"])
+        XCTAssertEqual(panes.selectedSegment, 0)
+        harness.press("Graphite")
+        XCTAssertEqual(model.theme, "Graphite")
+        XCTAssertFalse(harness.views(NSColorWell.self).isEmpty)
+        XCTAssertTrue(harness.textFields().isEmpty)
+
+        harness.select(1, in: panes)
+        XCTAssertTrue(harness.views(NSColorWell.self).isEmpty)
+        let name = try XCTUnwrap(harness.textFields().first { $0.placeholderString == "Dock name" })
+        harness.type("Side Dock", into: name)
+        XCTAssertEqual(model.dockName, "Side Dock")
+        harness.press("Compact toolbar size")
+        XCTAssertEqual(model.iconSize, 40)
+        let edge = try XCTUnwrap(harness.segments().first { $0.label(forSegment: 0) == "Bottom" })
+        harness.select(2, in: edge)
         XCTAssertEqual(model.toolkit.edge, "Floating")
-        harness.select(0, in: harness.segments().last!)
+        let elevation = model.elevation
+        harness.press("Increase vertical position")
+        XCTAssertGreaterThan(model.elevation, elevation)
+        harness.select(0, in: edge)
         XCTAssertEqual(model.toolkit.edge, "Bottom")
+        harness.press("Automatically hide and show the Dock")
+        XCTAssertTrue(model.toolkit.autoHide)
+        XCTAssertEqual(visibilityChanges, 1)
+
+        harness.select(2, in: panes)
+        let rich = model.toolkit.richWidgets
+        let albumColors = model.albumColors
+        harness.press("Rich widget cards")
+        harness.press("Use album colors in music widgets")
+        XCTAssertNotEqual(model.toolkit.richWidgets, rich)
+        XCTAssertNotEqual(model.albumColors, albumColors)
+        harness.select(0, in: panes)
+        XCTAssertFalse(harness.views(NSColorWell.self).isEmpty)
+        XCTAssertEqual(model.theme, "Graphite", "switching tasks preserves the chosen theme")
+    }
+
+    func testPrimaryAppearanceNotchPane() throws {
+        let model = makeSettingsModel(self)
+        let harness = SettingsHarness(StudioAppearance(model: model).padding(), width: 800, height: 850)
+        defer { harness.close() }
+        let panes = try XCTUnwrap(harness.segments().first)
+        XCTAssertEqual(panes.label(forSegment: panes.segmentCount - 1), "Notch")
+        harness.select(3, in: panes)
+        harness.press("Wide")
+        XCTAssertEqual(model.notchWidth, 1000)
+        harness.select(0, in: panes)
+        XCTAssertFalse(harness.views(NSColorWell.self).isEmpty)
     }
 
     func testWidgetShapesSelectAWidgetAndShape() {
@@ -248,6 +280,26 @@ import AppKit
         XCTAssertEqual(entries.count, kinds.count + 4)
     }
 
+    func testArrangeSelectedTileAcrossPagesWithoutDragging() {
+        let model = makeSettingsModel(self)
+        model.toolkit.enabled = ["focus", "notes", "tasks"]
+        model.fitToolbarToContent = false
+        model.widthFraction = 0.35
+        let harness = SettingsHarness(DockStudioPreview(model: model), width: 700, height: 300)
+        defer { harness.close() }
+        harness.press("Focus, Dock preview tile")
+        harness.press("Move later")
+        XCTAssertEqual(model.studioEntries.map(\.id), ["notes", "focus", "tasks"])
+        // Following selection to page two keeps the moved tile available.
+        harness.press("Focus, Dock preview tile")
+        harness.press("Move earlier")
+        XCTAssertEqual(model.studioEntries.map(\.id), ["focus", "notes", "tasks"])
+        harness.press("Remove Focus from Dock")
+        XCTAssertEqual(model.studioEntries.map(\.id), ["notes", "tasks"])
+        harness.press("Undo layout")
+        XCTAssertEqual(model.studioEntries.map(\.id), ["focus", "notes", "tasks"])
+    }
+
     func testDockPreviewPagesUndoMenusAndDrops() throws {
         let model = makeSettingsModel(self)
         let app = try tempApp("Alpha")
@@ -287,7 +339,7 @@ import AppKit
         XCTAssertTrue(model.placeStudioItem(widget(.notes)))
         XCTAssertTrue(model.placeStudioItem(widget(.weather)))
 
-        let tile = StudioDraggableTile(entry: .tool(.notes), nextID: "weather", model: model)
+        let tile = StudioDraggableTile(entry: .tool(.notes), nextID: "weather", model: model, selectedID: .constant(nil))
         XCTAssertFalse(tile.drop([], at: 0))
         XCTAssertTrue(tile.drop([widget(.focus)], at: 0))
         XCTAssertEqual(model.studioEntries.map(\.id).firstIndex(of: "focus"), model.studioEntries.map(\.id).firstIndex(of: "notes").map { $0 - 1 })

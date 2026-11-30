@@ -2,9 +2,9 @@ import SwiftUI
 import AppKit
 
 enum StudioSection: String, CaseIterable {
-    case library = "Library", appearance = "Appearance", behavior = "Behavior", connections = "Connections", purchases = "Purchases"
+    case library = "Library", appearance = "Appearance", layouts = "Saved layouts", behavior = "Behavior", connections = "Connections", purchases = "Purchases"
     var icon: String {
-        switch self { case .library: return "square.grid.2x2"; case .appearance: return "paintpalette"; case .behavior: return "slider.horizontal.3"; case .connections: return "person.crop.circle.badge.checkmark"; case .purchases: return "sparkles" }
+        switch self { case .library: return "square.grid.2x2"; case .appearance: return "paintpalette"; case .layouts: return "rectangle.3.group"; case .behavior: return "slider.horizontal.3"; case .connections: return "person.crop.circle.badge.checkmark"; case .purchases: return "sparkles" }
     }
     func title(storeKit: Bool) -> String {
         self == .purchases && !storeKit ? "Access" : rawValue
@@ -13,7 +13,8 @@ enum StudioSection: String, CaseIterable {
         switch self {
         case .library: return "Add, remove, and arrange apps and widgets."
         case .appearance: return "Adjust the size, color, and position of your Dock."
-        case .behavior: return "Set visibility, window controls, and saved layouts."
+        case .layouts: return "Save this Dock or switch to an earlier arrangement."
+        case .behavior: return "Set visibility, displays, and window controls."
         case .connections: return "Manage the accounts and apps your widgets use."
         case .purchases: return "Manage access on this Mac."
         }
@@ -31,14 +32,19 @@ struct SettingsView<Store: PurchaseStore>: View {
     @ObservedObject private var purchases: Store
     @Environment(\.studioAccess) private var access
     @State private var section: StudioSection = .library
-    @State private var showLayoutEditor = true
+    @State private var showLayoutEditor = false
     @State private var showQuickStart: Bool
+    @State private var navigationID = UUID()
+    @State private var findingSetting = false
+    @State private var appearancePane = StudioAppearance.Pane.theme
+    @State private var libraryTab = StudioLibraryTab.widgets
+    @State private var widgetSearch = ""
+    @State private var behaviorAnchor: BehaviorAnchor?
     private let terminate: (Any?) -> Void
     init(model: DockModel, section: StudioSection, purchases: Store, terminate: @escaping (Any?) -> Void, showQuickStart: Bool = false) {
         self.model = model
         self.purchases = purchases
         _section = State(initialValue: section)
-        _showLayoutEditor = State(initialValue: section == .library)
         _showQuickStart = State(initialValue: showQuickStart)
         self.terminate = terminate
     }
@@ -49,40 +55,53 @@ struct SettingsView<Store: PurchaseStore>: View {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(section == .library ? "Build your Dock" : section.title(storeKit: access.purchasesEnabled)).font(.system(size: 27, weight: .bold, design: .rounded))
-                        Text(section.subtitle).font(.callout).foregroundStyle(.secondary)
+                        Text(findingSetting ? "Find a setting" : section == .library ? "Build your Dock" : section.title(storeKit: access.purchasesEnabled)).font(.system(size: 27, weight: .bold, design: .rounded))
+                        Text(findingSetting ? "Search by what you want to change." : section.subtitle).font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Done") { model.closeSettingsAction?() }.keyboardShortcut(.cancelAction)
+                    Button(findingSetting ? "Back" : "Done") {
+                        if findingSetting { findingSetting = false } else { model.closeSettingsAction?() }
+                    }.keyboardShortcut(.cancelAction)
                 }
-                ScrollView {
+                settingsPane
+                    .opacity(findingSetting ? 0 : 1)
+                    .disabled(findingSetting)
+                    .accessibilityHidden(findingSetting)
+                    .overlay(alignment: .topLeading) {
+                        if findingSetting {
+                            StudioSettingsSearch(model: model, choose: goToSetting, searchWidgets: { query in
+                                navigate(to: .library)
+                                widgetSearch = query
+                            })
+                        }
+                    }
+            }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(minWidth: 960, idealWidth: 1080, minHeight: 690, idealHeight: 780)
+        .background(Color(nsColor: .windowBackgroundColor)).preferredColorScheme(model.scheme)
+        .toggleStyle(.switch)
+        .onReceive(model.studioSectionRequests) { navigate(to: $0) }
+        .onReceive(model.$codexConnectionSelected) { if $0 { findingSetting = false; section = .connections } }
+        .onReceive(model.$connectionSettingsKind) { kind in if kind != nil { findingSetting = false; section = .connections } }
+    }
+
+    private var settingsPane: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                if showQuickStart && access.canUseFeatures(model) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("Set up your Dock").font(.headline)
-                            Spacer()
-                            Button("Skip guide") { showQuickStart = false }.controlSize(.small)
-                        }
-                        Text("Choose your apps and widgets in Library. In Behavior, you can keep Apple’s Dock alongside DockGrove or switch to DockGrove as your main Dock.")
-                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        Text("Open the cube at the end of your Dock to find a window. Window controls use Accessibility access, which you can enable when you first use them.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        HStack {
-                            Button("Choose apps and widgets") { section = .library; showQuickStart = false }
-                            Button("Review Dock behavior") { section = .behavior; showQuickStart = false }
-                        }
-                    }.padding(16).background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
-                }
-                if access.canUseFeatures(model) && section != .purchases && section != .connections {
-                    DisclosureGroup("Dock layout editor", isExpanded: $showLayoutEditor) {
-                        DockStudioPreview(model: model)
+                    if section == .library && showQuickStart && access.canUseFeatures(model) {
+                        DockQuickStart(model: model, kit: model.toolkit, dismiss: { showQuickStart = false },
+                                       chooseApps: { navigate(to: .library, library: .apps) })
                     }
-                    if showLayoutEditor {
-                        Text("Changes save automatically. Page sizes follow the width of the editor and your Dock.")
-                            .font(.caption).foregroundStyle(.secondary)
+                    if access.canUseFeatures(model) && (section == .library || section == .appearance) {
+                        DisclosureGroup("Arrange items on your Dock", isExpanded: $showLayoutEditor) {
+                            DockStudioPreview(model: model)
+                        }
+                        if showLayoutEditor {
+                            Text("Changes save automatically. Page sizes follow the width of the editor and your Dock.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
-                }
                     Group {
                         if !access.canUseFeatures(model) && section != .purchases {
                             ContentUnavailableView {
@@ -90,28 +109,47 @@ struct SettingsView<Store: PurchaseStore>: View {
                             } description: {
                                 Text("Activate DockGrove on this Mac to customize your Dock.")
                             } actions: {
-                                Button("Open license settings") { section = .purchases }
+                                Button("Open license settings") { navigate(to: .purchases) }
                             }
                         } else {
                             sectionContent
                         }
                     }.frame(maxWidth: .infinity, alignment: .topLeading).padding(.bottom, 16)
                 }
-                }.scrollIndicators(.visible)
-            }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .frame(minWidth: 960, idealWidth: 1080, minHeight: 690, idealHeight: 780)
-        .background(Color(nsColor: .windowBackgroundColor)).preferredColorScheme(model.scheme)
-        .toggleStyle(.switch)
-        .onChange(of: section) { _, value in showLayoutEditor = value == .library }
-        .onReceive(model.$codexConnectionSelected) { if $0 { section = .connections } }
-        .onReceive(model.$connectionSettingsKind) { kind in if kind != nil { section = .connections } }
+            }.scrollIndicators(.visible)
+                .task {
+                    if let behaviorAnchor, section == .behavior {
+                        await Task.yield()
+                        scroll.scrollTo(behaviorAnchor, anchor: .top)
+                    }
+                }
+        }.id(navigationID)
+    }
+
+    private func navigate(to destination: StudioSection, library: StudioLibraryTab = .widgets) {
+        findingSetting = false
+        showQuickStart = false
+        showLayoutEditor = false
+        libraryTab = library
+        widgetSearch = ""
+        appearancePane = .theme
+        behaviorAnchor = nil
+        section = destination
+        navigationID = UUID()
+    }
+
+    private func goToSetting(_ task: StudioSettingsTask) {
+        navigate(to: task.section, library: task.library)
+        appearancePane = task.appearance
+        showLayoutEditor = task.arrange
+        behaviorAnchor = task.anchor
     }
 
     @ViewBuilder private var sectionContent: some View {
         switch section {
-        case .library: StudioLibrary(model: model, openPurchases: { section = .purchases })
-        case .appearance: StudioAppearance(model: model)
+        case .library: StudioLibrary(model: model, initialTab: libraryTab, initialWidgetQuery: widgetSearch, openPurchases: { section = .purchases })
+        case .appearance: StudioAppearance(model: model, pane: appearancePane)
+        case .layouts: StudioSavedLayouts(model: model, kit: model.toolkit)
         case .behavior: StudioBehavior(model: model)
         case .connections: StudioConnections(model: model)
         case .purchases:
@@ -124,14 +162,20 @@ struct SettingsView<Store: PurchaseStore>: View {
         VStack(alignment: .leading, spacing: 28) {
             HStack(spacing: 9) { BrandIcon().frame(width: 32, height: 32); Text("DockGrove").font(.system(size: 17, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.9) }
             VStack(alignment: .leading, spacing: 6) {
+                Button { findingSetting = true } label: {
+                    Label("Find a setting", systemImage: "magnifyingglass")
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(9)
+                }.buttonStyle(.plain)
+                    .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
+                    .keyboardShortcut("k", modifiers: .command).help("Find a setting (⌘K)")
                 ForEach(StudioSection.allCases, id: \.self) { item in
-                    Button { section = item } label: {
+                    Button { navigate(to: item) } label: {
                         Label(item.title(storeKit: access.purchasesEnabled), systemImage: item.icon).font(.system(size: 13, weight: section == item ? .semibold : .regular))
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 11)
-                            .background(section == item ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 10))
+                            .background(section == item && !findingSetting ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 10))
                             .foregroundStyle(.primary)
-                    }.buttonStyle(.plain).accessibilityAddTraits(section == item ? .isSelected : [])
+                    }.buttonStyle(.plain).accessibilityAddTraits(section == item && !findingSetting ? .isSelected : [])
                 }
             }
             Spacer()
@@ -140,7 +184,7 @@ struct SettingsView<Store: PurchaseStore>: View {
                     Label(purchases.tier.title, systemImage: purchases.tier == .free ? "leaf" : "checkmark.seal.fill").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 }
                 if !model.isAdditionalDock { Button("Manage docks…") { model.manageDocksAction?() }.buttonStyle(.link) }
-                if access.canUseFeatures(model) { Button("Quick start guide") { showQuickStart = true }.buttonStyle(.link) }
+                if access.canUseFeatures(model) { Button("Quick start guide") { navigate(to: .library); showQuickStart = true }.buttonStyle(.link) }
                 Button("Restore Apple Dock…") { model.restoreAppleDockAction?() }.buttonStyle(.link)
                 Button("Quit DockGrove") { terminate(nil) }.buttonStyle(.link)
             }
@@ -149,32 +193,226 @@ struct SettingsView<Store: PurchaseStore>: View {
     }
 }
 
+enum BehaviorAnchor { case display, snapping }
+
+struct StudioSettingsTask: Identifiable {
+    let title: String
+    let section: StudioSection
+    let keywords: String
+    var library: StudioLibraryTab = .widgets
+    var appearance: StudioAppearance.Pane = .theme
+    var arrange = false
+    var anchor: BehaviorAnchor?
+    var primaryOnly = false
+    var id: String { title }
+
+    static let all = [
+        Self(title: "Size & position", section: .appearance, keywords: "resize dock height width length fit icon size edge floating alignment position", appearance: .position),
+        Self(title: "Theme & color", section: .appearance, keywords: "light dark mode appearance automatic accent colours colors glass graphite pearl palette"),
+        Self(title: "Choose apps", section: .library, keywords: "add pin unpin remove installed applications bulk favorites favourites manage", library: .apps),
+        Self(title: "Arrange Dock items", section: .library, keywords: "reorder move rearrange drag remove tile order undo layout", arrange: true),
+        Self(title: "Saved layouts", section: .layouts, keywords: "save switch restore undo import export backup layout profiles"),
+        Self(title: "Widget shapes", section: .appearance, keywords: "square round circle pill rich cards album art colors style", appearance: .widgets),
+        Self(title: "Notch", section: .appearance, keywords: "shelf camera top of screen hover tray", appearance: .notch, primaryOnly: true),
+        Self(title: "Dock visibility", section: .behavior, keywords: "show hide apple dock replace restore clock date applications stack"),
+        Self(title: "Display & login", section: .behavior, keywords: "which screen monitor launch at startup login log in auto hide overlap running apps", anchor: .display),
+        Self(title: "Window snapping", section: .behavior, keywords: "snap windows resize tile halves quarters option key", anchor: .snapping, primaryOnly: true),
+        Self(title: "Widget accounts", section: .connections, keywords: "sign in connect accounts permissions calendar reminders spotify music codex chatgpt openai google claude gemini cursor api"),
+        Self(title: "License & access", section: .purchases, keywords: "activate activation purchase paid purchases restore upgrade unlock license licence")
+    ]
+
+    static func matches(_ query: String, primary: Bool, activated: Bool) -> [Self] {
+        let words = AppSearchIndex.fold(query).split { !$0.isLetter && !$0.isNumber }
+        let filler: Set<Substring> = ["a", "an", "change", "do", "dock", "dockgrove", "how", "i", "in", "my", "of", "on", "set", "the", "to", "turn"]
+        let terms = words.filter { !filler.contains($0) }
+        return all.filter { task in
+            guard (primary || !task.primaryOnly) && (activated || task.section == .purchases) else { return false }
+            let text = AppSearchIndex.fold(task.title + " " + task.section.rawValue + " " + task.keywords)
+            return terms.allSatisfy { text.contains($0) }
+        }
+    }
+}
+
+private struct StudioSettingsSearch: View {
+    @ObservedObject var model: DockModel
+    let choose: (StudioSettingsTask) -> Void
+    let searchWidgets: (String) -> Void
+    @Environment(\.studioAccess) private var access
+    @State private var query = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let activated = access.canUseFeatures(model)
+        let matches = StudioSettingsTask.matches(query, primary: !model.isAdditionalDock, activated: activated)
+        let offersLibrary = activated && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !StudioLibraryWidget.search(query, category: "All").isEmpty
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("Search settings", text: $query).textFieldStyle(.plain).focused($focused)
+                    .onSubmit {
+                        if let first = matches.first { choose(first) }
+                        else if offersLibrary { searchWidgets(query) }
+                    }
+                if !query.isEmpty {
+                    Button { query = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).accessibilityLabel("Clear settings search")
+                }
+            }.padding(10).background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(matches) { task in
+                        Button { choose(task) } label: {
+                            HStack {
+                                Label(task.title, systemImage: task.section.icon)
+                                Spacer()
+                                Text(task.section.title(storeKit: access.purchasesEnabled)).font(.caption).foregroundStyle(.secondary)
+                            }.padding(10).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityLabel(task.title)
+                    }
+                    if offersLibrary {
+                        Button("Search widgets for “\(query)”") { searchWidgets(query) }
+                            .buttonStyle(.link).padding(10)
+                    } else if matches.isEmpty {
+                        ContentUnavailableView.search(text: query)
+                    }
+                }
+            }
+        }.onAppear { focused = true }
+    }
+}
+
+private struct DockQuickStart: View {
+    @ObservedObject var model: DockModel
+    @ObservedObject var kit: Toolkit
+    @Environment(\.studioAccess) private var access
+    let dismiss: () -> Void
+    let chooseApps: () -> Void
+    @State private var added: [ToolKind] = []
+    @State private var additionID: UUID?
+
+    var body: some View {
+        let availableSets = DockStarterSet.allCases.filter { set in
+            set.widgets.allSatisfy { access.canAccess(model, $0) }
+        }
+        let hasMissingWidgets = availableSets.contains { set in
+            set.widgets.contains { !kit.enabled.contains($0.rawValue) }
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Start with a few widgets").font(.headline)
+                Spacer()
+                Button("Skip guide", action: dismiss).buttonStyle(.link)
+            }
+            Text(hasMissingWidgets ? "Pick a set to add its missing widgets, or choose items individually below." : "Your starter widgets are already on the Dock. Choose apps or browse below to make it yours.")
+                .font(.callout).foregroundStyle(.secondary)
+            HStack(alignment: .top, spacing: 8) {
+                ForEach(availableSets, id: \.self) { set in
+                    let complete = set.widgets.allSatisfy { kit.enabled.contains($0.rawValue) }
+                    Button {
+                        added = model.addStarterSet(set)
+                        additionID = model.studioHistory.last?.id
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Label(complete ? set.rawValue + " · Added" : set.rawValue, systemImage: complete ? "checkmark" : "plus").font(.callout.weight(.semibold))
+                            Text(set.widgets.map(\.title).joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3)
+                    }.disabled(complete)
+                    .accessibilityLabel(complete ? set.rawValue + " widgets already added" : "Add " + set.rawValue + " widgets")
+                    .accessibilityValue(complete ? "On your Dock" : set.widgets.map(\.title).joined(separator: ", "))
+                }
+            }
+            if !added.isEmpty && additionID == model.studioHistory.last?.id {
+                HStack {
+                    Text("Added " + added.map(\.title).joined(separator: ", ")).font(.caption)
+                    Button("Undo") { model.undoStudioLayout(); added = [] }.buttonStyle(.link)
+                }
+            }
+            HStack(spacing: 16) {
+                Button("Choose apps…", action: chooseApps)
+                Button("Browse widgets", action: dismiss)
+            }.controlSize(.small)
+        }.padding(14).background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+enum StudioLibraryTab: String {
+    case widgets = "Widgets", apps = "Apps"
+}
+
 private struct StudioLibrary: View {
     @ObservedObject var model: DockModel
     @ObservedObject var kit: Toolkit
     let openPurchases: () -> Void
-    @State private var library = "Widgets"
+    @Environment(\.studioAccess) private var access
+    @FocusState private var searchFocused: Bool
+    @State private var library: StudioLibraryTab
+    @State private var appNotice: String?
     @State private var widgetQuery = ""
     @State private var appQuery = ""
     @State private var category = "All"
-    init(model: DockModel, openPurchases: @escaping () -> Void) {
+    @State private var dockWidgetsOnly = false
+    @State private var dockAppsOnly = false
+
+    init(model: DockModel, initialTab: StudioLibraryTab, initialWidgetQuery: String = "", openPurchases: @escaping () -> Void) {
         self.model = model; kit = model.toolkit; self.openPurchases = openPurchases
+        _library = State(initialValue: initialTab)
+        _widgetQuery = State(initialValue: initialWidgetQuery)
     }
-    private var widgets: [ToolKind] {
-        ToolKind.allCases.filter { (category == "All" || $0.studioCategory == category) && (widgetQuery.isEmpty || $0.title.localizedCaseInsensitiveContains(widgetQuery)) }
+
+    private func browseWidgets() {
+        library = .widgets
+        widgetQuery = ""
+        category = "All"
+        dockWidgetsOnly = false
     }
+
+    private var widgets: [StudioLibraryWidget] {
+        StudioLibraryWidget.gallery(query: widgetQuery, category: category, dockOnly: dockWidgetsOnly, model: model, access: access)
+    }
+
     private var apps: [DockApp] {
-        kit.appIndex.search(appQuery)
+        let matches = kit.appIndex.search(appQuery, includingPins: model.apps, availableOnly: false)
+        guard dockAppsOnly else { return matches }
+        let pins = Set(model.apps.map(\.id))
+        return matches.filter { pins.contains($0.id) }
     }
+
+    private func browseApp() {
+        guard let app = model.pickApplicationFile() else { return }
+        appNotice = model.chooseApp(app, replacing: nil) ? "Added " + app.name + " to your Dock." : model.systemError
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 16) {
-                Picker("Library", selection: $library) { Text("Widgets").tag("Widgets"); Text("Apps").tag("Apps") }.pickerStyle(.segmented).labelsHidden().frame(width: 190)
-                HStack { Image(systemName: "magnifyingglass").foregroundStyle(.secondary); TextField(library == "Widgets" ? "Find a widget" : "Find an app", text: library == "Widgets" ? $widgetQuery : $appQuery).textFieldStyle(.plain) }
-                    .padding(9).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
-                if library == "Apps" { Button { kit.scanApplications(force: true) } label: { Image(systemName: "arrow.clockwise") }.disabled(kit.scanningApps).help("Refresh installed apps").accessibilityLabel("Refresh installed apps") }
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Picker("Library", selection: $library) { Text("Widgets").tag(StudioLibraryTab.widgets); Text("Apps").tag(StudioLibraryTab.apps) }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 155)
+                let query = library == .widgets ? $widgetQuery : $appQuery
+                HStack {
+                    Button { searchFocused = true } label: { Image(systemName: "magnifyingglass") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .keyboardShortcut("f", modifiers: .command)
+                        .accessibilityLabel("Focus Library search").help("Search the Library (⌘F)")
+                    TextField(library == .widgets ? "Search widgets or tasks" : "Find an app", text: query)
+                        .textFieldStyle(.plain).focused($searchFocused)
+                    if !query.wrappedValue.isEmpty {
+                        Button { query.wrappedValue = ""; searchFocused = true } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                            .accessibilityLabel("Clear search").help("Clear search")
+                    }
+                }.padding(8).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                Toggle("In my Dock", isOn: library == .widgets ? $dockWidgetsOnly : $dockAppsOnly)
+                    .toggleStyle(.button).controlSize(.small)
+                    .help("Show only items already in this Dock")
+                if library == .apps {
+                    Button("Browse…", action: browseApp).accessibilityLabel("Browse for an app").help("Choose an application from any folder or mounted drive")
+                    Button { kit.scanApplications(force: true) } label: { Image(systemName: "arrow.clockwise") }
+                        .disabled(kit.scanningApps).help("Refresh installed apps").accessibilityLabel("Refresh installed apps")
+                }
             }
-            if library == "Widgets" {
+            if library == .widgets {
                 ScrollView(.horizontal) {
                     HStack(spacing: 7) {
                         ForEach(["All", "Everyday", "Productivity", "Media", "Developer", "Companions"], id: \.self) { value in
@@ -182,22 +420,44 @@ private struct StudioLibrary: View {
                                 Text(value).font(.system(size: 11, weight: .medium)).padding(.horizontal, 11).padding(.vertical, 7)
                                     .background(category == value ? Color.primary.opacity(0.11) : .clear, in: Capsule())
                             }.buttonStyle(.plain).accessibilityAddTraits(category == value ? .isSelected : [])
+                                .accessibilityIdentifier("library.category." + value)
                         }
                     }
                 }.scrollIndicators(.hidden)
-                if widgets.isEmpty { ContentUnavailableView.search(text: widgetQuery) }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 205), spacing: 14)], spacing: 14) {
-                    ForEach(widgets) { kind in
-                        StudioWidgetCard(kind: kind, model: model, openPurchases: openPurchases)
+                let matches = widgets
+                if matches.isEmpty {
+                    ContentUnavailableView {
+                        Label(widgetQuery.isEmpty ? "No widgets in this view" : "No widgets found", systemImage: "square.grid.2x2")
+                    } description: {
+                        Text(dockWidgetsOnly ? "Browse all widgets to find something to add." : "Try a task like “timer” or “play music”, or browse the full library.")
+                    } actions: { Button("Browse all widgets", action: browseWidgets) }
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 205), spacing: 12)], spacing: 12) {
+                        ForEach(matches) { widget in
+                            StudioWidgetCard(widget: widget, model: model, openPurchases: openPurchases)
+                        }
                     }
                 }
             } else {
                 if kit.scanningApps { ProgressView("Finding your apps…").controlSize(.small) }
-                if !kit.scanningApps && apps.isEmpty { ContentUnavailableView.search(text: appQuery) }
+                if let appNotice { Text(appNotice).font(.caption).foregroundStyle(.secondary) }
+                let matches = apps
+                if !kit.scanningApps && matches.isEmpty {
+                    ContentUnavailableView {
+                        Label(appQuery.isEmpty ? "No apps in this view" : "No apps found", systemImage: "square.grid.2x2")
+                    } description: {
+                        Text(dockAppsOnly ? "Browse installed apps to choose one for your Dock." : "Try another app name or refresh your installed apps.")
+                    } actions: {
+                        if dockAppsOnly || !appQuery.isEmpty {
+                            Button("Browse all apps") { appQuery = ""; dockAppsOnly = false }
+                        }
+                    }
+                }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 12)], spacing: 12) {
-                    ForEach(apps) { app in
+                    ForEach(matches) { app in
                         let pinned = model.apps.contains(app)
                         let toggle = {
+                            appNotice = nil
                             let item = DockStudioItem(kind: .app, value: app.id)
                             if pinned { _ = model.removeStudioItem(item) } else { _ = model.placeStudioItem(item) }
                         }
@@ -218,85 +478,200 @@ private struct StudioLibrary: View {
                     }
                 }
             }
-        }.onChange(of: library) { _, value in if value == "Apps" { kit.scanApplications() } }
+        }.onChange(of: library, initial: true) { _, value in
+            appNotice = nil
+            if value == .apps { kit.scanApplications() }
+        }
+            .onChange(of: appQuery) { appNotice = nil }
+            .onReceive(model.studioSectionRequests) { if $0 == .library { browseWidgets() } }
     }
 }
 
-private struct StudioWidgetCard: View {
-    let kind: ToolKind
+struct StudioWidgetCard: View {
+    let widget: StudioLibraryWidget
     @ObservedObject var model: DockModel
     let openPurchases: () -> Void
     @Environment(\.studioAccess) private var access
-    private var enabled: Bool { model.toolkit.enabled.contains(kind.rawValue) && access.canAccess(model, kind) }
+    private var available: Bool { widget.available(in: model, access: access) }
+    private var pinned: Bool { available && widget.pinned(in: model) }
+    private var item: DockStudioItem { model.studioItem(widget.entry)! }
+
     private func activate() {
-        guard access.canAccess(model, kind) else { openPurchases(); return }
-        let item = model.studioItem(.tool(kind))!
-        if enabled { _ = model.removeStudioItem(item) } else { _ = model.placeStudioItem(item) }
+        guard available else { openPurchases(); return }
+        if pinned { _ = model.removeStudioItem(item) } else { _ = model.placeStudioItem(item) }
     }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 12) {
-                Group {
-                    if model.toolkit.shape(for: kind) == .rounded { WidgetShowcase(kind: kind) }
-                    else {
-                        ShapedWidgetFace(kind: kind, style: model.toolkit.shape(for: kind), caption: kind == .focus ? "25:00" : kind == .weather ? "72°" : kind.title, accent: model.color)
-                            .frame(width: CGFloat(model.toolkit.shape(for: kind).width(height: 72) ?? 174))
-                            .frame(maxWidth: .infinity)
-                    }
-                }.frame(height: 72).allowsHitTesting(false)
-                Text(kind.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                Text(enabled ? "In your Dock" : access.canAccess(model, kind) ? "Drag to add" : kind.requiredAccess.title)
-                    .font(.system(size: 10)).foregroundStyle(.secondary)
-            }.overlay {
-                if access.canAccess(model, kind) {
-                    NativeStudioDragSource(item: model.studioItem(.tool(kind))!, clicked: {})
-                }
+
+    @ViewBuilder private var setupButton: some View {
+        if pinned {
+            switch widget.entry {
+            case .usage:
+                setupLink(action: model.openCodexConnection)
+            case .tool(let kind) where kind.hasConnectionSettings:
+                setupLink { model.openConnectionSettings(kind) }
+            default:
+                EmptyView()
             }
-            Button(enabled ? "Remove from Dock" : access.canAccess(model, kind) ? "Add to Dock" : "View access options", action: activate)
-                .controlSize(.small)
-                .accessibilityLabel(kind.title + (enabled ? ", remove from Dock" : access.canAccess(model, kind) ? ", add to Dock" : ", view access options"))
+        }
+    }
+
+    private func setupLink(action: @escaping () -> Void) -> some View {
+        Button("Set up…", action: action)
+            .buttonStyle(.link)
+            .accessibilityLabel("Set up " + widget.entry.title)
+    }
+
+    @ViewBuilder private var preview: some View {
+        if case .tool(let kind) = widget.entry {
+            let shape = model.toolkit.shape(for: kind)
+            if let width = shape.width(height: 72) {
+                ShapedWidgetFace(kind: kind, style: shape, caption: kind == .focus ? "25:00" : kind == .weather ? "72°" : kind.title, accent: model.color)
+                    .frame(width: width).frame(maxWidth: .infinity)
+            } else { WidgetShowcase(kind: kind) }
+        } else { StudioEntryPreview(entry: widget.entry, model: model, usesDockSize: false) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+                preview.frame(height: 72).allowsHitTesting(false).accessibilityHidden(true)
+                HStack {
+                    Text(widget.entry.title).font(.callout.weight(.semibold)).lineLimit(1)
+                    Spacer(minLength: 2)
+                    if pinned { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor).accessibilityLabel("In your Dock") }
+                }
+                Text(widget.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
+            }.overlay {
+                if available { NativeStudioDragSource(item: item, clicked: {}) }
+            }
+            HStack(spacing: 8) {
+                Button(pinned ? "Remove from Dock" : available ? "Add to Dock" : "View access options", action: activate)
+                    .accessibilityLabel(widget.entry.title + (pinned ? ", remove from Dock" : available ? ", add to Dock" : ", view access options"))
+                setupButton
+            }.controlSize(.small)
+            if pinned, case .tool(.music) = widget.entry {
+                HStack(spacing: 8) {
+                    Text("Set up").foregroundStyle(.secondary)
+                    ForEach([ToolKind.spotify, .appleMusic]) { player in
+                        Button(player.title) { model.openConnectionSettings(player) }
+                            .buttonStyle(.link).accessibilityLabel("Set up " + player.title)
+                    }
+                }.font(.caption)
+            }
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 17))
-            .overlay(RoundedRectangle(cornerRadius: 17).stroke(enabled ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.08), lineWidth: 1))
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 15))
+            .overlay(RoundedRectangle(cornerRadius: 15).stroke(pinned ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.08)))
+    }
+}
+
+private enum StudioFinish: String, CaseIterable {
+    case automatic = "Automatic", glass = "Glass", graphite = "Graphite", pearl = "Pearl"
+
+    var detail: String {
+        switch self {
+        case .automatic: return "Follows your Mac"
+        case .glass: return "Dark glass"
+        case .graphite: return "Solid dark"
+        case .pearl: return "Light glass"
+        }
+    }
+
+    var stops: [Gradient.Stop] {
+        switch self {
+        case .automatic:
+            return [.init(color: .white, location: 0), .init(color: Color(white: 0.85), location: 0.48),
+                    .init(color: Color(white: 0.24), location: 0.49), .init(color: Color(white: 0.15), location: 1)]
+        case .glass:
+            return [.init(color: Color(white: 0.4), location: 0), .init(color: Color(white: 0.14), location: 1)]
+        case .graphite:
+            return [.init(color: Color(white: 0.14), location: 0), .init(color: Color(white: 0.14), location: 1)]
+        case .pearl:
+            return [.init(color: .white, location: 0), .init(color: Color(white: 0.85), location: 1)]
+        }
     }
 }
 
 struct StudioAppearance: View {
     @ObservedObject var model: DockModel
+    @ObservedObject private var kit: Toolkit
+    @State private var pane: Pane = .theme
+
+    enum Pane: String, CaseIterable {
+        case theme = "Theme & Color"
+        case position = "Size & Position"
+        case widgets = "Widgets"
+        case notch = "Notch"
+    }
+
+    init(model: DockModel, pane: Pane = .theme) {
+        self.model = model
+        kit = model.toolkit
+        _pane = State(initialValue: pane)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            Text("Pick a mood").font(.headline)
+        VStack(alignment: .leading, spacing: 18) {
+            Picker("Appearance controls", selection: $pane) {
+                ForEach(Pane.allCases.filter { $0 != .notch || !model.isAdditionalDock }, id: \.self) { pane in
+                    Text(pane.rawValue).tag(pane)
+                }
+            }.pickerStyle(.segmented).labelsHidden()
+            switch pane {
+            case .theme:
+                themeControls
+            case .position:
+                StudioToolbarSize(model: model)
+                positionControls
+            case .widgets:
+                StudioWidgetShapes(model: model)
+                StudioPanel(title: "Widget style") {
+                    Toggle("Rich widget cards", isOn: $kit.richWidgets)
+                    Toggle("Use album colors in music widgets", isOn: $model.albumColors)
+                }
+            case .notch:
+                NotchSettingsView(model: model)
+            }
+        }
+    }
+
+    @ViewBuilder private var themeControls: some View {
+        let selectedTheme = model.theme == "System" ? "Automatic" : model.theme
+        StudioPanel(title: "Theme") {
             HStack(spacing: 12) {
-                ForEach(["Automatic", "Glass", "Graphite", "Pearl"], id: \.self) { theme in
+                ForEach(StudioFinish.allCases, id: \.self) { finish in
+                    let theme = finish.rawValue
                     Button { model.theme = theme } label: {
-                        VStack(spacing: 10) {
+                        VStack(spacing: 4) {
                             HStack(spacing: 5) { ForEach(0..<4) { i in RoundedRectangle(cornerRadius: 5).fill([Color.blue, .purple, .orange, .green][i].gradient).frame(width: 19, height: 23) } }
-                                .padding(10).background(theme == "Pearl" ? Color.white.opacity(0.8) : theme == "Graphite" ? Color.black.opacity(0.8) : Color.gray.opacity(0.3), in: RoundedRectangle(cornerRadius: 13))
+                                .padding(10).background {
+                                    LinearGradient(stops: finish.stops, startPoint: .topLeading, endPoint: .bottomTrailing)
+                                        .clipShape(RoundedRectangle(cornerRadius: 13))
+                                        .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.primary.opacity(0.12)))
+                                }.padding(.bottom, 4)
                             Text(theme).font(.caption.weight(.medium))
-                        }.frame(maxWidth: .infinity).padding(12).background(model.theme == theme ? Color.accentColor.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 14))
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(model.theme == theme ? Color.accentColor : .secondary.opacity(0.15)))
-                    }.buttonStyle(.plain)
+                            Text(finish.detail).font(.caption2).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity).padding(12).background(selectedTheme == theme ? Color.accentColor.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(selectedTheme == theme ? Color.accentColor : .secondary.opacity(0.15)))
+                    }.buttonStyle(.plain).accessibilityLabel(theme).accessibilityHint(finish.detail)
+                        .accessibilityAddTraits(selectedTheme == theme ? .isSelected : [])
                 }
             }
-            StudioToolbarSize(model: model)
-            if !model.isAdditionalDock { NotchSettingsView(model: model) }
-            StudioWidgetShapes(model: model)
-            StudioPanel(title: "Color") {
-                StudioColorPacks(model: model)
-                Toggle("Rich widget cards", isOn: Binding(get: { model.toolkit.richWidgets }, set: { model.toolkit.richWidgets = $0 }))
-                Toggle("Use album colors in music widgets", isOn: $model.albumColors)
-            }
+        }
+        StudioPanel(title: "Color") {
+            StudioColorPacks(model: model)
             Text("Color packs adapt to light and dark appearance. Your custom color stays available.").font(.caption).foregroundStyle(.secondary)
-            StudioPanel(title: "Position") {
-                TextField("Dock name", text: $model.dockName).textFieldStyle(.roundedBorder)
-                StudioNumberControl(title: "Horizontal position", value: $model.alignment, range: 0...1, step: 0.01, scale: 100, unit: "%")
-                Picker("Edge", selection: Binding(get: { model.toolkit.edge }, set: { model.toolkit.edge = $0 })) {
-                    Text("Bottom").tag("Bottom"); Text("Top").tag("Top"); Text("Floating").tag("Floating")
-                }.pickerStyle(.segmented).disabled(model.replacingDock)
-                if model.toolkit.edge == "Floating" { StudioNumberControl(title: "Vertical position", value: $model.elevation, range: 0...1, step: 0.01, scale: 100, unit: "%") }
-                Toggle("Automatically hide and show the Dock", isOn: Binding(get: { model.toolkit.autoHide }, set: { model.objectWillChange.send(); model.toolkit.autoHide = $0; model.visibilityAction?() }))
-                Text("Press ⌥⌘D anywhere to turn hiding on or off. While hidden, move the pointer to the screen edge to show the Dock.").font(.caption).foregroundStyle(.secondary)
-            }
+        }
+    }
+
+    private var positionControls: some View {
+        StudioPanel(title: "Position") {
+            TextField("Dock name", text: $model.dockName).textFieldStyle(.roundedBorder)
+            StudioNumberControl(title: "Horizontal position", value: $model.alignment, range: 0...1, step: 0.01, scale: 100, unit: "%")
+            Picker("Edge", selection: $kit.edge) {
+                Text("Bottom").tag("Bottom"); Text("Top").tag("Top"); Text("Floating").tag("Floating")
+            }.pickerStyle(.segmented).disabled(model.replacingDock)
+            if kit.edge == "Floating" { StudioNumberControl(title: "Vertical position", value: $model.elevation, range: 0...1, step: 0.01, scale: 100, unit: "%") }
+            Toggle("Automatically hide and show the Dock", isOn: Binding(get: { kit.autoHide }, set: { kit.autoHide = $0; model.visibilityAction?() }))
+            Text("Press ⌥⌘D anywhere to turn hiding on or off. While hidden, move the pointer to the screen edge to show the Dock.").font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -408,9 +783,9 @@ struct StudioBehavior: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             StudioPanel(title: "At a glance") {
-                Toggle("Show Applications stack first", isOn: $model.showApplicationsStack)
-                Toggle("Show clock and date", isOn: $model.showClock)
-                Toggle(access.canAccessAI(model) ? "Show Codex usage tile" : "Codex usage · Full Access", isOn: $model.showUsageCard).disabled(!access.canAccessAI(model))
+                Toggle("Show Applications stack first", isOn: Binding(get: { model.showApplicationsStack }, set: model.setApplicationsStackShown))
+                Toggle("Show clock and date", isOn: model.studioItemVisibility(DockStudioItem(kind: .clock)))
+                Toggle(access.canAccessAI(model) ? "Show Codex usage tile" : "Codex usage · Full Access", isOn: model.studioItemVisibility(DockStudioItem(kind: .usage))).disabled(!access.canAccessAI(model))
                 if !model.isAdditionalDock {
                     Toggle("Use DockGrove as my Dock", isOn: Binding(get: { model.replacingDock }, set: { model.changeDockAction?($0) }))
                     Text("Turning this off, quitting DockGrove or Restore Apple Dock… brings back Apple’s Dock with your original settings.").font(.caption).foregroundStyle(.secondary)
@@ -423,8 +798,8 @@ struct StudioBehavior: View {
                      : "Turned off, DockGrove stays hidden until you turn this back on or press ⌥⌘D.").font(.caption).foregroundStyle(.secondary)
                 if let error = model.systemError { Text(error).font(.caption).foregroundStyle(.orange) }
             }
-            WorkspaceSettings(model: model, kit: model.toolkit)
-            if !model.isAdditionalDock { SnapSettings(model: model) }
+            WorkspaceSettings(model: model, kit: model.toolkit).id(BehaviorAnchor.display)
+            if !model.isAdditionalDock { SnapSettings(model: model).id(BehaviorAnchor.snapping) }
             if access.canAccessAI(model) {
                 StudioPanel(title: "Codex usage") {
                     Text("Manage your ChatGPT sign-in and usage refresh in Connections.").font(.callout).foregroundStyle(.secondary)

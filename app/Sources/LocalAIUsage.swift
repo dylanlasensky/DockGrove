@@ -369,7 +369,7 @@ enum ClaudeStatusLineSetup {
     var directory = LocalAIStore.folder
     var settingsURL = ClaudeStatusLineSetup.settingsURL
     var command = ClaudeStatusLineSetup.command
-    var chooseFile: (String) -> URL? = SystemPicker.chooseFile(message:)
+    var chooseFile: (String) -> URL? = SystemPicker(allowedContentTypes: []).chooseFile(message:)
     var pasteboard = NSPasteboard.general
     /// Whether the app may run Claude Code's `/usage`. Off in test hosts, so nothing runs the real CLI.
     static var runsUsageCommand = !(TestEnvironment.isXCTest || CommandLine.arguments.contains("--ui-test") || CommandLine.arguments.contains("--native-test"))

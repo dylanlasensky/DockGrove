@@ -176,11 +176,17 @@ struct DockView: View {
         switch item {
         case .app(let app): AppTile(app: app, model: model)
         case .applications: ApplicationsStackTile(model: model)
-        case .add: Button(action: model.addApps) { Image(systemName: "plus").frame(width: 28, height: model.iconSize) }.help("Pin an app")
+        case .add:
+            Menu("Add to Dock", systemImage: "plus") {
+                DockAddCommands(model: model)
+            }
+            .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
+            .frame(width: 28, height: model.iconSize)
+            .help("Add an app or a widget to this Dock")
         case .usage: UsageTile(model: model)
         case .tool(let kind):
-            if kind == .spacer { Color.clear.contentShape(Rectangle()).contextMenu { DockSpacerMenu(kind: kind, kit: model.toolkit) } }
-            else if kind == .separator { Divider().frame(height: 40).contentShape(Rectangle()).contextMenu { DockSpacerMenu(kind: kind, kit: model.toolkit) } }
+            if kind == .spacer { Color.clear.contentShape(Rectangle()).contextMenu { DockWidgetLayoutCommands(kind: kind, model: model) } }
+            else if kind == .separator { Divider().frame(height: 40).contentShape(Rectangle()).contextMenu { DockWidgetLayoutCommands(kind: kind, model: model) } }
             else { ToolTile(kind: kind, model: model, kit: model.toolkit) }
         case .clock:
             TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -192,7 +198,7 @@ struct DockView: View {
             .contextMenu {
                 Button("Date & Time Settings…") { DockSystemEffect.handler(.open(DockClockMenu.settingsURL)) }
                 Divider()
-                Button("Remove from Dock") { model.showClock = false }
+                Button("Remove from Dock") { model.removeStudioItem(DockStudioItem(kind: .clock)) }
             }
         }
     }
@@ -202,15 +208,25 @@ enum DockClockMenu {
     static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.Date-Time-Settings.extension")!
 }
 
-/// A Space or Separator tile's menu: removing it, then DockGrove's reordering extras.
-struct DockSpacerMenu: View {
-    let kind: ToolKind
-    @ObservedObject var kit: Toolkit
+struct DockAddCommands: View {
+    let model: DockModel
     var body: some View {
-        Button("Remove from Dock") { kit.toggle(kind, false) }
+        Button("Add App…", action: model.addApps)
+        Button("Browse Widgets…") { model.openStudioSection(.library) }
+    }
+}
+
+/// Shared by regular widgets, spaces and separators so all three edit the visible layout.
+struct DockWidgetLayoutCommands: View {
+    let kind: ToolKind
+    @ObservedObject var model: DockModel
+    var body: some View {
+        Button("Remove from Dock") { model.removeStudioItem(DockStudioItem(kind: .widget, value: kind.rawValue)) }
         Divider()
-        Button("Move earlier") { kit.moveWidget(kind, by: -1) }
-        Button("Move later") { kit.moveWidget(kind, by: 1) }
+        Button("Move earlier") { model.moveStudioEntry(kind.rawValue, by: -1) }
+            .disabled(!model.canMoveStudioEntry(kind.rawValue, by: -1))
+        Button("Move later") { model.moveStudioEntry(kind.rawValue, by: 1) }
+            .disabled(!model.canMoveStudioEntry(kind.rawValue, by: 1))
     }
 }
 
@@ -219,6 +235,9 @@ struct DockBarMenu: View {
     @ObservedObject var model: DockModel
     @ObservedObject var kit: Toolkit
     var body: some View {
+        DockAddCommands(model: model)
+        Button("Dock Appearance…") { model.openStudioSection(.appearance) }
+        Divider()
         Button(model.hidingMenuTitle) { model.toggleHiding() }.keyboardShortcut("d", modifiers: [.option, .command])
         Menu("Position on Screen") {
             ForEach(["Bottom", "Top", "Floating"], id: \.self) { edge in
@@ -249,10 +268,12 @@ struct AppTile: View {
     @State private var dropTarget = false
     @StateObject private var interaction = TileInteraction()
     var body: some View {
+        let available = app.isAvailable
+        let running = model.runningApplication(app) != nil
         VStack(spacing: 4) {
             Button { model.activateFromDock(app) } label: {
                 Group {
-                    if app.isAvailable {
+                    if available {
                         Image(nsImage: app.icon).resizable().interpolation(.high)
                     } else {
                         Image(systemName: "questionmark.app").resizable().scaledToFit().foregroundStyle(.secondary)
@@ -261,9 +282,10 @@ struct AppTile: View {
                 .frame(width: model.iconSize, height: model.iconSize)
                 .scaleEffect(interaction.hovered && !reduceMotion ? 1.13 : 1).offset(y: interaction.hovered && !reduceMotion ? -4 : 0)
             }.buttonStyle(.plain)
-                .accessibilityLabel(app.isAvailable ? app.name : "\(app.name), unavailable")
-                .help(app.isAvailable ? app.name : "\(app.name) is unavailable. Right-click to replace it or remove it from the Dock.")
-            Circle().fill(app.isRunning ? model.color : .clear).frame(width: 4, height: 4)
+                .accessibilityLabel(available ? app.name : "\(app.name), unavailable")
+                .accessibilityValue(running ? "Running" : available ? "Ready to open" : "")
+                .help(available ? app.name : "\(app.name) is unavailable. Right-click to replace it or remove it from the Dock.")
+            Circle().fill(running ? model.color : .clear).frame(width: 4, height: 4).accessibilityHidden(true)
         }
         .onDrop(of: [UTType.fileURL.identifier], isTargeted: $dropTarget) { providers in
             model.acceptFiles(providers, for: app)
@@ -306,9 +328,9 @@ struct AppTileMenu: View {
         Divider()
         // Only a pinned tile can be swapped; a running-only tile has no slot to replace.
         if pinned { Button("Replace app…") { model.showAppPicker(replacing: app) } }
-        Button("Undo app change") { model.undoAppChange() }.disabled(model.appHistory.isEmpty)
-        Button("Move left") { model.move(app, by: -1) }.disabled(!pinned || model.apps.first == app)
-        Button("Move right") { model.move(app, by: 1) }.disabled(!pinned || model.apps.last == app)
+        Button("Undo layout change") { model.undoStudioLayout() }.disabled(model.studioHistory.isEmpty)
+        Button("Move left") { model.move(app, by: -1) }.disabled(!model.canMoveStudioEntry("app:" + app.id, by: -1))
+        Button("Move right") { model.move(app, by: 1) }.disabled(!model.canMoveStudioEntry("app:" + app.id, by: 1))
     }
 
     @ViewBuilder
@@ -356,7 +378,7 @@ struct UsageTile: View {
             Button("Refresh Usage") { model.refreshUsage() }.disabled(model.fetching)
             Button("Account Settings…") { model.openCodexConnection() }
             Divider()
-            Button("Remove from Dock") { model.showUsageCard = false }
+            Button("Remove from Dock") { model.removeStudioItem(DockStudioItem(kind: .usage)) }
         }
         .popover(isPresented: $interaction.expanded, arrowEdge: model.toolkit.edge == "Top" ? .bottom : .top) { UsageDetails(model: model).padding(22).frame(width: 335).preferredColorScheme(model.scheme) }
     }

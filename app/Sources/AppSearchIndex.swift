@@ -30,7 +30,22 @@ struct AppSearchIndex {
     private var byPath: [String: Int] = [:]
     private var byBundle: [String: Int] = [:]
     private var byTerm: [String: [Int]] = [:]
+    private var abbreviations: [String: [Int]] = [:]
     private var learned: [String: [(index: Int, count: Int)]] = [:]
+
+    private static func compact(_ term: String) -> String {
+        term.filter { !$0.isWhitespace && $0 != "-" }
+    }
+
+    private static func nameAbbreviations(_ name: String) -> Set<String> {
+        let words = name.split { $0.isWhitespace || $0 == "-" }
+        var forms: Set<String> = [compact(name)]
+        if words.count > 1, let last = words.last {
+            forms.insert(String(words.compactMap(\.first)))
+            forms.insert(String(words.dropLast().compactMap(\.first)) + last)
+        }
+        return forms
+    }
 
     init(_ records: [Record] = []) {
         self.records = records
@@ -41,7 +56,10 @@ struct AppSearchIndex {
         for (index, record) in records.enumerated() {
             byPath[foldedPaths[index]] = index
             if let bundle = record.bundleIdentifier { byBundle[Self.fold(bundle)] = index }
-            for term in Set([foldedNames[index]] + foldedAliases[index]) { byTerm[term, default: []].append(index) }
+            let terms = Set([foldedNames[index]] + foldedAliases[index])
+            for term in terms { byTerm[term, default: []].append(index) }
+            let shortForms = Self.nameAbbreviations(foldedNames[index]).union(foldedAliases[index].map(Self.compact))
+            for form in shortForms where form.count > 1 { abbreviations[form, default: []].append(index) }
             for (query, count) in record.lookups where count > 0 { learned[Self.fold(query), default: []].append((index, count)) }
         }
         for key in learned.keys { learned[key]?.sort { $0.count > $1.count } }
@@ -55,23 +73,35 @@ struct AppSearchIndex {
     /// Apps whose name or any alias equals `term`.
     func apps(named term: String) -> [DockApp] { (byTerm[Self.fold(term)] ?? []).map { apps[$0] } }
 
-    /// Learned lookups for this exact query first (most launched first), then exact names and aliases,
-    /// then name or alias prefixes, then any other name, alias or optional path match in catalog order.
-    func search(_ query: String, includePaths: Bool = false) -> [DockApp] {
+    /// Learned queries precede exact names, aliases and abbreviations, then prefixes and
+    /// substring matches. Explicit pins can live outside the scanned folders. The Library
+    /// can also include a disconnected drive's pins so the user can remove them.
+    func search(_ query: String, includePaths: Bool = false, includingPins pins: [DockApp] = [], availableOnly: Bool = true) -> [DockApp] {
         let folded = Self.fold(query)
-        guard !folded.isEmpty else { return apps }
-        var seen = Set<Int>(), ordered: [Int] = []
-        func take(_ index: Int) { if seen.insert(index).inserted { ordered.append(index) } }
+        let external = pins.filter { pin in app(atPath: pin.id) == nil && (!availableOnly || pin.isAvailable) }
+        guard !folded.isEmpty else { return apps + external }
+        let compact = Self.compact(folded)
+        var seen = Set<Int>(), ranked: [DockApp] = []
+        func take(_ index: Int) { if seen.insert(index).inserted { ranked.append(apps[index]) } }
         (learned[folded] ?? []).forEach { take($0.index) }
         (byTerm[folded] ?? []).forEach(take)
-        var others: [Int] = []
+        if compact != folded { (byTerm[compact] ?? []).forEach(take) }
+        (abbreviations[compact] ?? []).forEach(take)
+
+        var pinnedPrefixes: [DockApp] = [], pinnedSubstrings: [DockApp] = []
+        for pin in external {
+            let name = Self.fold(pin.name)
+            if name == folded || (compact.count > 1 && Self.nameAbbreviations(name).contains(compact)) { ranked.append(pin) }
+            else if name.hasPrefix(folded) { pinnedPrefixes.append(pin) }
+            else if name.contains(folded) { pinnedSubstrings.append(pin) }
+        }
+        var others: [DockApp] = []
         for index in records.indices where !seen.contains(index) {
             let terms = [foldedNames[index]] + foldedAliases[index]
             if terms.contains(where: { $0.hasPrefix(folded) }) { take(index) }
-            else if terms.contains(where: { $0.contains(folded) }) || (includePaths && foldedPaths[index].contains(folded)) { others.append(index) }
+            else if terms.contains(where: { $0.contains(folded) }) || (includePaths && foldedPaths[index].contains(folded)) { others.append(apps[index]) }
         }
-        others.forEach(take)
-        return ordered.map { apps[$0] }
+        return ranked + pinnedPrefixes + others + pinnedSubstrings
     }
 
     /// The catalog after `app` was opened from a search for `query`, or nil when nothing should be learned.

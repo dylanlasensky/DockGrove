@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import EventKit
 import ServiceManagement
+import UniformTypeIdentifiers
 
 struct Bookmark: Codable, Identifiable, Equatable {
     var id = UUID()
@@ -211,12 +212,18 @@ struct UnitConversion {
 }
 
 /// Modal system pickers. Callers expose instance seams so tests never present them.
-@MainActor enum SystemPicker {
+@MainActor struct SystemPicker {
+    let allowedContentTypes: [UTType]
     static func run(_ panel: NSOpenPanel) -> URL? { panel.runModal() == .OK ? panel.url : nil }
     /// Panels are created only here, so tests that replace these never start the panel service.
     static func chooseFolder() -> URL? { let p = NSOpenPanel(); p.canChooseFiles = false; p.canChooseDirectories = true; return run(p) }
-    static func chooseFile(message: String) -> URL? {
-        let p = NSOpenPanel(); p.canChooseDirectories = false; p.allowsMultipleSelection = false; p.message = message; return run(p)
+    func chooseFile(message: String) -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        if !allowedContentTypes.isEmpty { panel.allowedContentTypes = allowedContentTypes }
+        panel.message = message
+        return Self.run(panel)
     }
     static func sampleColor(_ handler: @escaping (NSColor?) -> Void) { NSColorSampler().show(selectionHandler: handler) }
 }

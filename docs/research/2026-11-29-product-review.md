@@ -21,3 +21,30 @@ November 29, 2026
 - For release verification, the website workflow compares the deployed homepage, purchase page and recovery page with the exported pages, then checks the referenced scripts and styles. A missing deployment credential fails the publication step. Local exports and browser tests establish candidate behavior.
 
 The public site currently describes a planned commercial release. Signing and notarization, availability of the paid download, and a successful live payment and recovery are separate release milestones.
+
+## Finding and changing Dock items
+
+In a fresh 960 × 690 Settings window on the starting revision, the layout preview pushed every widget card below the fold. Choosing apps and widgets in Quick Start dismissed the guide without opening a chooser. The Dock’s plus opened only the application picker. A person looking for a timer had to know its name was Focus. Clock and Codex usage were missing from the widget gallery entirely.
+
+We used the following references to guide the redesign. The checks below use local macOS and browser fixtures. They are task walkthroughs and automated interactions, not a study with first-time participants.
+
+| Reference | Decision |
+| --- | --- |
+| [Apple’s Mac widget gallery](https://support.apple.com/guide/mac-help/mchl52be5da5/mac) | Give each item an explicit Add or Remove action and keep search, categories, and drag placement available together. |
+| [Apple on onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding) | Offer optional starter sets that show their contents before adding them. Add only missing widgets and preserve the user’s existing Dock. |
+| [Apple on search fields](https://developer.apple.com/design/human-interface-guidelines/search-fields) and [Raycast’s searchable library](https://manual.raycast.com/quicklinks) | Let someone search for the task they have in mind. Use a separate filter when they want to inspect their current Dock. |
+| [Apple on segmented controls](https://developer.apple.com/design/human-interface-guidelines/segmented-controls) | Group appearance controls by what they change. Size and position share a pane, and the primary Dock has its own notch pane. |
+| [Apple on Undo and Redo](https://developer.apple.com/design/human-interface-guidelines/undo-and-redo) | Make it safe to try a layout. Edits from the app picker, widget gallery, and Dock participate in one chronological history. |
+
+At the same minimum size, the revised window shows three starter choices and three complete, actionable widget cards. In a fresh full-access development profile, Study is marked Added, Focus and Clock offer Remove from Dock, and Companion offers Add to Dock. The cards hold their positions during edits. The existing mixed-undo failure was reproduced on the starting revision by adding one pin in the app picker and another in Settings. Undo removed both. The regression test verifies that the user can undo those edits individually. Additional tasks cover selecting and moving a tile across page boundaries without dragging, adding a partially present starter set, undoing a profile switch, and importing an older layout.
+
+
+## Searching by task
+
+Apple’s [System Settings search](https://support.apple.com/guide/mac-help/mchl8d10839d/mac) lets a person describe what they want to change before choosing a result. DockGrove’s Settings search opens the corresponding pane or control. We checked “dock width” against Size & Position, “snap windows” against Window snapping, and “pomodoro” against the widget library. Back preserves the user’s current library search.
+
+The launcher walkthrough used a disposable app directory. The original scanner and search found “vscode” but missed “VS Code,” and the chooser offered no way to select an application outside its normal folders. The revised picker matches both queries, lets people browse for an app, and gives feedback when a selection is already pinned. Quick Start opens the Apps gallery so several apps can be pinned in the same visit. The Dock’s plus remains a quick route to add a single app. We compared the search behavior with [Apple’s Spotlight app launcher](https://support.apple.com/guide/mac-help/open-apps-in-spotlight-mh35840/mac) and [Raycast’s application search](https://manual.raycast.com/applications).
+
+For account-based widgets, adding a tile and authorizing a service are separate user actions. Pinned cards now open their own setup controls. The account actions follow [Apple’s guidance on requesting permission in context](https://developer.apple.com/design/human-interface-guidelines/privacy).
+
+On the website, the accent swatches now update the preview. Native radio controls support the arrow keys, and phones have 44-pixel targets. WebKit checks cover switching palettes and retaining the chosen color when changing themes. Automated Chromium accessibility scans found zero violations on the home, support and accessibility pages at 390 pixels in light mode and 1280 pixels in dark mode. These checks cover those pages and states. [Apple’s touch guidance](https://developer.apple.com/design/tips/) and [W3C radio group interaction](https://www.w3.org/WAI/ARIA/apg/patterns/radio/).

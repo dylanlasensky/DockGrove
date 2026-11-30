@@ -1046,6 +1046,23 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertTrue(harness.has("Missing, unavailable"))
     }
 
+    func testAppTileExposesRunningIndicatorToAssistiveTechnology() throws {
+        let model = dockModel(widgets: [])
+        let app = hostApp
+        let saved = DockSystemEffect.runningApplications
+        defer { DockSystemEffect.runningApplications = saved }
+        var running: [NSRunningApplication] = []
+        DockSystemEffect.runningApplications = { running }
+        let tile = DockHarness(AppTile(app: app, model: model), size: CGSize(width: 80, height: 80))
+        defer { tile.close() }
+        func value() throws -> String? { DockHarness.get(try XCTUnwrap(tile.node(app.name)), "accessibilityValue") as? String }
+        XCTAssertEqual(try value(), "Ready to open")
+        running = [.current]
+        model.objectWillChange.send()
+        tile.spin()
+        XCTAssertEqual(try value(), "Running")
+    }
+
     func testAppMenuUpdatesOpenActionWhenRunningStateChanges() {
         let model = dockModel(widgets: [])
         let app = hostApp
@@ -1125,7 +1142,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         ]
         harness.spin()
         let hide = NSRunningApplication.current.isHidden ? "Show" : "Hide"
-        XCTAssertEqual(harness.menuTitles(at: point).filter { !$0.isEmpty }, ["Report", "Bare", "Options", "Show All Windows", hide, "Quit", "Replace app…", "Undo app change", "Move left", "Move right"])
+        XCTAssertEqual(harness.menuTitles(at: point).filter { !$0.isEmpty }, ["Report", "Bare", "Options", "Show All Windows", hide, "Quit", "Replace app…", "Undo layout change", "Move left", "Move right"])
         harness.choose("Report", inMenuAt: point)
         XCTAssertEqual(model.toolkit.windows.selectedID, "report")
         XCTAssertEqual(activations.pids, [getpid()])
@@ -1179,9 +1196,9 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         harness.spin(0.1)
         XCTAssertEqual(harness.menuItem(["Options", "Keep in Dock"], at: point)?.state, .off)
         // A running app that is not pinned has no tile slot to replace.
-        XCTAssertEqual(harness.menuTitles(at: point).filter { !$0.isEmpty && !["Report", "Bare"].contains($0) }, ["Options", "Show All Windows", hide, "Quit", "Undo app change", "Move left", "Move right"])
+        XCTAssertEqual(harness.menuTitles(at: point).filter { !$0.isEmpty && !["Report", "Bare"].contains($0) }, ["Options", "Show All Windows", hide, "Quit", "Undo layout change", "Move left", "Move right"])
         XCTAssertEqual(harness.menuItem(["Move left"], at: point)?.isEnabled, false)
-        harness.choose("Undo app change", inMenuAt: point)
+        harness.choose("Undo layout change", inMenuAt: point)
         XCTAssertTrue(model.apps.contains(app))
         harness.spin(0.1)
         harness.choose(["Options", "Keep in Dock"], inMenuAt: point)
@@ -1204,7 +1221,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         model.apps.append(idle)
         let idleTile = DockHarness(AppTile(app: idle, model: model), size: CGSize(width: 80, height: 80))
         defer { idleTile.close() }
-        XCTAssertEqual(idleTile.menuTitles(at: point).filter { !$0.isEmpty }, ["Options", "Open", "Replace app…", "Undo app change", "Move left", "Move right"])
+        XCTAssertEqual(idleTile.menuTitles(at: point).filter { !$0.isEmpty }, ["Options", "Open", "Replace app…", "Undo layout change", "Move left", "Move right"])
         let idleOptions = idleTile.menuItem(["Options"], at: point)?.submenu
         idleOptions?.update()
         XCTAssertEqual(idleOptions?.items.map(\.title), ["Remove from Dock", "Open at Login", "Show in Finder"])
@@ -1248,10 +1265,38 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertFalse(model.apps.contains(idle))
     }
 
+    func testAddTileMenu() throws {
+        let model = dockModel(widgets: [])
+        model.widthFraction = 1
+        model.toolkit.showRunning = false
+        let host = WidgetHost(DockView(model: model), width: 1000, height: 140)
+        defer { host.close() }
+        let delegate = AppDelegate(arguments: ["DockGrove", "--ui-test"], preferences: model.defaults)
+        delegate.settings = NSWindow()
+        delegate.settings.isReleasedWhenClosed = false
+        defer { delegate.settings.close() }
+        model.settingsAction = { delegate.showSettings() }
+        var requests: [StudioSection] = []
+        let subscription = model.studioSectionRequests.sink { requests.append($0) }
+        defer { subscription.cancel() }
+        host.choose("Browse Widgets…", in: "Add to Dock")
+        XCTAssertEqual(requests, [.library])
+        if case .present(let window)? = effects.last { XCTAssertTrue(window === delegate.settings) } else { XCTFail("Browsing should present the primary Dock's settings") }
+        host.choose("Add App…", in: "Add to Dock")
+        XCTAssertNotNil(AppsLauncher.shared.panel)
+        XCTAssertEqual(AppsLauncher.shared.mode, .add)
+        AppsLauncher.shared.close()
+    }
+
     func testDockBarMenu() throws {
         let model = dockModel(widgets: [])
+        model.widthFraction = 1
+        model.toolkit.showRunning = false
         var settings = 0
         model.settingsAction = { settings += 1 }
+        var requests: [StudioSection] = []
+        let routes = model.studioSectionRequests.sink { requests.append($0) }
+        defer { routes.cancel() }
         let dock = DockHarness(DockView(model: model), size: CGSize(width: 900, height: 160))
         dock.resize(dock.host.fittingSize)
         dock.chooseAnywhere("Dock Settings…")
@@ -1265,7 +1310,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         model.toolkit.edge = "Bottom"
         var restores = 0
         model.restoreAppleDockAction = { restores += 1 }
-        XCTAssertEqual(harness.menuTitles(at: point), ["Turn Hiding On", "Position on Screen", "", "Restore Apple Dock…", "Dock Settings…"])
+        XCTAssertEqual(harness.menuTitles(at: point), ["Add App…", "Browse Widgets…", "Dock Appearance…", "", "Turn Hiding On", "Position on Screen", "", "Restore Apple Dock…", "Dock Settings…"])
         XCTAssertEqual(harness.menuItem(["Restore Apple Dock…"], at: point)?.isEnabled, false, "nothing to restore yet")
         model.appleDockModified = true
         harness.spin()
@@ -1289,6 +1334,17 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertEqual(harness.menuItem(["Restore Apple Dock…"], at: point)?.isEnabled, true, "replacing enables restore")
         harness.choose("Dock Settings…", inMenuAt: point)
         XCTAssertEqual(settings, 2)
+        let pinned = model.apps
+        harness.choose("Add App…", inMenuAt: point)
+        XCTAssertNotNil(AppsLauncher.shared.panel)
+        XCTAssertEqual(AppsLauncher.shared.mode, .add)
+        AppsLauncher.shared.close()
+        XCTAssertEqual(model.apps, pinned, "closing the picker keeps existing pins")
+        for title in ["Browse Widgets…", "Dock Appearance…", "Browse Widgets…"] {
+            harness.choose(title, inMenuAt: point)
+        }
+        XCTAssertEqual(requests, [.library, .appearance, .library])
+        XCTAssertEqual(settings, 5, "each command brings the studio forward")
         model.isAdditionalDock = true
         model.objectWillChange.send()
         harness.spin()
@@ -1311,10 +1367,13 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertTrue(model.codexConnectionSelected)
         harness.choose("Remove from Dock", inMenuAt: point)
         XCTAssertFalse(model.showUsageCard)
+        model.undoStudioLayout()
+        XCTAssertTrue(model.showUsageCard)
     }
 
     func testSpacerSeparatorAndClockMenus() throws {
         let model = dockModel(widgets: ["spacer", "separator"])
+        model.toolkit.showRunning = false
         model.showUsageCard = false
         model.widthFraction = 1 // one page, so the clock is on screen
         let dock = DockHarness(DockView(model: model, screenLookup: { _ in nil }), size: CGSize(width: 1500, height: 160))
@@ -1331,19 +1390,121 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
             if case .open(let url)? = effects.last { XCTAssertEqual(url, DockClockMenu.settingsURL) } else { XCTFail("Clock settings should open through effects") }
             dock.choose("Remove from Dock", inMenuAt: clock)
             XCTAssertFalse(model.showClock)
+            model.undoStudioLayout()
+            XCTAssertTrue(model.showClock)
         } else { XCTFail("No clock tile") }
         dock.close()
 
-        let harness = DockHarness(Color.clear.frame(width: 120, height: 80).contentShape(Rectangle()).contextMenu { DockSpacerMenu(kind: .separator, kit: model.toolkit) }, size: CGSize(width: 120, height: 80))
+        let harness = DockHarness(Color.clear.frame(width: 120, height: 80).contentShape(Rectangle()).contextMenu { DockWidgetLayoutCommands(kind: .separator, model: model) }, size: CGSize(width: 120, height: 80))
         defer { harness.close() }
         let point = CGPoint(x: 60, y: 40)
         XCTAssertEqual(harness.menuTitles(at: point), ["Remove from Dock", "", "Move earlier", "Move later"])
         harness.choose("Move later", inMenuAt: point)
+        XCTAssertEqual(model.studioEntries.last?.id, "separator", "the spacer can move past the clock")
+        XCTAssertEqual(harness.menuItem(["Move later"], at: point)?.isEnabled, false)
         XCTAssertEqual(model.toolkit.enabled, ["spacer", "separator"])
+        harness.choose("Move earlier", inMenuAt: point)
         harness.choose("Move earlier", inMenuAt: point)
         XCTAssertEqual(model.toolkit.enabled, ["separator", "spacer"])
         harness.choose("Remove from Dock", inMenuAt: point)
         XCTAssertEqual(model.toolkit.enabled, ["spacer"])
+        model.undoStudioLayout()
+        XCTAssertEqual(model.toolkit.enabled, ["separator", "spacer"])
+    }
+
+    func testMixedLayoutMovePreservesUnavailableSlots() throws {
+        let storedWidgets = ["focus", "focus", "offline-widget", "notes"]
+        let model = dockModel(widgets: storedWidgets)
+        model.toolkit.showRunning = false
+        model.showUsageCard = false
+        let app = "app:" + (try XCTUnwrap(model.apps.first)).id
+        let original = ["clock", "unavailable-widget", "focus", "add", app, "notes"]
+        model.entryOrder = original
+        XCTAssertFalse(model.canMoveStudioEntry("clock", by: -1))
+        XCTAssertFalse(model.moveStudioEntry("add", by: 1))
+        XCTAssertFalse(model.moveStudioEntry("unavailable-widget", by: 1))
+        XCTAssertFalse(model.moveStudioEntry("focus", by: 0))
+        XCTAssertFalse(model.moveStudioEntry("focus", by: .max))
+        XCTAssertTrue(model.studioHistory.isEmpty)
+        let previous = model.studioEntries.map(\.id)
+        XCTAssertTrue(model.canMoveStudioEntry("focus", by: 1))
+        XCTAssertTrue(model.moveStudioEntry("focus", by: 1))
+        XCTAssertEqual(Array(model.entryOrder.prefix(6)), ["clock", "unavailable-widget", app, "add", "focus", "notes"])
+        XCTAssertEqual(model.toolkit.enabled, storedWidgets)
+        XCTAssertTrue(model.moveStudioEntry("focus", by: 1))
+        XCTAssertEqual(Array(model.entryOrder.prefix(6)), ["clock", "unavailable-widget", app, "add", "notes", "focus"])
+        XCTAssertEqual(model.toolkit.enabled, ["notes", "offline-widget", "focus"])
+        XCTAssertEqual(model.studioHistory.count, 2)
+        model.undoStudioLayout()
+        model.undoStudioLayout()
+        XCTAssertEqual(model.entryOrder, original)
+        XCTAssertEqual(model.studioEntries.map(\.id), previous)
+        XCTAssertEqual(model.toolkit.enabled, storedWidgets)
+    }
+
+    func testBuiltInVisibilityEditsUndoOncePerChange() {
+        let model = dockModel(widgets: [])
+        model.showClock = true
+        model.showUsageCard = false
+        model.showApplicationsStack = false
+        model.entryOrder = ["usage", "temporarily-hidden", "clock"]
+        let original = model.entryOrder
+        let clock = model.studioItemVisibility(DockStudioItem(kind: .clock))
+        let usage = model.studioItemVisibility(DockStudioItem(kind: .usage))
+        clock.wrappedValue = true
+        usage.wrappedValue = false
+        model.setApplicationsStackShown(false)
+        XCTAssertTrue(model.studioHistory.isEmpty)
+        clock.wrappedValue = false
+        usage.wrappedValue = true
+        model.setApplicationsStackShown(true)
+        model.setApplicationsStackShown(true)
+        XCTAssertEqual(model.studioHistory.count, 3)
+        model.undoStudioLayout()
+        XCTAssertFalse(model.showApplicationsStack)
+        model.undoStudioLayout()
+        XCTAssertFalse(usage.wrappedValue)
+        model.undoStudioLayout()
+        XCTAssertTrue(clock.wrappedValue)
+        XCTAssertEqual(model.entryOrder, original)
+    }
+
+    func testDraggingAndReplacingPreserveMixedOrderAcrossRestarts() throws {
+        let model = dockModel(widgets: ["notes", "focus"])
+        model.toolkit.showRunning = false
+        let pins = model.apps
+        let originalApp = try XCTUnwrap(pins.first)
+        let originalID = "app:" + originalApp.id
+        let replacementURL = scratch.appendingPathComponent("Replacement.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: replacementURL, withIntermediateDirectories: false)
+        let replacement = DockApp(url: replacementURL)
+        let replacementID = "app:" + replacement.id
+        let original = ["notes", "unavailable", originalID, "add", "focus", replacementID]
+        model.entryOrder = original
+
+        model.move(originalApp, by: -1)
+        XCTAssertEqual(Array(model.entryOrder.prefix(5)), [originalID, "unavailable", "notes", "add", "focus"])
+        model.undoStudioLayout()
+        model.moveEntry("focus", onto: "notes")
+        XCTAssertEqual(model.entryOrder[1], "unavailable")
+        XCTAssertEqual(model.toolkit.enabled, ["focus", "notes"])
+        XCTAssertEqual(DockModel(defaults: model.defaults).toolkit.enabled, ["focus", "notes"])
+        model.iconSize = 52
+        model.undoStudioLayout()
+        XCTAssertEqual(model.entryOrder, original)
+        XCTAssertEqual(model.iconSize, 52)
+        XCTAssertEqual(DockModel(defaults: model.defaults).toolkit.enabled, ["notes", "focus"])
+
+        XCTAssertTrue(model.placeStudioItem(DockStudioItem(kind: .widget, value: "focus"), before: originalID))
+        XCTAssertEqual(Array(model.entryOrder.prefix(5)), ["notes", "unavailable", "focus", "add", originalID])
+        model.undoStudioLayout()
+        XCTAssertTrue(model.chooseApp(replacement, replacing: originalApp))
+        XCTAssertEqual(Array(model.entryOrder.prefix(5)), ["notes", "unavailable", replacementID, "add", "focus"])
+        XCTAssertEqual(model.entryOrder.filter { $0 == replacementID }.count, 1)
+        XCTAssertEqual(DockModel(defaults: model.defaults).entryOrder, model.entryOrder)
+        model.undoStudioLayout()
+        XCTAssertEqual(model.apps, pins)
+        XCTAssertEqual(model.entryOrder, original)
     }
 
     func testWindowOverviewKeepsResultsInsideItsResizableViewport() throws {
@@ -1551,6 +1712,16 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         dock.model.closeSettingsAction?()
 
         let primary = model()
+        var primaryRequests: [StudioSection] = []
+        var secondaryRequests: [StudioSection] = []
+        let primaryRoute = primary.studioSectionRequests.sink { primaryRequests.append($0) }
+        let secondaryRoute = dock.model.studioSectionRequests.sink { secondaryRequests.append($0) }
+        defer { primaryRoute.cancel(); secondaryRoute.cancel() }
+        dock.model.openStudioSection(.appearance)
+        XCTAssertEqual(secondaryRequests, [.appearance])
+        XCTAssertTrue(primaryRequests.isEmpty)
+        if case .present(let window)? = effects.last { XCTAssertTrue(window === dock.settings) } else { XCTFail("Appearance should open this Dock’s settings") }
+        dock.model.closeSettingsAction?()
         var customized = 0
         primary.settingsAction = { customized += 1 }
         let harness = DockHarness(DockWorkspaceView(workspace: workspace, primary: primary), size: CGSize(width: 540, height: 700))

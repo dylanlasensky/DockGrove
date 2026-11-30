@@ -27,7 +27,7 @@ enum DockEntry: Identifiable {
         switch self { case .app(let a): return "app:" + a.id; case .add: return "add"; case .usage: return "usage"; case .tool(let k): return k.rawValue; case .clock: return "clock"; case .applications: return DockEntry.applicationsID }
     }
     var title: String {
-        switch self { case .app(let a): return a.name; case .add: return "Add app"; case .usage: return "Codex usage"; case .tool(let k): return k.title; case .clock: return "Clock"; case .applications: return "Applications" }
+        switch self { case .app(let a): return a.name; case .add: return "Add to Dock"; case .usage: return "Codex usage"; case .tool(let k): return k.title; case .clock: return "Clock"; case .applications: return "Applications" }
     }
     func width(iconSize: Double, rich: Bool = true, shapes: [String: String] = [:], tileHeight: Double? = nil) -> CGFloat {
         switch self { case .app, .applications: return iconSize + 8; case .add: return 28; case .usage: return rich ? 202 : 177; case .clock: return rich ? 136 : 100

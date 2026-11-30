@@ -129,6 +129,7 @@ struct WidgetShowcase: View {
 struct StudioEntryPreview: View {
     let entry: DockEntry
     @ObservedObject var model: DockModel
+    var usesDockSize = true
     var body: some View {
         Group {
             switch entry {
@@ -152,13 +153,15 @@ struct StudioEntryPreview: View {
             case .add: EmptyView()
             case .applications: Image(nsImage: NSWorkspace.shared.icon(forFile: "/Applications")).resizable().frame(width: model.iconSize, height: model.iconSize)
             }
-        }.frame(width: max(12, entry.width(iconSize: model.iconSize, rich: model.toolkit.richWidgets, shapes: model.toolkit.widgetShapes, tileHeight: model.tileHeight)), height: model.tileHeight)
+        }.frame(width: usesDockSize ? max(12, entry.width(iconSize: model.iconSize, rich: model.toolkit.richWidgets, shapes: model.toolkit.widgetShapes, tileHeight: model.tileHeight)) : nil,
+                height: usesDockSize ? model.tileHeight : nil)
     }
 }
 
 struct DockStudioPreview: View {
     @ObservedObject var model: DockModel
     @State private var page = 0
+    @State private var selectedID: String?
     @State private var endTarget = false
     @State private var removeTarget = false
     var body: some View {
@@ -178,27 +181,32 @@ struct DockStudioPreview: View {
                 let pages = DockPageLayout.pages(widths: widths, available: max(1, previewWidth - 112))
                 let current = min(page, pages.count - 1)
                 HStack(spacing: 10) {
-                    Button { page = max(0, current - 1) } label: {
+                    Button { page = max(0, current - 1); selectedID = nil } label: {
                         Image(systemName: "chevron.left").frame(width: 24, height: 64)
                     }.disabled(current == 0).accessibilityLabel("Previous preview page")
                     HStack(spacing: DockPageLayout.gap) {
                         ForEach(pages[current], id: \.self) { index in
                             if entries.indices.contains(index) {
-                                StudioDraggableTile(entry: entries[index], nextID: entries.dropFirst(index + 1).first?.id, model: model)
+                                StudioDraggableTile(entry: entries[index], nextID: entries.dropFirst(index + 1).first?.id, model: model, selectedID: $selectedID)
                             } else {
-                                RoundedRectangle(cornerRadius: 13).strokeBorder(endTarget ? Color.accentColor : Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [4]))
-                                    .overlay(Image(systemName: "plus").foregroundStyle(endTarget ? Color.accentColor : .secondary))
-                                    .frame(width: 42, height: 58)
+                                Menu {
+                                    DockAddCommands(model: model)
+                                } label: {
+                                    RoundedRectangle(cornerRadius: 13).strokeBorder(endTarget ? Color.accentColor : Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [4]))
+                                        .overlay(Image(systemName: "plus").foregroundStyle(endTarget ? Color.accentColor : .secondary))
+                                        .frame(width: 42, height: 58)
+                                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                                     .dropDestination(for: DockStudioItem.self) { items, _ in
                                         guard items.count == 1 else { return false }; return model.placeStudioItem(items[0])
                                     } isTargeted: { endTarget = $0 }
-                                    .accessibilityLabel("Drop here to add at the end of your Dock")
+                                    .accessibilityLabel("Add to Dock")
+                                    .help("Choose an app or widget, or drop an item here to add it at the end.")
                             }
                         }
                         Spacer(minLength: 0)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     VStack(spacing: 4) {
-                        Button { page = min(pages.count - 1, current + 1) } label: {
+                        Button { page = min(pages.count - 1, current + 1); selectedID = nil } label: {
                             Image(systemName: "chevron.right").frame(width: 24, height: 40)
                         }.disabled(current == pages.count - 1).accessibilityLabel("Next preview page")
                         Text("\(current + 1)/\(pages.count)").font(.system(size: 9)).monospacedDigit().foregroundStyle(.secondary)
@@ -207,9 +215,30 @@ struct DockStudioPreview: View {
                     .background { DockPlate(theme: model.theme) }
                     .frame(maxWidth: .infinity)
                     .onChange(of: pages.count) { _, count in page = min(page, count - 1) }
+                    .onChange(of: entries.map(\.id)) { _, ids in
+                        if let selectedID, let index = ids.firstIndex(of: selectedID),
+                           let destination = pages.firstIndex(where: { $0.contains(index) }) {
+                            page = destination
+                        } else {
+                            selectedID = nil
+                        }
+                    }
             }.frame(height: model.tileHeight + 28).padding(.vertical, 8)
             HStack {
-                Text("Drag cards here or onto your Dock. Use the arrows to see every tile.").font(.caption).foregroundStyle(.secondary)
+                if let selected = model.studioEntries.first(where: { $0.id == selectedID }) {
+                    Text(selected.title).font(.callout.weight(.semibold)).lineLimit(1)
+                    Button("Move earlier") { model.moveStudioEntry(selected.id, by: -1) }
+                        .disabled(!model.canMoveStudioEntry(selected.id, by: -1))
+                    Button("Move later") { model.moveStudioEntry(selected.id, by: 1) }
+                        .disabled(!model.canMoveStudioEntry(selected.id, by: 1))
+                    Button("Remove") {
+                        if let item = model.studioItem(selected) { _ = model.removeStudioItem(item) }
+                        selectedID = nil
+                    }.accessibilityLabel("Remove " + selected.title + " from Dock")
+                } else {
+                    Text("Select a tile to move or remove it. You can also drag it into place.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Label("Drop to remove", systemImage: "trash").font(.caption).padding(.horizontal, 10).padding(.vertical, 6)
                     .background(removeTarget ? Color.red.opacity(0.14) : Color.secondary.opacity(0.08), in: Capsule())
@@ -217,7 +246,7 @@ struct DockStudioPreview: View {
                     .dropDestination(for: DockStudioItem.self) { items, _ in
                         guard items.count == 1 else { return false }; return model.removeStudioItem(items[0])
                     } isTargeted: { removeTarget = $0 }
-            }
+            }.controlSize(.small)
         }.padding(18)
             .background(LinearGradient(colors: [Color.accentColor.opacity(0.09), Color.secondary.opacity(0.035)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 21))
             .overlay(RoundedRectangle(cornerRadius: 21).stroke(Color.primary.opacity(0.07)))
@@ -228,6 +257,7 @@ struct StudioDraggableTile: View {
     let entry: DockEntry
     let nextID: String?
     @ObservedObject var model: DockModel
+    @Binding var selectedID: String?
     @State private var targeted = false
     /// Places one dropped item before this tile, or after it when dropped on its right half.
     func drop(_ items: [DockStudioItem], at x: CGFloat) -> Bool {
@@ -236,9 +266,11 @@ struct StudioDraggableTile: View {
         return model.placeStudioItem(items[0], before: x < width / 2 ? entry.id : nextID)
     }
     var body: some View {
-        StudioEntryPreview(entry: entry, model: model)
-            .contentShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(targeted ? Color.accentColor : .clear, lineWidth: 2))
+        Button { selectedID = entry.id } label: {
+            StudioEntryPreview(entry: entry, model: model)
+                .contentShape(RoundedRectangle(cornerRadius: 14))
+        }.buttonStyle(.plain)
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(targeted || selectedID == entry.id ? Color.accentColor : .clear, lineWidth: 2).allowsHitTesting(false))
             .draggable(model.studioItem(entry)!) { StudioEntryPreview(entry: entry, model: model) }
             .dropDestination(for: DockStudioItem.self) { items, point in drop(items, at: point.x) } isTargeted: { targeted = $0 }
             .contextMenu {
@@ -255,7 +287,8 @@ struct StudioDraggableTile: View {
                 Divider()
                 Button("Remove from Dock") { _ = model.removeStudioItem(model.studioItem(entry)!) }
             }
-            .help(entry.title + " · Drag to reorder or right-click for options")
+            .help("Select " + entry.title + " to move or remove it")
             .accessibilityLabel(entry.title + ", Dock preview tile")
+            .accessibilityAddTraits(selectedID == entry.id ? .isSelected : [])
     }
 }

@@ -79,7 +79,7 @@ struct ApplicationsStackMenu: View {
         }
         Divider()
         Menu("Options") {
-            Button("Remove from Dock") { model.showApplicationsStack = false }
+            Button("Remove from Dock") { model.setApplicationsStackShown(false) }
             Button("Show in Finder") { DockSystemEffect.handler(.reveal([Self.folder])) }
         }
         Divider()
@@ -127,6 +127,7 @@ struct ApplicationsStackMenu: View {
     var present: (NSPanel) -> Void = { DockSystemEffect.handler(.present($0)) }
     /// Pops the capsule's "…" menu just below its button; tests read the menu without tracking it.
     var presentOptions: (NSMenu, NSView) -> Void = { menu, button in menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: button) }
+    private var browsingFiles = false
     private var previousApplication: NSRunningApplication?
     private var monitors: [Any] = []
     private var resignObserver: NSObjectProtocol?
@@ -186,12 +187,29 @@ struct ApplicationsStackMenu: View {
         } as Any)
         // A click in another app or on the desktop dismisses it, like Spotlight.
         monitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in
-            MainActor.assumeIsolated { AppsLauncher.shared.close() }
+            MainActor.assumeIsolated { AppsLauncher.shared.dismissForFocusChange() }
         } as Any)
         resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { _ in
-            MainActor.assumeIsolated { AppsLauncher.shared.close() }
+            MainActor.assumeIsolated { AppsLauncher.shared.dismissForFocusChange() }
         }
         model.toolkit.scanApplications(force: true)
+    }
+
+    /// Finder's open panel takes focus. Preserve the query and selection if it is cancelled.
+    func browseForApplication(model: DockModel, choose: (DockApp) -> Void) {
+        guard !browsingFiles else { return }
+        let original = panel
+        browsingFiles = true
+        defer { browsingFiles = false }
+        original?.orderOut(nil)
+        let selected = model.pickApplicationFile()
+        guard original === panel else { return }
+        if let selected { choose(selected) }
+        if let original, original === panel { present(original) }
+    }
+
+    func dismissForFocusChange() {
+        if !browsingFiles { close() }
     }
 
     /// Closes an add or replace launcher, which needs an active licence; a plain launch launcher stays open.
@@ -278,10 +296,11 @@ private final class AppsChooserMenuAction: NSObject {
     }
 
     /// Alphabetical while the search is empty, otherwise the index's ranking; then the category tag.
-    func results(in index: AppSearchIndex) -> [DockApp] {
+    func results(in index: AppSearchIndex, pins: [DockApp] = []) -> [DockApp] {
+        let candidates = index.search(query, includingPins: pins, availableOnly: true)
         let matches = searchIsEmpty
-            ? index.apps.sorted { index.name(of: $0).localizedStandardCompare(index.name(of: $1)) == .orderedAscending }
-            : index.search(query)
+            ? candidates.sorted { index.name(of: $0).localizedStandardCompare(index.name(of: $1)) == .orderedAscending }
+            : candidates
         guard let category else { return matches }
         return matches.filter { AppCategory.of($0) == category }
     }
@@ -338,7 +357,7 @@ struct AppsLauncherView: View {
     }
 
     var body: some View {
-        let results = state.results(in: kit.appIndex)
+        let results = state.results(in: kit.appIndex, pins: model.apps)
         VStack(spacing: AppsLauncher.barGap) {
             searchBar(results)
             resultsPanel(results)
@@ -349,7 +368,7 @@ struct AppsLauncherView: View {
             searchFocused = true
             withAnimation(Self.entrance(reduceMotion: reduceMotion)) { shown = true } completion: { entered() }
         }
-        .onChange(of: state.query) { state.selection = 0 }
+        .onChange(of: state.query) { state.selection = 0; if mode != .launch { model.systemError = nil } }
         .onChange(of: state.category) { state.selection = 0 }
         .onChange(of: results.count) { _, count in state.count = count; state.selection = min(state.selection, max(0, count - 1)) }
         .onExitCommand(perform: close)
@@ -378,7 +397,7 @@ struct AppsLauncherView: View {
     /// A plain button over an NSMenu: unlike SwiftUI's Menu, accessibility clients can reach and press it.
     private var optionsMenu: some View {
         Button {
-            if let view = optionsButton.view { AppsLauncher.shared.presentOptions(state.optionsMenu(apps: kit.appIndex.apps), view) }
+            if let view = optionsButton.view { AppsLauncher.shared.presentOptions(state.optionsMenu(apps: kit.appIndex.search("", includingPins: model.apps, availableOnly: true)), view) }
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold)).foregroundStyle(.secondary).frame(width: 30, height: 30).contentShape(Rectangle())
                 .background(StackAnchorView(anchor: optionsButton))
@@ -402,6 +421,12 @@ struct AppsLauncherView: View {
                 }
             }
             .overlay { emptyState(results) }
+            if mode != .launch {
+                Divider()
+                Button("Browse for an app…") { AppsLauncher.shared.browseForApplication(model: model, choose: choose) }
+                    .padding(.vertical, 10)
+                    .help("Choose an application from any folder or mounted drive")
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(shape)
@@ -449,7 +474,6 @@ struct AppsLauncherView: View {
         switch mode {
         case .launch: launch(app)
         case .add, .replace:
-            guard !(mode == .add && model.apps.contains(app)) else { return }
             if case .replace(let old) = mode { guard model.chooseApp(app, replacing: old) else { return } }
             else { guard model.chooseApp(app, replacing: nil) else { return } }
             kit.recordLaunch(app, query: state.query); close()

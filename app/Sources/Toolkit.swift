@@ -7,6 +7,9 @@ import IOKit.ps
 
 struct TaskItem: Codable, Identifiable { var id = UUID(); var title: String; var done = false }
 struct DockProfile: Codable, Identifiable {
+    var showClock: Bool? = nil
+    var showUsageCard: Bool? = nil
+    var showApplicationsStack: Bool? = nil
     var id = UUID(); var name: String; var apps: [String]; var widgets: [String]; var accent: String; var size: Double; var richWidgets: Bool? = nil; var theme: String? = nil; var widthFraction: Double? = nil; var alignment: Double? = nil; var elevation: Double? = nil; var edge: String? = nil; var albumColors: Bool? = nil; var entryOrder: [String]? = nil; var widgetShapes: [String: String]? = nil; var toolbarHeight: Double? = nil; var fitToolbarToContent: Bool? = nil
 }
 @MainActor final class Toolkit: ObservableObject {
@@ -133,10 +136,6 @@ struct DockProfile: Codable, Identifiable {
         if !canAccess(.clipboard) { clipboard = [] }
     }
     func toggle(_ kind: ToolKind, _ value: Bool) { guard !value || canAccess(kind) else { return }; if value { if !enabled.contains(kind.rawValue) { enabled.append(kind.rawValue) } } else { enabled.removeAll { $0 == kind.rawValue } } }
-    func moveWidget(_ kind: ToolKind, by offset: Int) {
-        guard let i = enabled.firstIndex(of: kind.rawValue), enabled.indices.contains(i + offset) else { return }
-        enabled.swapAt(i, i + offset)
-    }
     func tickNow() {
         if let end = focusEnd {
             seconds = max(0, Int(ceil(end.timeIntervalSinceNow)))
@@ -200,7 +199,7 @@ struct DockProfile: Codable, Identifiable {
         var found: [URL: Date?] = [:]
         for root in roots {
             guard let iterator = FileManager.default.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
-            for case let url as URL in iterator where url.pathExtension == "app" {
+            for case let url as URL in iterator where DockApp(url: url).isAvailable {
                 found[url.standardizedFileURL] = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
             }
         }

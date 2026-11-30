@@ -101,10 +101,7 @@ struct ToolTile: View {
                 if kind.hasConnectionSettings { model.openConnectionSettings(kind) } else { model.settingsAction?() }
             }
             Divider()
-            Button("Remove from Dock") { kit.toggle(kind, false) }
-            Divider()
-            Button("Move earlier") { kit.moveWidget(kind, by: -1) }
-            Button("Move later") { kit.moveWidget(kind, by: 1) }
+            DockWidgetLayoutCommands(kind: kind, model: model)
         }
         .popover(isPresented: $interaction.expanded, arrowEdge: kit.edge == "Top" ? .bottom : .top) {
             VStack(alignment: .leading, spacing: 15) {
@@ -223,23 +220,68 @@ struct ToolTileContents: View {
 struct WorkspaceSettings: View {
     @ObservedObject var model: DockModel
     @ObservedObject var kit: Toolkit
-    @Environment(\.widgetEffects) private var effects
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Label("Layout & profiles", systemImage: "rectangle.3.group").font(.headline)
+            Label("Display & visibility", systemImage: "display").font(.headline)
             StudioChoiceControl(title: "Display", selection: Binding(get: { String(kit.screenIndex) }, set: { if let index = Int($0), NSScreen.screens.indices.contains(index) { kit.screenIndex = index; model.screenID = DockModel.displayID(NSScreen.screens[index]) } }), options: NSScreen.screens.enumerated().map { StudioChoice(value: String($0.offset), title: $0.element.localizedName, icon: "display") })
             Toggle("Automatically hide and show the Dock", isOn: $kit.autoHide)
             Toggle("Hide when windows overlap", isOn: $kit.hideOnOverlap)
             Toggle("Include unpinned running apps", isOn: $kit.showRunning)
-            HStack { TextField("Name this layout…", text: $kit.profileName); Button("Save layout") { model.saveProfile() }.disabled(kit.profileName.trimmingCharacters(in: .whitespaces).isEmpty) }
-            ForEach(kit.profiles) { profile in
-                HStack { Text(profile.name); Spacer(); Button("Apply") { model.applyProfile(profile) }; Button("Remove") { kit.profiles.removeAll { $0.id == profile.id } } }
-            }
-            HStack { Button("Export layouts…") { effects(.exportProfiles(model)) }; Button("Import layouts…") { effects(.importProfiles(model)) } }
+            Button("Saved layouts…") { model.openStudioSection(.layouts) }
             Divider()
             LoginSettings(utility: kit.utilities)
 
         }.padding(18).background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+struct StudioSavedLayouts: View {
+    @ObservedObject var model: DockModel
+    @ObservedObject var kit: Toolkit
+    @Environment(\.widgetEffects) private var effects
+    @State private var removed: (profile: DockProfile, index: Int)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                TextField("Name this layout…", text: $kit.profileName)
+                    .textFieldStyle(.roundedBorder).onSubmit { model.saveProfile() }
+                Button("Save layout") { model.saveProfile() }
+                    .disabled(kit.profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if kit.profiles.isEmpty {
+                Text("Save your current apps, widgets, and appearance to switch back to them later.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(Array(kit.profiles.enumerated()), id: \.element.id) { index, profile in
+                HStack {
+                    Label(profile.name, systemImage: "rectangle.3.group")
+                    Spacer()
+                    Button("Apply") { model.applyProfile(profile) }.accessibilityLabel("Apply " + profile.name)
+                    Button("Remove") {
+                        removed = (profile, index)
+                        kit.profiles.removeAll { $0.id == profile.id }
+                    }.accessibilityLabel("Remove " + profile.name)
+                }
+                Divider()
+            }
+            if let removed {
+                HStack {
+                    Text("Removed “\(removed.profile.name)”").font(.callout)
+                    Button("Undo removal") {
+                        kit.profiles.insert(removed.profile, at: min(removed.index, kit.profiles.count))
+                        self.removed = nil
+                    }
+                }
+            }
+            HStack {
+                Button("Undo layout change") { model.undoStudioLayout() }.disabled(model.studioHistory.isEmpty)
+                Spacer()
+                Button("Import layouts…") { effects(.importProfiles(model)) }
+                Button("Export layouts…") { effects(.exportProfiles(model)) }.disabled(kit.profiles.isEmpty)
+            }
+            if let message = model.layoutTransferMessage { Text(message).font(.callout).foregroundStyle(.secondary) }
+        }
     }
 }
 

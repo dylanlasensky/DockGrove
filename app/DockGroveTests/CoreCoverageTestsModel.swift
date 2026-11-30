@@ -194,7 +194,7 @@ private func usageResponse() throws -> UsageResponse {
         XCTAssertTrue(restarted.chooseApp(replacement, replacing: missing))
         XCTAssertEqual(restarted.apps, [a, replacement])
         XCTAssertEqual(restarted.entryOrder.first, "app:" + replacement.id)
-        restarted.undoAppChange()
+        restarted.undoStudioLayout()
         XCTAssertEqual(restarted.apps, [a, missing])
         XCTAssertEqual(restarted.entryOrder, profile.entryOrder)
         restarted.remove(a)
@@ -266,6 +266,36 @@ private func usageResponse() throws -> UsageResponse {
         XCTAssertNil(model.usage)
     }
 
+    func testUndoAcrossLauncherLibraryAndLiveDragKeepsEachChangeSeparate() throws {
+        let model = model(purchases: false)
+        let base = try makeApp("Base"), first = try makeApp("First"), second = try makeApp("Second")
+        model.apps = [base]
+        model.toolkit.enabled = []
+        XCTAssertTrue(model.chooseApp(first, replacing: nil))
+        XCTAssertTrue(model.placeStudioItem(DockStudioItem(kind: .app, value: second.id)))
+        XCTAssertEqual(model.apps, [base, first, second])
+        let firstTwoChanges = model.studioHistory.map(\.id)
+        XCTAssertEqual(Set(firstTwoChanges).count, 2)
+
+        model.iconSize = 56
+        model.undoStudioLayout()
+        XCTAssertEqual(model.apps, [base, first])
+        XCTAssertEqual(model.iconSize, 56, "Undoing a pin preserves other settings")
+        XCTAssertTrue(model.placeStudioItem(DockStudioItem(kind: .widget, value: ToolKind.notes.rawValue)))
+        XCTAssertNotEqual(model.studioHistory.last?.id, firstTwoChanges[0])
+        let order = model.entryOrder
+        model.moveEntry("notes", onto: "app:" + base.id)
+        XCTAssertNotEqual(model.entryOrder, order)
+        model.undoStudioLayout()
+        XCTAssertEqual(model.entryOrder, order)
+        model.undoStudioLayout()
+        XCTAssertEqual(model.toolkit.enabled, [])
+        XCTAssertEqual(model.apps, [base, first])
+        model.undoStudioLayout()
+        XCTAssertEqual(model.apps, [base])
+        XCTAssertTrue(model.studioHistory.isEmpty)
+    }
+
     func testAppEditingOpeningAndPicker() async throws {
         let model = model()
         let a = try makeApp("Alpha"), b = try makeApp("Beta"), c = try makeApp("Gamma")
@@ -315,9 +345,10 @@ private func usageResponse() throws -> UsageResponse {
         model.chooseExportURL = { export }
         model.exportProfiles()
         XCTAssertTrue(FileManager.default.fileExists(atPath: export.path))
+        XCTAssertEqual(model.layoutTransferMessage, "Exported to layouts.json.")
         model.chooseExportURL = { self.directory.appendingPathComponent("missing/layouts.json") }
         model.exportProfiles()
-        XCTAssertEqual(model.systemError, "Could not export layouts.")
+        XCTAssertEqual(model.layoutTransferMessage, "Could not export layouts.")
 
         // Import: valid export, then a file that is not a layout list.
         model.systemError = nil
@@ -326,11 +357,65 @@ private func usageResponse() throws -> UsageResponse {
         model.chooseImportURL = { export }
         model.importProfiles()
         XCTAssertEqual(model.toolkit.profiles.count, before * 2)
+        XCTAssertEqual(model.layoutTransferMessage, "Imported 1 layout.")
+        XCTAssertEqual(Set(model.toolkit.profiles.map(\.id)).count, before * 2)
         let invalid = directory.appendingPathComponent("invalid.json")
         try Data("{}".utf8).write(to: invalid)
         model.chooseImportURL = { invalid }
         model.importProfiles()
-        XCTAssertEqual(model.systemError, "This file is not a valid DockGrove layout export.")
+        XCTAssertEqual(model.layoutTransferMessage, "This file is not a valid DockGrove layout export.")
+    }
+
+    func testStarterSetsPreserveExistingItemsAndUndoAsOneChange() {
+        let dock = model(purchases: false)
+        dock.toolkit.enabled = ["calculator", "focus", "tasks"]
+        let order = ["calculator", "clock", "tasks", "focus"]
+        dock.entryOrder = order
+        let apps = dock.apps
+        XCTAssertTrue(dock.addStarterSet(.study).isEmpty)
+        XCTAssertTrue(dock.studioHistory.isEmpty)
+        XCTAssertEqual(dock.addStarterSet(.projects), [.files, .notes])
+        XCTAssertEqual(dock.toolkit.enabled, ["calculator", "focus", "tasks", "files", "notes"])
+        XCTAssertTrue(dock.addStarterSet(.projects).isEmpty)
+        XCTAssertEqual(dock.studioHistory.count, 1)
+        dock.undoStudioLayout()
+        XCTAssertEqual(dock.toolkit.enabled, ["calculator", "focus", "tasks"])
+        XCTAssertEqual(dock.entryOrder, order)
+        XCTAssertEqual(dock.apps, apps)
+        let freeDock = model(purchases: true)
+        XCTAssertTrue(freeDock.addStarterSet(.downtime).isEmpty)
+        XCTAssertTrue(freeDock.studioHistory.isEmpty)
+    }
+
+    func testSwitchingSavedLayoutsRestoresAndUndoesBuiltInsAndStyle() throws {
+        let dock = model(purchases: false)
+        dock.toolkit.profileName = "Morning"
+        dock.showClock = true
+        dock.entryOrder = ["add", "clock"]
+        dock.showUsageCard = true
+        dock.showApplicationsStack = true
+        dock.theme = "Pearl"
+        dock.saveProfile()
+        let saved = try XCTUnwrap(dock.toolkit.profiles.last)
+        let roundTrip = try JSONDecoder().decode(DockProfile.self, from: JSONEncoder().encode(saved))
+        dock.showClock = false
+        dock.showUsageCard = false
+        dock.showApplicationsStack = false
+        dock.theme = "Glass"
+        dock.toolkit.edge = "Top"
+        dock.applyProfile(roundTrip)
+        XCTAssertTrue(dock.showClock && dock.showUsageCard && dock.showApplicationsStack)
+        XCTAssertEqual(dock.theme, "Pearl")
+        dock.undoStudioLayout()
+        XCTAssertFalse(dock.showClock || dock.showUsageCard || dock.showApplicationsStack)
+        XCTAssertEqual(dock.theme, "Glass")
+        XCTAssertEqual(dock.toolkit.edge, "Top")
+        dock.showClock = true
+        let legacy = try JSONDecoder().decode(DockProfile.self, from: Data(#"{"name":"Old desk","id":"D7D0EA71-B2EB-4FC1-929E-AF48D34FD0A1","apps":[],"widgets":[],"accent":"Blue","size":48}"#.utf8))
+        dock.applyProfile(legacy)
+        XCTAssertTrue(dock.entryOrder.isEmpty)
+        XCTAssertTrue(dock.showClock)
+        XCTAssertFalse(dock.showUsageCard || dock.showApplicationsStack)
     }
 
     // MARK: Toolkit
@@ -465,7 +550,7 @@ private func usageResponse() throws -> UsageResponse {
         model.toolkit.enabled = ["search", "bogus"]
         model.entryOrder = ["removed-entry"]
         model.moveEntry("app:" + c.id, onto: "app:" + a.id)
-        XCTAssertEqual(model.entryOrder.last, "removed-entry")
+        XCTAssertEqual(model.entryOrder.first, "removed-entry", "a temporarily unavailable tile retains its saved slot")
         XCTAssertEqual(model.orderedEntries.first?.id, "app:" + c.id)
         model.reorder(c.id, before: b)
         XCTAssertEqual(model.apps, [a, c, b])
@@ -474,7 +559,7 @@ private func usageResponse() throws -> UsageResponse {
         XCTAssertEqual(model.apps, [b, a, c])
         model.remove(a)
         XCTAssertEqual(model.apps, [b, c])
-        model.undoAppChange()
+        model.undoStudioLayout()
         XCTAssertEqual(model.apps.count, 3)
     }
 
@@ -670,7 +755,8 @@ private func usageResponse() throws -> UsageResponse {
     func testToolkitTimerTasksAndWidgetOrder() async {
         let store = defaults()
         store.set(Data("not json".utf8), forKey: "tasks")
-        let kit = Toolkit(store: store, purchasesEnabled: true)
+        let dock = DockModel(defaults: store, purchasesEnabled: true)
+        let kit = dock.toolkit
         XCTAssertTrue(kit.tasks.isEmpty)
         kit.note = "n"; kit.richWidgets = false; kit.showRunning = false
         kit.draftTask = "  Write  "; kit.addTask(); kit.addTask()
@@ -687,9 +773,9 @@ private func usageResponse() throws -> UsageResponse {
         XCTAssertFalse(kit.enabled.contains("clipboard"))
         kit.toggle(.tasks, true); kit.toggle(.tasks, true)
         XCTAssertEqual(kit.enabled, ["search", "focus", "tasks"])
-        kit.moveWidget(.search, by: 1)
+        XCTAssertTrue(dock.moveStudioEntry("search", by: 1))
         XCTAssertEqual(kit.enabled, ["focus", "search", "tasks"])
-        kit.moveWidget(.search, by: 9)
+        XCTAssertFalse(dock.moveStudioEntry("search", by: 9))
         XCTAssertEqual(kit.enabled, ["focus", "search", "tasks"])
 
         // An empty clipboard change is ignored.

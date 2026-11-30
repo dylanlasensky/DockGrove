@@ -71,6 +71,7 @@ import SwiftUI
 
     func testTileTogglesStackPopoverAndOffersFolderActions() {
         let model = model(apps: 3)
+        model.showApplicationsStack = true
         let harness = DockHarness(ApplicationsStackTile(model: model), size: CGSize(width: 90, height: 90))
         defer { harness.close() }
         let point = CGPoint(x: 45, y: 50)
@@ -131,6 +132,12 @@ import SwiftUI
         XCTAssertEqual(model.toolkit.appIndex.count, before + 1, "refresh rescans and finds the new app")
         harness.choose(["Options", "Remove from Dock"], inMenuAt: point)
         XCTAssertFalse(model.showApplicationsStack)
+        model.theme = "Graphite"
+        XCTAssertEqual(model.studioHistory.count, 1)
+        XCTAssertNotNil(model.studioHistory.last?.id)
+        model.undoStudioLayout()
+        XCTAssertTrue(model.showApplicationsStack)
+        XCTAssertEqual(model.theme, "Graphite")
     }
 
     func testStackSortOrders() throws {
@@ -551,6 +558,13 @@ import SwiftUI
         XCTAssertEqual(AppsLauncher.Mode.replace(sample).title, "Replace " + sample.name)
     }
 
+    /// AppKit exposes static text through AXValue. Buttons generally use AXLabel.
+    private func showsText(_ text: String, in harness: DockHarness) -> Bool {
+        harness.nodes().contains { node in
+            ["accessibilityValue", "accessibilityLabel", "accessibilityTitle"].contains { DockHarness.get(node, $0) as? String == text }
+        }
+    }
+
     func testAddModePinsOnceAndCloses() {
         let model = model(apps: 3)
         var closed = 0
@@ -565,6 +579,16 @@ import SwiftUI
         harness.spin(0.2)
         harness.press("Sample 01")
         XCTAssertEqual(model.apps.count, 1, "an app already in the Dock is not added again")
+        XCTAssertEqual(closed, 1)
+        XCTAssertEqual(model.systemError, "That application is already in the Dock.")
+        harness.enter("Sample 01")
+        harness.spin(0.2)
+        XCTAssertNil(model.systemError)
+        let pinnedField = harness.textFields()[0]
+        if let action = pinnedField.action { NSApp.sendAction(action, to: pinnedField.target, from: pinnedField) }
+        harness.spin()
+        XCTAssertEqual(model.systemError, "That application is already in the Dock.")
+        XCTAssertTrue(showsText("That application is already in the Dock.", in: harness), "Return exposes the same visible status as clicking a pinned result")
         XCTAssertEqual(closed, 1)
         // Return adds the selected (top) match; a vanished bundle reports the error inline and stays open.
         harness.enter("Sample 02")
@@ -599,6 +623,83 @@ import SwiftUI
         harness.press("Sample 01")
         XCTAssertEqual(model.apps, [new])
         XCTAssertEqual(closed, 1)
+    }
+
+    func testBrowseForAppAddsAndReplacesOutsideSearchRoots() throws {
+        let model = model(apps: 2)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("CustomApps-" + UUID().uuidString)
+        folders.append(folder)
+        let external = DockApp(url: folder.appendingPathComponent("Studio Tool.app"))
+        try FileManager.default.createDirectory(at: external.url, withIntermediateDirectories: true)
+        let ordinaryFile = folder.appendingPathComponent("Plain Text.app")
+        try Data("hello".utf8).write(to: ordinaryFile)
+        let disconnected = DockApp(url: folder.appendingPathComponent("Unmounted.app"))
+        let paths = [ordinaryFile, disconnected.url, external.url].map(\.path)
+        XCTAssertEqual(DockApp.savedApps(paths), [disconnected, external])
+        let scanned = Toolkit.applicationRecords([folder.path]).map(\.path)
+        XCTAssertFalse(scanned.contains(ordinaryFile.standardizedFileURL.path))
+        XCTAssertTrue(scanned.contains(external.id))
+        XCTAssertFalse(model.placeStudioItem(DockStudioItem(kind: .app, value: ordinaryFile.standardizedFileURL.path)))
+        var answer: URL?
+        model.chooseApplicationFile = { _ in answer }
+        let state = AppsChooserState()
+        var closed = 0
+        let add = DockHarness(AppsLauncherView(model: model, kit: model.toolkit, state: state, mode: .add) { closed += 1 }, size: AppsLauncher.panelSize)
+        defer { add.close() }
+        add.enter("Studio Tool")
+        add.spin(0.3)
+        XCTAssertEqual(state.count, 0)
+        XCTAssertTrue(showsText("No Results", in: add))
+        add.press("Browse for an app…")
+        XCTAssertEqual(closed, 0)
+        XCTAssertEqual(state.query, "Studio Tool", "Cancel keeps the search")
+        answer = ordinaryFile
+        add.press("Browse for an app…")
+        XCTAssertTrue(model.apps.isEmpty)
+        answer = external.url
+        add.press("Browse for an app…")
+        XCTAssertEqual(model.apps, [external])
+        XCTAssertEqual(closed, 1)
+        let index = model.toolkit.appIndex
+        XCTAssertEqual(state.results(in: index, pins: [external, disconnected]), [external])
+        XCTAssertEqual(index.search("ST", includingPins: [external], availableOnly: true), [external])
+        XCTAssertTrue(index.search("SxT", includingPins: [external], availableOnly: true).isEmpty)
+        let old = try XCTUnwrap(index.search("Sample 00").first)
+        model.apps = [old]
+        let replace = DockHarness(AppsLauncherView(model: model, kit: model.toolkit, state: AppsChooserState(), mode: .replace(old)) { closed += 1 }, size: AppsLauncher.panelSize)
+        defer { replace.close() }
+        replace.press("Browse for an app…")
+        XCTAssertEqual(model.apps, [external])
+        XCTAssertEqual(closed, 2)
+        model.undoStudioLayout()
+        XCTAssertEqual(model.apps, [old])
+        XCTAssertTrue(launched.isEmpty)
+    }
+
+    func testFilePickerKeepsTheChooserOnCancelAndIgnoresStaleSelection() {
+        let launcher = AppsLauncher.shared, model = model(apps: 1)
+        var presentations = 0
+        launcher.present = { _ in presentations += 1 }
+        launcher.show(model: model, mode: .add, query: "Sample")
+        let originalPanel = launcher.panel
+        model.chooseApplicationFile = { _ in
+            launcher.dismissForFocusChange()
+            XCTAssertTrue(launcher.panel === originalPanel, "Finder taking focus must preserve the chooser")
+            launcher.browseForApplication(model: model) { _ in XCTFail("Nested picker should not run") }
+            return nil
+        }
+        launcher.browseForApplication(model: model) { _ in XCTFail("Cancel should not choose an app") }
+        XCTAssertEqual(presentations, 2)
+        XCTAssertEqual(launcher.chooser.query, "Sample")
+        model.chooseApplicationFile = { _ in
+            launcher.closeEditing()
+            return model.toolkit.appIndex.search("Sample 00").first?.url
+        }
+        launcher.browseForApplication(model: model) { _ in XCTFail("A closed or replaced chooser must ignore a stale selection") }
+        XCTAssertNil(launcher.panel)
+        launcher.show(model: model)
+        launcher.dismissForFocusChange()
+        XCTAssertNil(launcher.panel, "Normal focus loss still dismisses the launcher")
     }
 
     func testExistingLayoutDoesNotGainApplicationsStack() {

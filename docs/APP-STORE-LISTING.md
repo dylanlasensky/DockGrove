@@ -434,10 +434,10 @@ No account or sign-in is needed. There's no DockGrove account or server. Optiona
 
 HOW TO TEST
 1. Launch DockGrove. Open Settings from the menu-bar icon or the sliders button on the bar.
-2. Library: drag a widget or app into Your Dock, or onto the bar. Right-click a tile for move and remove commands. Undo layout reverts changes.
+2. Click + on the bar and choose Browse Widgets. Search for “timer” and add Focus. In Library, expand Arrange items on your Dock to reorder tiles. Undo layout reverses changes.
 3. Click the Focus tile and start a 5-minute session. Add a task in Tasks.
 4. Appearance: change the theme, color pack, icon size, and widget shape.
-5. Behavior: save a named layout, then add an extra bar.
+5. Open Saved layouts in the sidebar and save a named layout. Use Manage docks to add an extra bar.
 6. Quit from the menu-bar icon. The menu-bar icon always offers Settings, show or hide, and Quit.
 
 IN-APP PURCHASES
@@ -465,7 +465,7 @@ SYSTEM DOCK OPTION
 Settings > Behavior > Use DockGrove as my Dock sets the system Dock's auto-hide preferences so the two bars don't overlap, after recording the original values. Turning it off, quitting, or choosing Restore Apple Dock from the menu-bar icon restores those values. The system Dock restarts briefly when this changes. The option is off by default.
 
 NOTCH
-Settings > Appearance > Notch quick access applies only on Macs with a camera housing.
+Settings > Appearance > Notch applies only on Macs with a camera housing.
 
 THIRD PARTIES
 DockGrove is independent and isn't affiliated with any named provider.

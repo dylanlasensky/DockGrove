@@ -18,13 +18,20 @@ import AppKit
         }
         window.orderOut(nil)
     }
+    let firstLaunchDomain = "DockGrove.NativePreview." + UUID().uuidString
+    let firstLaunchDefaults = UserDefaults(suiteName: firstLaunchDomain)!
+    defer { firstLaunchDefaults.removePersistentDomain(forName: firstLaunchDomain) }
+    let firstLaunchModel = DockModel(defaults: firstLaunchDefaults)
     let originalTheme = model.theme, originalWidgets = model.toolkit.enabled
     defer { model.theme = originalTheme; model.toolkit.enabled = originalWidgets }
     model.theme = "Automatic"; model.toolkit.enabled = ["focus"]
     for (label, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
         try capture(DockView(model: model).environment(\.colorScheme, scheme), "dock-" + label, width: 1300, height: 130)
         try capture(SettingsView(model: model).environment(\.colorScheme, scheme), "settings-" + label, width: 1080, height: 780)
+        try capture(SettingsView(model: firstLaunchModel, showQuickStart: true).environment(\.colorScheme, scheme), "factory-first-run-" + label, width: 960, height: 690)
         try capture(SettingsView(model: model, showQuickStart: true).environment(\.colorScheme, scheme), "quick-start-minimum-" + label, width: 960, height: 690)
+        try capture(SettingsView(model: model, section: .appearance).environment(\.colorScheme, scheme), "appearance-minimum-" + label, width: 960, height: 690)
+        try capture(SettingsView(model: model, section: .layouts).environment(\.colorScheme, scheme), "saved-layouts-minimum-" + label, width: 960, height: 690)
         try capture(SettingsView(model: model, section: .behavior).environment(\.colorScheme, scheme), "behavior-minimum-" + label, width: 960, height: 690)
         try capture(SettingsView(model: model, section: .connections).environment(\.colorScheme, scheme), "connections-minimum-" + label, width: 960, height: 690)
         try capture(AppsLauncherView(model: model, kit: model.toolkit, state: AppsChooserState(), mode: model.apps.first.map { .replace($0) } ?? .add, close: {}).environment(\.colorScheme, scheme), "app-picker-" + label, width: 760, height: 560)

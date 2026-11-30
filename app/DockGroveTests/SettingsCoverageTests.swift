@@ -7,7 +7,7 @@ import AppKit
     private lazy var store = SettingsFakePurchaseStore()
     private var log: [String] = []
 
-    private func settings(_ model: DockModel, _ section: StudioSection, access: StudioAccess = .fixed(tier: .full), height: CGFloat = 3000) -> SettingsHarness {
+    private func settings(_ model: DockModel, _ section: StudioSection, access: StudioAccess = .fixed(tier: .full), width: CGFloat = 1080, height: CGFloat = 3000) -> SettingsHarness {
         model.closeSettingsAction = { [unowned self] in self.log.append("close") }
         model.manageDocksAction = { [unowned self] in self.log.append("manage") }
         model.changeDockAction = { [unowned self] in self.log.append("dock:\($0)") }
@@ -16,7 +16,7 @@ import AppKit
         model.settingsAction = { [unowned self] in self.log.append("settings") }
         let view = SettingsView(model: model, section: section, purchases: store, terminate: { [unowned self] _ in self.log.append("quit") })
             .environment(\.studioAccess, access)
-        return SettingsHarness(view, width: 1080, height: height)
+        return SettingsHarness(view, width: width, height: height)
     }
     private func tempApp(_ name: String) throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SettingsCoverage." + UUID().uuidString)
@@ -26,7 +26,7 @@ import AppKit
         return app
     }
 
-    func testQuickStartCanBeSkippedAndReopenedAtMinimumSize() {
+    func testQuickStartCanBeSkippedAndReopenedAtMinimumSize() throws {
         let model = makeSettingsModel(self)
         let originalApps = model.apps.map(\.id), originalWidgets = model.toolkit.enabled
         let harness = settings(model, .library, height: 690)
@@ -34,10 +34,43 @@ import AppKit
         harness.press("Quick start guide")
         harness.press("Skip guide")
         harness.press("Quick start guide")
-        harness.press("Choose apps and widgets")
+        harness.press("Add Projects widgets")
+        XCTAssertEqual(model.toolkit.enabled, ["files", "notes", "calculator"])
+        harness.press("Undo")
+        XCTAssertEqual(model.toolkit.enabled, originalWidgets)
+        harness.press("Browse widgets")
+        XCTAssertTrue(harness.textFields().contains { $0.placeholderString == "Search widgets or tasks" })
+        model.openStudioSection(.layouts)
+        harness.settle()
+        XCTAssertTrue(harness.textFields().contains { $0.placeholderString == "Name this layout…" })
         harness.press("Quick start guide")
-        harness.press("Review Dock behavior")
+        let first = try tempApp("Alpha"), second = try tempApp("Beta"), external = try tempApp("Outside")
+        model.toolkit.appIndexStore = AppIndexStore(url: nil)
+        model.toolkit.applicationRoots = [first.deletingLastPathComponent().path, second.deletingLastPathComponent().path]
+        harness.press("Choose apps…")
+        let deadline = Date().addingTimeInterval(5)
+        while model.toolkit.scanningApps && Date() < deadline { harness.settle() }
+        XCTAssertEqual(try XCTUnwrap(harness.textFields().first { $0.placeholderString == "Find an app" }).stringValue, "")
         XCTAssertEqual(model.apps.map(\.id), originalApps)
+        harness.press("Add Alpha to Dock")
+        harness.press("Add Beta to Dock")
+        XCTAssertEqual(model.apps, [DockApp(url: first), DockApp(url: second)])
+        XCTAssertFalse(log.contains("close"), "Choosing several apps keeps the gallery open")
+        model.chooseApplicationFile = { _ in nil }
+        harness.press("Browse for an app")
+        XCTAssertEqual(model.apps.count, 2)
+        model.chooseApplicationFile = { _ in external }
+        harness.press("Browse for an app")
+        XCTAssertEqual(model.apps.last, DockApp(url: external))
+        harness.press("Browse for an app")
+        XCTAssertEqual(model.apps.count, 3)
+        XCTAssertEqual(model.systemError, "That application is already in the Dock.")
+        harness.press("In my Dock")
+        harness.type("Alpha", into: harness.textFields()[0])
+        model.openStudioSection(.library)
+        harness.settle()
+        XCTAssertEqual(try XCTUnwrap(harness.textFields().first { $0.placeholderString == "Search widgets or tasks" }).stringValue, "")
+        XCTAssertNotNil(harness.element("library.category.All"))
         XCTAssertEqual(model.toolkit.enabled, originalWidgets)
         XCTAssertEqual(Companion.displayName("Black cat"), "Tuxedo cat")
         XCTAssertEqual(Companion.displayName("Golden dog"), "Golden retriever")
@@ -45,9 +78,65 @@ import AppKit
         XCTAssertEqual(Companion.displayName("Fox"), "Fox")
     }
 
+    func testFindSettingOpensExactPaneAndCanSearchWidgetLibrary() throws {
+        let model = makeSettingsModel(self)
+        let harness = settings(model, .library, width: 960, height: 690)
+        defer { harness.close() }
+        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: harness.window.windowNumber, context: nil, characters: "k", charactersIgnoringModifiers: "k", isARepeat: false, keyCode: 40))
+        XCTAssertTrue(harness.window.performKeyEquivalent(with: key))
+        harness.settle()
+        func searchField() throws -> NSTextField {
+            try XCTUnwrap(harness.textFields().first { $0.placeholderString == "Search settings" })
+        }
+        harness.type("change my dock width", into: try searchField(), submit: true)
+        let picker = try XCTUnwrap(harness.segments().first { $0.label(forSegment: 0) == "Theme & Color" })
+        XCTAssertEqual(picker.label(forSegment: picker.selectedSegment), "Size & Position")
+        harness.press("Find a setting")
+        harness.type("pomodoro", into: try searchField())
+        harness.press("Search widgets for “pomodoro”")
+        let librarySearch = try XCTUnwrap(harness.textFields().first { $0.placeholderString == "Search widgets or tasks" })
+        XCTAssertEqual(librarySearch.stringValue, "pomodoro")
+        harness.press("Focus, add to Dock")
+        XCTAssertEqual(model.toolkit.enabled, ["focus"])
+        harness.press("Find a setting")
+        harness.press("Back")
+        XCTAssertEqual(librarySearch.stringValue, "pomodoro", "Backing out should preserve the user’s previous search")
+        harness.press("Find a setting")
+        harness.type("no-such-setting-unique", into: try searchField(), submit: true)
+        harness.press("Clear settings search")
+        XCTAssertEqual(try searchField().stringValue, "")
+        harness.type("snap windows", into: try searchField())
+        harness.press("Window snapping")
+        harness.settle(0.2)
+        XCTAssertTrue(harness.views(NSScrollView.self).contains { $0.contentView.bounds.minY > 0 })
+        harness.press("Find a setting")
+        harness.press("Back")
+        XCTAssertFalse(log.contains("close"))
+        harness.press("Find a setting")
+        harness.type("rearrange", into: try searchField(), submit: true)
+        harness.press("Focus, Dock preview tile")
+        harness.press("Remove Focus from Dock")
+        XCTAssertTrue(model.toolkit.enabled.isEmpty)
+        harness.press("Undo layout")
+        XCTAssertEqual(model.toolkit.enabled, ["focus"])
+        harness.press("Find a setting")
+        harness.type("add apps", into: try searchField(), submit: true)
+        XCTAssertNotNil(harness.textFields().first { $0.placeholderString == "Find an app" })
+        XCTAssertNotNil(harness.element("Browse for an app"))
+    }
+
+    func testFindSettingFiltersUnavailableDestinations() {
+        XCTAssertEqual(StudioSettingsTask.matches("dark mode", primary: true, activated: true).first?.title, "Theme & color")
+        XCTAssertEqual(StudioSettingsTask.matches("log in", primary: true, activated: true).first?.title, "Display & login")
+        XCTAssertTrue(StudioSettingsTask.matches("notch", primary: false, activated: true).isEmpty)
+        XCTAssertTrue(StudioSettingsTask.matches("snap windows", primary: false, activated: true).isEmpty)
+        XCTAssertEqual(StudioSettingsTask.matches("", primary: true, activated: false).map(\.section), [.purchases])
+    }
+
     func testSectionMetadata() {
-        XCTAssertEqual(StudioSection.allCases.map(\.icon).count, 5)
-        XCTAssertEqual(Set(StudioSection.allCases.map(\.subtitle)).count, 5)
+        XCTAssertEqual(Set(StudioSection.allCases.map(\.icon)).count, 6)
+        XCTAssertEqual(Set(StudioSection.allCases.map(\.subtitle)).count, 6)
     }
 
     func testCompanionSampleRendersWithoutStartingAnAnimation() throws {
@@ -85,7 +174,7 @@ import AppKit
         let done = harness.controls().filter { $0.minX > 900 }.first!
         harness.click(done)
         XCTAssertEqual(log.last, "close")
-        for frame in harness.controls().filter({ $0.maxX < 200 }).prefix(5) { harness.click(frame) }
+        for section in StudioSection.allCases { harness.press(section.title(storeKit: true)) }
         model.codexConnectionSelected = true
         harness.settle()
         model.connectionSettingsKind = .calendar
@@ -109,23 +198,58 @@ import AppKit
         harness.close()
     }
 
-    /// The six category chips: the only row of six short controls.
-    private func chips(_ harness: SettingsHarness) -> [CGRect] {
-        let short = harness.controls().filter { $0.minX > 200 && $0.height < 40 }
-        let rows = Dictionary(grouping: short) { Int($0.maxY) }
-        return rows.values.first { $0.count == 6 }?.sorted { $0.minX < $1.minX } ?? []
+    func testLibraryCatalogUnderstandsTasksAndRanksNamesFirst() {
+        func ids(_ term: String, category: String = "All") -> [String] {
+            StudioLibraryWidget.search(term, category: category).map(\.id)
+        }
+        let all = ids("   ")
+        XCTAssertEqual(Set(all), Set(ToolKind.allCases.map(\.rawValue) + ["clock", "usage"]))
+        XCTAssertEqual(all.count, Set(all).count)
+        XCTAssertTrue(StudioLibraryWidget.all.allSatisfy { !$0.summary.isEmpty })
+        XCTAssertEqual(ids("  CÁLENdar  ").first, "calendar")
+        XCTAssertEqual(ids("clock").first, "clock")
+        XCTAssertTrue(ids("clock").contains("clocks"))
+        XCTAssertEqual(ids("set a timer"), ["focus"])
+        XCTAssertEqual(ids("memory CPU"), ["system"])
+        XCTAssertEqual(ids("black cat"), ["pet"])
+        XCTAssertEqual(ids("black cat", category: "Developer"), [])
+        XCTAssertEqual(ids("dragon", category: "Companions"), ["pet"])
+        XCTAssertEqual(ids("chat gpt"), ["usage"])
+        XCTAssertEqual(ids("OpenAI API usage").first, "openaiUsage")
+        XCTAssertEqual(ids("time zones"), ["clocks"])
+        XCTAssertTrue(ids("play music").contains("spotify"))
+        XCTAssertEqual(ids("..."), [])
+        XCTAssertFalse(ids("a").isEmpty)
+    }
+
+    func testLibraryShowsRelevantAvailableWidgetsFirstOnlyWhenBrowsingAll() {
+        let model = makeSettingsModel(self)
+        func ids(_ tier: AccessTier, _ query: String = "", category: String = "All", dockOnly: Bool = false) -> [String] {
+            StudioLibraryWidget.gallery(query: query, category: category, dockOnly: dockOnly, model: model, access: .fixed(tier: tier)).map(\.id)
+        }
+        for (tier, firstRow) in [(AccessTier.full, ["focus", "clock", "pet"]), (.plus, ["focus", "clock", "calendar"]), (.free, ["focus", "clock", "tasks"])] {
+            let all = ids(tier)
+            XCTAssertEqual(Array(all.prefix(3)), firstRow)
+            XCTAssertEqual(Array(all.dropFirst(3)), StudioLibraryWidget.all.map(\.id).filter { !firstRow.contains($0) })
+        }
+        XCTAssertEqual(ids(.full, category: "Media"), StudioLibraryWidget.search("", category: "Media").map(\.id))
+        XCTAssertEqual(ids(.free, "calendar").first, "calendar", "Explicit searches include matching locked widgets")
+        model.toolkit.enabled = ["focus", "pet"]
+        XCTAssertEqual(ids(.free, dockOnly: true), ["focus"])
     }
 
     func testLibraryWidgetsSearchCategoriesAndCards() {
         let model = makeSettingsModel(self)
         let harness = settings(model, .library)
         defer { harness.close() }
-        let row = chips(harness)
-        XCTAssertEqual(row.count, 6)
-        for chip in row.reversed() { harness.click(chip) } // ends on All
+        for category in ["Everyday", "Productivity", "Media", "Developer", "Companions", "All"] {
+            harness.press("library.category." + category)
+        }
         harness.type("zzzz-nothing", into: harness.textFields()[0])
         XCTAssertNil(harness.source("focus"))
-        harness.type("focus", into: harness.textFields()[0])
+        harness.press("Browse all widgets")
+        XCTAssertEqual(harness.textFields()[0].stringValue, "")
+        harness.type("set a timer", into: harness.textFields()[0])
         harness.source("focus")?.clicked?()
         XCTAssertFalse(model.toolkit.enabled.contains("focus"), "Browsing does not change the layout")
         harness.press("Focus, add to Dock")
@@ -133,11 +257,74 @@ import AppKit
         harness.settle()
         harness.source("focus")?.clicked?()
         XCTAssertTrue(model.toolkit.enabled.contains("focus"), "Browsing cannot remove a widget")
-        harness.press("Focus, remove from Dock")
-        XCTAssertFalse(model.toolkit.enabled.contains("focus"))
-        harness.type("", into: harness.textFields()[0])
+        harness.press("In my Dock")
+        harness.type("memory", into: harness.textFields()[0])
+        harness.press("Clear search")
+        XCTAssertEqual(harness.textFields()[0].stringValue, "")
+        harness.type("memory", into: harness.textFields()[0])
+        // Clearing text keeps In my Dock active, so this unpinned widget still has no result.
+        harness.press("Browse all widgets")
+        harness.type("set a timer", into: harness.textFields()[0])
+        harness.press("In my Dock")
         model.setWidgetShape(.circle, for: .focus)
         harness.settle()
+        harness.press("Focus, remove from Dock")
+        XCTAssertFalse(model.toolkit.enabled.contains("focus"))
+        harness.press("Browse all widgets")
+        harness.type("memory", into: harness.textFields()[0])
+        XCTAssertNotNil(harness.source("system"), "Reset restores the full gallery")
+    }
+
+    func testLibrarySearchFocusCommand() throws {
+        let model = makeSettingsModel(self)
+        let harness = settings(model, .library)
+        defer { harness.close() }
+        let field = try XCTUnwrap(harness.textFields().first)
+        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
+                                                  windowNumber: harness.window.windowNumber, context: nil,
+                                                  characters: "f", charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3))
+        XCTAssertTrue(harness.window.performKeyEquivalent(with: key))
+        harness.settle()
+        XCTAssertNotNil(field.currentEditor(), "Command-F focuses the editable search field")
+    }
+
+    func testLibraryBuiltInsUseNormalPlacementAndUndo() {
+        let model = makeSettingsModel(self)
+        let harness = settings(model, .library)
+        defer { harness.close() }
+        harness.type("local time", into: harness.textFields()[0])
+        harness.press("Clock, add to Dock")
+        XCTAssertTrue(model.showClock)
+        XCTAssertNil(harness.element("Set up Clock"))
+        harness.press("Clock, remove from Dock")
+        XCTAssertFalse(model.showClock)
+        model.undoStudioLayout()
+        XCTAssertTrue(model.showClock)
+        harness.type("ChatGPT", into: harness.textFields()[0])
+        harness.press("Codex usage, add to Dock")
+        XCTAssertTrue(model.showUsageCard)
+        harness.press("In my Dock")
+        harness.press("Codex usage, remove from Dock")
+        XCTAssertFalse(model.showUsageCard)
+        harness.press("Browse all widgets")
+        harness.type("openai", into: harness.textFields()[0])
+        XCTAssertNotNil(harness.source("openaiUsage"), "The API widget remains distinct from Codex limits")
+    }
+
+    func testLibraryCodexCardHonorsPurchaseAccess() {
+        let model = makeSettingsModel(self)
+        model.showUsageCard = true
+        let harness = settings(model, .library, access: .fixed(tier: .plus))
+        defer { harness.close() }
+        harness.type("Codex", into: harness.textFields()[0])
+        XCTAssertFalse(harness.views(NativeStudioDragSource.SourceView.self).contains { $0.item?.kind == .usage })
+        XCTAssertNil(harness.element("Set up Codex usage"), "a saved pin cannot open locked setup")
+        harness.press("In my Dock")
+        harness.press("Browse all widgets")
+        harness.type("Codex", into: harness.textFields()[0])
+        harness.press("Codex usage, view access options")
+        XCTAssertEqual(store.calls.first, "load")
+        XCTAssertTrue(model.showUsageCard, "A locked selection preserves saved layout data")
     }
 
     func testLockedWidgetCardOpensPurchases() {
@@ -149,6 +336,66 @@ import AppKit
         harness.press("Weather, view access options")
         harness.settle(0.1)
         XCTAssertEqual(store.calls.first, "load", "A locked card opens Purchases")
+    }
+
+    func testPinnedServiceSetupOpensTheSelectedProviderWithoutConnecting() throws {
+        let model = makeSettingsModel(self)
+        let harness = settings(model, .library, width: 960, height: 690)
+        defer { harness.close() }
+        var presentations = 0
+        model.settingsAction = { presentations += 1 }
+        for (kind, control) in [(ToolKind.calendar, "setup.calendar.access"), (.reminders, "Allow / refresh Reminders access"), (.spotify, "Open Spotify")] {
+            model.openStudioSection(.library)
+            harness.settle()
+            let field = try XCTUnwrap(harness.textFields().first)
+            harness.type(kind.title, into: field)
+            let beforeAdd = presentations
+            XCTAssertNil(harness.element("Set up " + kind.title))
+            harness.press(kind.title + ", add to Dock")
+            XCTAssertEqual(presentations, beforeAdd, "pinning stays in the Library")
+            harness.press("Set up " + kind.title)
+            XCTAssertEqual(presentations, beforeAdd + 1)
+            XCTAssertEqual(model.connectionSettingsKind, kind)
+            XCTAssertNotNil(harness.element(control), "\(kind.title) should present the \(control) control")
+        }
+        XCTAssertFalse(model.toolkit.calendar.connected)
+        XCTAssertFalse(model.toolkit.spotify.connected)
+        XCTAssertTrue(model.toolkit.utilities.reminders.isEmpty)
+    }
+
+    func testPinnedCodexAndAPICardsOpenDistinctMethods() throws {
+        let model = makeSettingsModel(self)
+        let harness = settings(model, .library, width: 960, height: 690)
+        defer { harness.close() }
+        for (query, title, usesToken) in [("OpenAI API usage", ToolKind.openaiUsage.title, true), ("Codex", "Codex usage", false)] {
+            model.openStudioSection(.library)
+            harness.settle()
+            harness.type(query, into: try XCTUnwrap(harness.textFields().first))
+            harness.press(title + ", add to Dock")
+            harness.press("Set up " + title)
+            XCTAssertEqual(model.codexConnectionSelected, !usesToken)
+            XCTAssertNotNil(harness.element("connection.openai"))
+            XCTAssertEqual(harness.textFields().contains { $0.placeholderString == "Paste API token" }, usesToken)
+        }
+        XCTAssertFalse(model.codexSignIn.busy)
+        XCTAssertFalse(model.toolkit.openaiUsage.busy)
+    }
+
+    func testPinnedMusicCardOffersEachPlayer() throws {
+        let model = makeSettingsModel(self)
+        model.toolkit.enabled = ["music"]
+        let music = try XCTUnwrap(StudioLibraryWidget.all.first { $0.id == "music" })
+        let host = WidgetHost(StudioWidgetCard(widget: music, model: model, openPurchases: { XCTFail("Music is accessible") })
+            .environment(\.studioAccess, .fixed(tier: .plus)), width: 205, height: 205)
+        defer { host.close() }
+        for kind: ToolKind in [.spotify, .appleMusic] {
+            let name = "Set up " + kind.title
+            XCTAssertTrue(host.host.bounds.contains(try XCTUnwrap(host.center(of: name))), "the player is reachable at minimum card width")
+            host.press(name)
+            XCTAssertEqual(model.connectionSettingsKind, kind)
+        }
+        XCTAssertFalse(model.toolkit.spotify.connected)
+        XCTAssertFalse(model.toolkit.appleMusic.connected)
     }
 
     func testLibraryAppsTogglePinning() throws {
@@ -173,6 +420,22 @@ import AppKit
         XCTAssertEqual(model.apps.count, 1)
         harness.press("Remove Alpha from Dock")
         XCTAssertTrue(model.apps.isEmpty)
+        harness.press("In my Dock")
+        harness.press("Browse all apps")
+        let custom = try tempApp("External Studio App")
+        model.apps = [DockApp(url: custom), DockApp(url: second)]
+        harness.settle()
+        harness.type("External Studio", into: harness.textFields()[0])
+        XCTAssertNotNil(harness.source(custom.standardizedFileURL.path), "The broad Apps search also includes custom pins")
+        harness.press("Clear search")
+        harness.press("In my Dock")
+        harness.type("Beta", into: harness.textFields()[0])
+        harness.press("Clear search")
+        XCTAssertEqual(harness.textFields()[0].stringValue, "")
+        harness.type("External Studio", into: harness.textFields()[0])
+        XCTAssertNotNil(harness.source(custom.standardizedFileURL.path), "Pinned apps outside scanned locations stay manageable")
+        harness.press("Remove External Studio App from Dock")
+        harness.press("Browse all apps")
         harness.type("Beta", into: harness.textFields()[0])
         harness.type("nothing-matches", into: harness.textFields()[0])
         // Refresh scans only the temporary application root.
@@ -182,34 +445,42 @@ import AppKit
         XCTAssertEqual(harness.textFields()[0].stringValue, "focus")
         harness.select(1, in: harness.segments()[0])
         XCTAssertEqual(harness.textFields()[0].stringValue, "nothing-matches")
+        model.studioSectionRequests.send(.library)
+        harness.settle()
+        XCTAssertEqual(harness.segments()[0].selectedSegment, 0)
+        XCTAssertEqual(harness.textFields()[0].stringValue, "")
     }
 
-    func testAppearanceControls() {
+    func testAppearanceControls() throws {
         let model = makeSettingsModel(self)
         model.isAdditionalDock = true
-        model.accent = "not-a-pack-color"
-        let harness = settings(model, .appearance, height: 3400)
+        let harness = settings(model, .appearance, height: 780)
         defer { harness.close() }
-        let content = { (rect: CGRect) in rect.minX > 200 }
-        harness.clickAll { content($0) && $0.maxY < 2900 }
-        harness.type("Studio Dock", into: harness.textFields().first { $0.placeholderString == "Dock name" }!)
+        let panes = try XCTUnwrap(harness.segments().first)
+        harness.select(1, in: panes)
+        let name = try XCTUnwrap(harness.textFields().first { $0.placeholderString == "Dock name" })
+        harness.type("Studio Dock", into: name)
         XCTAssertEqual(model.dockName, "Studio Dock")
-        let edge = harness.segments().last!
+        let edge = try XCTUnwrap(harness.segments().first { $0.label(forSegment: 0) == "Bottom" })
         harness.select(2, in: edge)
         XCTAssertEqual(model.toolkit.edge, "Floating")
+        harness.select(0, in: panes)
+        let well = try XCTUnwrap(harness.views(NSColorWell.self).first)
+        well.color = .systemRed
+        if let action = well.action { NSApp.sendAction(action, to: well.target, from: well) }
         harness.settle()
-        if let well = harness.views(NSColorWell.self).first {
-            well.color = .systemRed
-            if let action = well.action { NSApp.sendAction(action, to: well.target, from: well) }
-            harness.settle()
-        }
-        harness.clickAll { content($0) && $0.maxY < 2900 }
+        XCTAssertTrue(model.accent.hasPrefix("#"))
     }
 
-    func testAppearanceWithNotchRenders() {
+    func testAppearanceWithNotchRenders() throws {
         let model = makeSettingsModel(self)
-        let harness = settings(model, .appearance, height: 3400)
-        harness.close()
+        let harness = settings(model, .appearance, height: 780)
+        defer { harness.close() }
+        let panes = try XCTUnwrap(harness.segments().first)
+        XCTAssertEqual(panes.segmentCount, 4)
+        harness.select(3, in: panes)
+        harness.press("Compact")
+        XCTAssertEqual(model.notchWidth, 640)
     }
 
     func testBehaviorRendersInSettings() {

@@ -1,21 +1,30 @@
 import AppKit
 import SwiftUI
 import Combine
+import UniformTypeIdentifiers
 
 struct DockApp: Identifiable, Equatable {
     let url: URL
     var id: String { url.standardizedFileURL.path }
     static func == (lhs: DockApp, rhs: DockApp) -> Bool { lhs.id == rhs.id }
     var name: String { FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "") }
-    var isAvailable: Bool { FileManager.default.fileExists(atPath: id) }
+    private enum Availability { case available, missing, invalid }
+    private var availability: Availability {
+        guard url.isFileURL, url.pathExtension.lowercased() == "app" else { return .invalid }
+        var directory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) else { return .missing }
+        return directory.boolValue ? .available : .invalid
+    }
+    var isAvailable: Bool { availability == .available }
     /// Retain explicit pins even when their volume is disconnected; reject malformed imported paths.
     static func savedApps(_ paths: [String]) -> [DockApp] {
         var seen = Set<String>()
         return paths.compactMap { path in
             guard path.hasPrefix("/"), !path.contains("\0") else { return nil }
             let url = URL(fileURLWithPath: path).standardizedFileURL
-            guard url.pathExtension.lowercased() == "app", seen.insert(url.path).inserted else { return nil }
-            return DockApp(url: url)
+            let app = DockApp(url: url)
+            guard app.availability != .invalid, seen.insert(url.path).inserted else { return nil }
+            return app
         }
     }
     var icon: NSImage { NSWorkspace.shared.icon(forFile: url.path) }
@@ -69,10 +78,9 @@ struct DockApp: Identifiable, Equatable {
     var stackPreviewCache: (key: String, apps: [DockApp])?
     @Published var snappingEnabled: Bool { didSet { defaults.set(snappingEnabled, forKey: "snappingEnabled") } }
     @Published var snapRequiresOption: Bool { didSet { defaults.set(snapRequiresOption, forKey: "snapRequiresOption") } }
-    @Published var studioHistory: [DockStudioSnapshot] = []
+    @Published var studioHistory: [DockLayoutChange] = []
     var appPickerWindow: NSWindow?
     var companionWindow: NSWindow?
-    @Published var appHistory: [([DockApp], [String])] = []
     var tileFrames: [String:CGRect] = [:]
     var isAdditionalDock = false
     var manageDocksAction: (() -> Void)?
@@ -89,6 +97,7 @@ struct DockApp: Identifiable, Equatable {
     var scheme: ColorScheme? { (theme == "System" || theme == "Automatic") ? nil : theme == "Pearl" ? .light : .dark }
 
     @Published var systemError: String?
+    @Published var layoutTransferMessage: String?
     let toolkit: Toolkit
     let defaults: UserDefaults
     let codexSignIn = AISignIn()
@@ -96,15 +105,20 @@ struct DockApp: Identifiable, Equatable {
     @Published var codexConnectionSelected = false
     func openCodexConnection() {
         codexConnectionSelected = true
-        settingsAction?()
+        openStudioSection(.connections)
     }
     @Published var connectionSettingsKind: ToolKind?
     func openConnectionSettings(_ kind: ToolKind) {
         codexConnectionSelected = false
         connectionSettingsKind = kind
-        settingsAction?()
+        openStudioSection(.connections)
     }
     var settingsAction: (() -> Void)?
+    let studioSectionRequests = PassthroughSubject<StudioSection, Never>()
+    func openStudioSection(_ section: StudioSection) {
+        settingsAction?()
+        studioSectionRequests.send(section)
+    }
     var closeSettingsAction: (() -> Void)?
     var changeDockAction: ((Bool) -> Void)?
     /// Asks for confirmation, then stops replacing the Dock and puts back the user's original settings.
@@ -113,6 +127,7 @@ struct DockApp: Identifiable, Equatable {
     /// System side effects, replaceable so tests never launch apps, show panels or run the Codex CLI.
     var openApplication: (URL, @escaping (Error?) -> Void) -> Void = DockModel.launch
     var reportApplicationError: (String) -> Void = DockModel.showApplicationError
+    var chooseApplicationFile: (String) -> URL? = SystemPicker(allowedContentTypes: [.applicationBundle]).chooseFile(message:)
     var chooseExportURL: () -> URL? = DockModel.runSavePanel
     var chooseImportURL: () -> URL? = DockModel.runOpenPanel
     var fetchUsage: (String) throws -> UsageResponse = UsageClient.fetch(custom:)
@@ -253,52 +268,68 @@ struct DockApp: Identifiable, Equatable {
         }
     }
     func addApps() { showAppPicker() }
-    func remove(_ app: DockApp) { rememberApps(); apps.removeAll { $0.id == app.id }; entryOrder.removeAll { $0 == "app:" + app.id }; persistApps() }
+    func remove(_ app: DockApp) { rememberTileOrder(); apps.removeAll { $0.id == app.id }; entryOrder.removeAll { $0 == "app:" + app.id }; persistApps() }
     func move(_ app: DockApp, by offset: Int) {
-        guard let index = apps.firstIndex(of: app), apps.indices.contains(index + offset) else { return }
-        rememberApps()
-        let source = apps[index], target = apps[index + offset]
-        moveEntry("app:" + source.id, onto: "app:" + target.id)
-        apps.swapAt(index, index + offset); persistApps()
+        moveStudioEntry("app:" + app.id, by: offset)
     }
     var runningApps: [DockApp] {
         guard toolkit.showRunning else { return [] }
         return NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap { $0.bundleURL.map { DockApp(url: $0) } }.filter { !apps.contains($0) && !["DockGrove.app", "WaveDock.app"].contains($0.url.lastPathComponent) }
     }
     func pin(_ app: DockApp) { _ = chooseApp(app, replacing: nil) }
-    var orderedEntries: [DockEntry] {
-        let available = apps.map(DockEntry.app) + runningApps.map(DockEntry.app) + [.add] + (showUsageCard && canAccessAI ? [.usage] : []) + toolkit.enabled.compactMap(ToolKind.init(rawValue:)).filter { canAccess($0) }.map(DockEntry.tool) + (showClock ? [.clock] : [])
+    var orderedEntries: [DockEntry] { orderedEntries(includingLiveItems: true) }
+    var studioEntries: [DockEntry] { orderedEntries(includingLiveItems: false) }
+    private func orderedEntries(includingLiveItems: Bool) -> [DockEntry] {
+        let liveItems: [DockEntry] = includingLiveItems ? runningApps.map(DockEntry.app) + [.add] : []
+        let available = apps.map(DockEntry.app) + liveItems + (showUsageCard && canAccessAI ? [.usage] : []) + toolkit.enabled.compactMap(ToolKind.init(rawValue:)).filter { canAccess($0) }.map(DockEntry.tool) + (showClock ? [.clock] : [])
         var seen=Set<String>()
         let unique=available.filter { seen.insert($0.id).inserted }
         let lookup=Dictionary(uniqueKeysWithValues:unique.map { ($0.id,$0) })
         var ordered=Set<String>()
         return entryOrder.compactMap { ordered.insert($0).inserted ? lookup[$0] : nil } + unique.filter { !ordered.contains($0.id) }
     }
-    func moveEntry(_ source:String, onto target:String) {
-        var ids=orderedEntries.map(\.id)
-        guard let from=ids.firstIndex(of:source),let to=ids.firstIndex(of:target),from != to else { return }
-        let item=ids.remove(at:from); ids.insert(item,at:to)
-        entryOrder=ids + entryOrder.filter { !ids.contains($0) }
+    func moveEntry(_ source: String, onto target: String) {
+        let previous = orderedEntries.map(\.id)
+        guard canUseFeatures, let from = previous.firstIndex(of: source), let to = previous.firstIndex(of: target), from != to else { return }
+        rememberTileOrder(includingWidgets: true)
+        var moved = previous
+        moved.remove(at: from)
+        moved.insert(source, at: to)
+        writeTileOrder(moved, replacing: previous)
     }
     func dropApp(_ path: String, onto target: DockApp) {
         guard let source = apps.firstIndex(where: { $0.id == path }), let destination = apps.firstIndex(of: target), source != destination else { return }
+        rememberTileOrder()
         let item = apps.remove(at: source); apps.insert(item, at: destination); persistApps()
     }
     func reorder(_ path: String, before target: DockApp) {
         guard let origin = apps.firstIndex(where: { $0.id == path }), let dest = apps.firstIndex(of: target), origin != dest else { return }
+        rememberTileOrder()
         let item = apps.remove(at: origin); apps.insert(item, at: origin < dest ? dest - 1 : dest); persistApps()
     }
     func saveProfile() {
         let name = toolkit.profileName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        toolkit.profiles.append(DockProfile(name: name, apps: apps.map(\.id), widgets: toolkit.enabled, accent: accent, size: iconSize, richWidgets: toolkit.richWidgets, theme: theme, widthFraction: widthFraction, alignment: alignment, elevation: elevation, edge: toolkit.edge, albumColors: albumColors, entryOrder: entryOrder, widgetShapes: toolkit.widgetShapes, toolbarHeight: toolbarHeight, fitToolbarToContent: fitToolbarToContent)); toolkit.profileName = ""
+        let profile = DockProfile(
+            showClock: showClock, showUsageCard: showUsageCard, showApplicationsStack: showApplicationsStack,
+            name: name, apps: apps.map(\.id), widgets: toolkit.enabled, accent: accent, size: iconSize,
+            richWidgets: toolkit.richWidgets, theme: theme, widthFraction: widthFraction, alignment: alignment,
+            elevation: elevation, edge: toolkit.edge, albumColors: albumColors, entryOrder: entryOrder,
+            widgetShapes: toolkit.widgetShapes, toolbarHeight: toolbarHeight, fitToolbarToContent: fitToolbarToContent
+        )
+        toolkit.profiles.append(profile)
+        toolkit.profileName = ""
     }
     func applyProfile(_ profile: DockProfile) {
+        rememberStudioLayout(includingAppearance: true)
+        if let value = profile.showClock { showClock = value }
+        if let value = profile.showUsageCard { showUsageCard = value }
+        if let value = profile.showApplicationsStack { showApplicationsStack = value }
         toolkit.widgetShapes = WidgetShapeStyle.validated(profile.widgetShapes ?? [:])
         let height = profile.toolbarHeight ?? 92
         toolbarHeight = height.isFinite ? min(180, max(88, height)) : 92
         fitToolbarToContent = profile.fitToolbarToContent ?? true
-        if let order=profile.entryOrder { entryOrder=Array(order.prefix(1000)) }
+        entryOrder = Array((profile.entryOrder ?? []).prefix(1000))
         if let value=profile.theme, ["Automatic","Glass","Graphite","Pearl","System"].contains(value) { theme=value }
         if let value=profile.widthFraction,value.isFinite { widthFraction=min(1,max(0.35,value)) }
         if let value=profile.alignment,value.isFinite { alignment=min(1,max(0,value)) }
@@ -306,14 +337,18 @@ struct DockApp: Identifiable, Equatable {
         if let value=profile.edge,["Top","Bottom","Floating"].contains(value), !replacingDock { toolkit.edge=value }
         if let value=profile.albumColors { albumColors=value }
         if let rich = profile.richWidgets { toolkit.richWidgets = rich }
-        var seen = Set<String>()
         apps = DockApp.savedApps(profile.apps)
-        seen.removeAll()
+        var seen = Set<String>()
         toolkit.enabled = profile.widgets.filter { ToolKind(rawValue: $0) != nil && seen.insert($0).inserted }; accent = profile.accent; iconSize = max(32, min(64, profile.size)); persistApps()
     }
     func exportProfiles() {
         if let url = chooseExportURL() {
-            do { try JSONEncoder().encode(toolkit.profiles).write(to: url, options: .atomic) } catch { systemError = "Could not export layouts." }
+            do {
+                try JSONEncoder().encode(toolkit.profiles).write(to: url, options: .atomic)
+                layoutTransferMessage = "Exported to \(url.lastPathComponent)."
+            } catch {
+                layoutTransferMessage = "Could not export layouts."
+            }
         }
     }
     func importProfiles() {
@@ -323,8 +358,16 @@ struct DockApp: Identifiable, Equatable {
                 guard let size = attributes[.size] as? NSNumber, size.intValue <= 1_000_000 else { throw UsageError.service }
                 let data = try Data(contentsOf: url); guard data.count <= 1_000_000 else { throw UsageError.service }
                 let imported = try JSONDecoder().decode([DockProfile].self, from: data)
-                for var profile in imported.prefix(100) { profile.id = UUID(); toolkit.profiles.append(profile) }
-            } catch { systemError = "This file is not a valid DockGrove layout export." }
+                let additions = imported.prefix(100).map { profile in
+                    var copy = profile
+                    copy.id = UUID()
+                    return copy
+                }
+                toolkit.profiles.append(contentsOf: additions)
+                layoutTransferMessage = additions.count == 1 ? "Imported 1 layout." : "Imported \(additions.count) layouts."
+            } catch {
+                layoutTransferMessage = "This file is not a valid DockGrove layout export."
+            }
         }
     }
     func reloadSignedInUsage() {
