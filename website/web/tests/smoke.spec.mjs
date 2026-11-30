@@ -162,12 +162,17 @@ test('mobile menu: Escape closes it wherever focus is and returns focus to the b
   await menu.click();
   await page.evaluate(()=>document.activeElement?.blur()); // Safari leaves a clicked button unfocused.
   assert.equal(await menu.getAttribute('aria-expanded'),'true');
+  const navLinks=page.locator('#main-navigation-links a');
+  assert.equal(await navLinks.count(),4);
+  assert(await navLinks.evaluateAll(links=>links.every(link=>link.getBoundingClientRect().height>=44)), 'all navigation links have full-size touch targets');
   await page.keyboard.press('Escape');
   assert.equal(await menu.getAttribute('aria-expanded'),'false');
   assert.equal(await onButton(),'Toggle navigation');
 
-  await menu.click();
-  await page.locator('#main-navigation-links a').first().focus();
+  await page.keyboard.press('Enter');
+  // Safari on macOS uses Option-Tab to include links with its default keyboard preference.
+  await page.keyboard.press(process.platform==='darwin'?'Alt+Tab':'Tab');
+  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('href')),'#features','keyboard navigation enters the expanded menu');
   await page.keyboard.press('Escape');
   assert.equal(await menu.getAttribute('aria-expanded'),'false');
   assert.equal(await onButton(),'Toggle navigation');
@@ -303,6 +308,12 @@ test('WebKit notch preview: hover opens and closes, a click keeps it open',async
 
  // A shelf opened by a button ignores the pointer leaving.
  assert.equal(await shelfOpen(),true,'starts open on Home');
+ const miniature = page.locator('#notch-desktop-preview');
+ assert.equal(await miniature.locator('button,input,[tabindex]').count(),0,'the illustration adds no duplicate controls');
+ await miniature.locator('label', {hasText:'Files'}).click();
+ assert.equal(await button('Files').getAttribute('aria-pressed'),'true');
+ await miniature.locator('label', {hasText:'Home'}).click();
+ assert.equal(await button('Home').getAttribute('aria-pressed'),'true');
  await mouse.move(point.x,point.y);
  await mouse.move(away.x,away.y);
  await page.waitForTimeout(900);

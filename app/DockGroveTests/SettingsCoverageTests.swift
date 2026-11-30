@@ -50,6 +50,31 @@ import AppKit
         XCTAssertEqual(Set(StudioSection.allCases.map(\.subtitle)).count, 5)
     }
 
+    func testCompanionSampleRendersWithoutStartingAnAnimation() throws {
+        let portrait = ImageRenderer(content: CompanionSamplePortrait().frame(width: 60, height: 54))
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(portrait.cgImage))
+        var visiblePixels = 0
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 {
+                visiblePixels += 1
+            }
+        }
+        XCTAssertGreaterThan(visiblePixels, 100)
+        XCTAssertLessThan(visiblePixels, bitmap.pixelsWide * bitmap.pixelsHigh)
+
+        let samples = SettingsHarness(VStack {
+            WidgetShowcase(kind: .pet)
+            ForEach([WidgetShapeStyle.square, .circle, .pill]) { style in
+                ShapedWidgetFace(kind: .pet, style: style, caption: "Companion", accent: .orange)
+            }
+        }, width: 220, height: 340)
+        defer { samples.close() }
+        XCTAssertTrue(samples.views(CompanionStage.self).isEmpty)
+        let live = SettingsHarness(ShapedWidgetFace(kind: .pet, style: .circle, caption: "Companion", accent: .orange, animal: "Miso"), width: 100, height: 100)
+        defer { live.close() }
+        XCTAssertEqual(live.views(CompanionStage.self).count, 1)
+    }
+
     func testSidebarActionsAndSectionSwitching() {
         let model = makeSettingsModel(self)
         let harness = settings(model, .connections, height: 1000)

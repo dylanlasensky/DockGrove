@@ -65,11 +65,14 @@ export async function api<T>(
     credentials: "same-origin",
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const result: unknown = await response.json().catch(() => ({}));
+  const result: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     // A JSON body may be anything: only a non-empty string reaches the visitor.
     const message = (result as { error?: unknown } | null)?.error;
     throw new Error(typeof message === "string" && message ? message : UNAVAILABLE_MESSAGE);
+  }
+  if (result === null || typeof result !== "object" || Array.isArray(result)) {
+    throw new Error(UNAVAILABLE_MESSAGE);
   }
   return result as T;
 }
@@ -203,11 +206,13 @@ export function assertLicense(license: unknown): string {
 }
 
 /** POST /api/recover {email}. */
-export function requestRecovery(
+export async function requestRecovery(
   email: string,
   fetchImpl: Fetch = fetch,
 ): Promise<RecoverResult> {
-  return api<RecoverResult>("/api/recover", { email: email.trim() }, fetchImpl);
+  const receipt = await api<RecoverResult>("/api/recover", { email: email.trim() }, fetchImpl);
+  if (receipt.accepted !== true) throw new Error(UNAVAILABLE_MESSAGE);
+  return receipt;
 }
 
 export const RECOVERY_REQUESTED_MESSAGE =
@@ -248,8 +253,15 @@ export async function downloadApp(
     body: JSON.stringify({ licenseKey }),
   });
   if (!response.ok) {
-    const data = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(data.error || DOWNLOAD_UNAVAILABLE_MESSAGE);
+    const data = await response.json().catch(() => null);
+    const message = data?.error;
+    throw new Error(typeof message === "string" && message ? message : DOWNLOAD_UNAVAILABLE_MESSAGE);
   }
-  return response.blob();
+  // A misrouted download may return the website or an error document with HTTP 200.
+  const archive = await response.blob();
+  const signature = new DataView(await archive.slice(0, 4).arrayBuffer());
+  if (signature.byteLength < 4 || signature.getUint32(0) !== 0x504b0304) {
+    throw new Error(DOWNLOAD_UNAVAILABLE_MESSAGE);
+  }
+  return archive;
 }

@@ -76,7 +76,7 @@ function DemoDock({light=false, graphite=false, accent, pet="dragon"}: {light?: 
     <AppIcons/>
     <span className={s.divider}/>
     <UsageFace/>
-    <div className={`${s.tile} ${s.music}`}><Image src="/assets/apps/spotify.png" alt="Spotify" width={44} height={44} unoptimized/><span><b>Deep focus</b><small>Spotify · Sample playlist</small><button className={s.musicControl} onClick={()=>setMusicPlaying(!musicPlaying)} aria-label={musicPlaying?"Pause Spotify preview":"Play Spotify preview"} aria-pressed={musicPlaying}><span aria-hidden="true">{musicPlaying?"Ⅱ":"▶"}</span> {musicPlaying?"Playing":"Paused"}</button></span></div>
+    <div className={`${s.tile} ${s.music}`}><Image src="/assets/apps/spotify.png" alt="Spotify" width={44} height={44} unoptimized/><span><b>Deep focus</b><small>Spotify · Sample playlist</small><button className={s.musicControl} onClick={()=>setMusicPlaying(!musicPlaying)} aria-label={musicPlaying?"Pause Spotify preview":"Play Spotify preview"}><svg width="8" height="8" viewBox="0 0 8 8" fill="currentColor" aria-hidden="true" focusable="false"><path d={musicPlaying ? "M1 0h2v8H1zm4 0h2v8H5z" : "M1 0l7 4-7 4z"}/></svg> {musicPlaying?"Pause":"Play"}</button></span></div>
     <div className={`${s.tile} ${s.cpu}`}><span className={s.usageRow}><b>CPU</b><span>18%</span></span><svg viewBox="0 0 100 28" aria-hidden="true"><path d="M0 24 L8 22 L14 23 L20 16 L26 19 L32 10 L38 16 L44 13 L50 17 L56 8 L62 14 L68 12 L74 19 L80 15 L86 20 L92 17 L100 19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/></svg><small>System activity</small></div>
     <div key={pet} className={`${s.tile} ${s.dockPet}`} role="img" aria-label={`${petName} in a companion widget`}><Pet name={pet}/></div>
     <WindowShelfPreview/>
@@ -95,20 +95,36 @@ export default function RefinedLanding(){
   const light:Light=mood==="Automatic"?null:mood==="Pearl";
   const [menu,setMenu]=useState(false);
   const menuButton=useRef<HTMLButtonElement>(null);
+  const navigation=useRef<HTMLElement>(null);
   useEffect(()=>{
     if(!menu)return;
     // On the document: Safari does not focus a clicked button, so focus may be outside the nav.
     const close=(event:KeyboardEvent)=>{if(event.key==="Escape"&&!event.defaultPrevented){event.preventDefault();setMenu(false);menuButton.current?.focus();}};
+    const dismissOutside=(event:Event)=>{if(event.target instanceof Node&&!navigation.current?.contains(event.target))setMenu(false);};
     document.addEventListener("keydown",close);
-    return ()=>document.removeEventListener("keydown",close);
+    document.addEventListener("focusin",dismissOutside);
+    document.addEventListener("pointerdown",dismissOutside);
+    return ()=>{
+      document.removeEventListener("keydown",close);
+      document.removeEventListener("focusin",dismissOutside);
+      document.removeEventListener("pointerdown",dismissOutside);
+    };
   },[menu]);
   const chosen=COMPANIONS[petIndex];
   const pet=chosen.file;
   return <div className={`home-theme ${s.page}`} data-motion={moving?"on":"off"} style={{"--blue":"#3478f6"} as CSSProperties}>
     <a href="#main" className={s.skip}>Skip to content</a>
-    <header className={s.header}><nav aria-label="Main navigation"><Brand href="#top"/><div id="main-navigation-links" className={`${s.navLinks} ${menu?s.open:""}`}>
-      {NAV.map(n=><a key={n.id} href={`#${n.id}`} className={focus===n.id?s.navActive:""} aria-current={focus===n.id?"location":undefined} onClick={()=>setMenu(false)}>{n.label}</a>)}
-    </div><a className={s.button} href="#download">Release details</a><button ref={menuButton} className={s.menu} aria-label="Toggle navigation" aria-expanded={menu} aria-controls="main-navigation-links" onClick={()=>setMenu(!menu)}>☰</button></nav></header>
+    <header className={s.header}>
+      <nav ref={navigation} aria-label="Main navigation">
+        <Brand href="#top"/>
+        <button ref={menuButton} type="button" className={s.menu} aria-label="Toggle navigation" aria-expanded={menu} aria-controls="main-navigation-links" onClick={()=>setMenu(!menu)}>☰</button>
+        <div id="main-navigation-links" className={`${s.navLinks} ${menu?s.open:""}`}>
+          {NAV.map(n=><a key={n.id} href={`#${n.id}`} className={focus===n.id?s.navActive:""} aria-current={focus===n.id?"location":undefined} onClick={()=>setMenu(false)}>{n.label}</a>)}
+          <a className={s.mobileReleaseLink} href="#download" onClick={()=>setMenu(false)}>Release details</a>
+        </div>
+        <a className={s.button} href="#download">Release details</a>
+      </nav>
+    </header>
     <main id="main">
       <section id="top" className={s.hero}>
         <div className={s.stage} role="group" aria-label="Interactive Dock illustration with sample data"><Image className={s.stageArt} src="/assets/silver-flow.webp" alt="" fill fetchPriority="high" loading="eager" unoptimized/><DemoDock/><div className={s.stageCaption}><span>Open the cube to explore sample windows.</span><button onClick={()=>setPaused(!paused)} aria-pressed={paused}>{paused?"Play motion":"Pause motion"}</button></div></div>
