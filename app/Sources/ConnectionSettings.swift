@@ -33,6 +33,7 @@ struct ConnectionSettingsButton: View {
 
 struct StudioConnections: View {
     @ObservedObject var model: DockModel
+    @StateObject private var interaction = TileInteraction()
     @Environment(\.studioAccess) private var access
     private var available: [ToolKind] {
         [.appleMusic, .spotify, .calendar, .googleCalendar, .reminders].filter { access.canAccess(model, $0) }
@@ -113,7 +114,7 @@ struct StudioConnections: View {
             } else if let kind = selected {
                 VStack(alignment: .leading, spacing: 16) {
                     Label(kind.title, systemImage: kind.icon).font(.headline)
-                    ToolTile(kind: kind, model: model, kit: model.toolkit).contents
+                    ToolTileContents(kind: kind, model: model, kit: model.toolkit, interaction: interaction)
                         .environment(\.connectionSetupAllowed, true)
                 }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 16))

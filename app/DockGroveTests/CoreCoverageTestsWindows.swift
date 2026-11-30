@@ -251,8 +251,8 @@ private func winWakeAccessibility() async {
             (CGPoint(x: 500, y: 400), nil), (CGPoint(x: -50, y: 400), nil)]
         for (point, expected) in cases { XCTAssertEqual(SnapZone.placement(at: point, screen: screen), expected) }
         let model = model()
-        model.rememberApps(); model.apps = []
-        model.undoAppChange(); model.undoAppChange()
+        model.rememberTileOrder(); model.apps = []
+        model.undoStudioLayout(); model.undoStudioLayout()
     }
 
     func testHelpersAndPlacementGeometry() {

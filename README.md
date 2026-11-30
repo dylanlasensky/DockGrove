@@ -13,9 +13,9 @@
 
 DockGrove runs on macOS 14 or later on Apple silicon and Intel Macs. The planned direct license is **$9.99 once** for version 1 and its maintenance updates on three personal Macs. Public purchases and commercial downloads are in preparation. Developers can build the app from source using Xcode. The [release checklist](docs/COMMERCE.md) covers checkout, signing and distribution.
 
-Compatible Macs can enable **Notch quick access** in Settings → Appearance. The resting notch matches the system camera housing. Hover or click to open a short horizontal strip. Home contains controls and searchable widgets; the second Files tab holds the file tray. Use the page controls to explore without growing the shelf. Appearance settings control the notch width, and Files has separate Tray and AirDrop drop zones. See [notch behavior and validation](docs/NOTCH.md).
+Compatible Macs can enable **Notch quick access** in Settings → Appearance → Notch. The resting notch matches the system camera housing. Hover or click to open a short horizontal strip. Home contains controls and searchable widgets; the second Files tab holds the file tray. Use the page controls to explore without growing the shelf. Appearance settings control the notch width, and Files has separate Tray and AirDrop drop zones. See [notch behavior and validation](docs/NOTCH.md).
 
-Toolbar dimensions are available in Settings → Appearance → Toolbar size. Drag a number badge left or right, or use its −/+ buttons, to adjust width, height, and icon size. Compact, Balanced, and Spacious previews apply presets; Fit width to content chooses between a content-sized bar and your chosen width. Changes save automatically and support Undo layout. Widget and display choices expand into searchable inline panels, and on/off settings use switches.
+Toolbar dimensions are available in Settings → Appearance → Size & Position. Drag a number badge left or right, or use its −/+ buttons, to adjust width, height, and icon size. Compact, Balanced, and Spacious previews apply presets; Fit width to content chooses between a content-sized bar and your chosen width. Changes save automatically and support Undo layout. Widget and display choices expand into searchable inline panels, and on/off settings use switches.
 
 Unavailable pinned apps keep their saved position, including when restoring a layout. A question-mark icon identifies a missing app or disconnected volume; right-click to replace or remove the pin.
 
@@ -74,13 +74,15 @@ The **Development** configuration builds a universal, ad-hoc-signed app with a s
 
 ## First setup
 
-1. Open Settings from the DockGrove icon in your menu bar or the sliders button in DockGrove.
-2. In **Library**, browse visual widget previews or switch to **Apps**. Drag a card into **Your Dock** or directly onto the actual DockGrove bar. Drop on the left or right half of a tile to choose its position. Existing items move without duplicating.
-3. Use the preview’s left/right arrows and page counter to browse the whole layout. Drag tiles to reorder them, drop onto **Drop to remove**, or right-click for move/remove commands. **Undo layout** restores recent edits. Changes save immediately; widget preview content is illustrative.
-4. In **Appearance → Widget shapes**, choose a widget and select Card, Square, Circle, or Pill. You can mix shapes in one Dock; compact shapes open the complete widget controls when clicked. Shapes travel with dragged widgets, save with named layouts, and support Undo layout. Choose a theme preview in **Appearance**, then adjust icon size, accent, rich cards, width, and position. Browse **16 color packs and 92 accents**, grouped into Essentials, Nature, Soft, Vivid, Earth, and Seasonal collections. Pack cards preview their swatches; select a pack, then choose its accent. New packs include light/dark variants. New installations follow the Mac’s appearance; existing themes are preserved.
-5. In **Behavior**, choose a display, automatic hiding, hide-on-overlap, clock, and window snapping. Enable **Use DockGrove as my Dock** for replacement mode. Your original Apple Dock preferences return when you turn replacement off or quit.
-6. Save or import named layouts under **Behavior**, and manage extra docks from the sidebar. App paths must exist on the destination Mac.
+1. Click **+** on DockGrove. Choose **Add App…** to search installed apps or **Browse Widgets…** to open the Library. In the app picker, **Browse for an app…** accepts an app from a custom folder or connected drive. You can also open Settings from the menu-bar icon or the sliders button.
+2. In **Library**, search for a task like “set a timer,” “memory,” or “black cat.” Each widget has a preview and a short description. Choose **Add to Dock**, or switch to **Apps** to pin an application. Select **In my Dock** to see and remove items you already added. For a starting point, open **Quick start guide**. **Choose apps…** lets you pin several apps in one visit. You can also choose a widget set. It adds only the missing widgets and offers **Undo**.
+3. Expand **Arrange items on your Dock** and select a tile. Use **Move earlier**, **Move later**, or **Remove**. Dragging also works across the preview and the bar. **Undo layout** reverses recent edits.
+4. Open **Appearance → Theme & Color** to follow your Mac’s appearance or choose a finish and accent. **Size & Position** controls the bar’s size and placement. **Widgets** controls card style and individual widget shapes. You can also right-click the bar and choose **Dock Appearance…**.
+5. In **Behavior**, choose a display, automatic hiding, hide-on-overlap, and window snapping. Enable **Use DockGrove as my Dock** for replacement mode. Your original Apple Dock preferences return when you turn replacement off or quit.
+6. Open **Saved layouts** in the sidebar to save, apply, import, or export a layout. Use **Manage docks…** to manage extra bars.
 7. In the direct-license build, use **Access** to activate your license or deactivate this Mac. In the StoreKit build, **Purchases** contains the Plus and Full Access offers and Restore Purchases.
+
+In Settings, choose **Find a setting** (⌘K) to jump straight to a control. Try “dock width,” “dark mode” or “window snapping.” Choose **Set up…** on a pinned account widget to open its connection settings.
 
 The DockGrove menu-bar icon always gives access to Settings, show/hide, usage refresh, Apple Dock restoration, and Quit. **Done** closes Settings. ⌘W closes Settings and ⌘Q quits while DockGrove is active.
 

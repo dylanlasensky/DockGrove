@@ -19,6 +19,22 @@ import Foundation
     precondition(index.search("users").isEmpty && index.search("users", includePaths: true).count == 1)
     precondition(index.search("  ").count == records.count && index.search("zzz").isEmpty)
 
+    precondition(index.search("VS Code").first?.id == "/Applications/Visual Studio Code.app")
+    precondition(index.search("vs-code").first?.id == "/Applications/Visual Studio Code.app")
+    precondition(index.search("VS C").first?.id == "/Applications/Visual Studio Code.app")
+    let commonApps = AppSearchIndex([
+        .init(path: "/Applications/Google Chrome.app", name: "Google Chrome", bundleIdentifier: nil, modified: nil),
+        .init(path: "/Applications/Messages.app", name: "Messages", bundleIdentifier: nil, modified: nil, aliases: ["iMessage", "SMS"])
+    ])
+    precondition(commonApps.search("GC").first?.id == "/Applications/Google Chrome.app")
+    precondition(commonApps.search("Gor").isEmpty, "unrelated letter subsequences should not match")
+    precondition(commonApps.search("SMS").first?.id == "/Applications/Messages.app")
+
+    let outside = DockApp(url: URL(fileURLWithPath: "/Volumes/Custom Apps/External Studio.app"))
+    precondition(commonApps.search("ES", includingPins: [outside], availableOnly: false).map(\.id) == [outside.id, "/Applications/Messages.app"])
+    precondition(commonApps.search("exter", includingPins: [outside], availableOnly: false) == [outside])
+    precondition(commonApps.search("ernal st", includingPins: [outside], availableOnly: false) == [outside])
+
     // Opening an app from a search teaches that query, and the learned lookup outranks name matches.
     precondition(index.search("x").first?.id == "/Applications/Xcode.app")
     var learned = index

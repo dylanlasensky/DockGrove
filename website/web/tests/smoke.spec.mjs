@@ -446,6 +446,31 @@ test('launcher search can pin and replace apps without duplicate pins', async ()
   });
 });
 
+test('individual accent choices update the Dock by mouse and keyboard', async () => {
+  await withHome({width: 390, height: 844}, async page => {
+    const studio = page.getByRole('group', {name: 'Preview Dock appearance'});
+    const colors = studio.getByRole('radiogroup', {name: 'Accent color'});
+    const preview = page.locator('#widgets').getByText(/Sample data\./);
+    const mint = colors.getByRole('radio', {name: 'Mint', exact: true});
+    const target = await mint.boundingBox();
+    assert.ok(target.width >= 44 && target.height >= 44);
+    await mint.check();
+    assert.match(await preview.innerText(), /Mint/);
+    await mint.press('ArrowRight');
+    assert.ok(await colors.getByRole('radio', {name: 'Blue', exact: true}).isChecked());
+    assert.match(await preview.innerText(), /Blue/);
+    await studio.getByLabel('Accent collection').selectOption('1');
+    assert.equal(await colors.locator('input:checked').count(), 1);
+    const sand = colors.getByRole('radio', {name: 'Coastal Sand'});
+    await sand.check();
+    await studio.getByRole('button', {name: 'Pearl'}).click();
+    assert.ok(await sand.isChecked());
+    assert.match(await preview.innerText(), /Pearl.*Coastal Sand/);
+    const dock = page.getByRole('group', {name: 'Customized Dock preview'});
+    assert.equal(await dock.evaluate(el => el.style.getPropertyValue('--accent')), '#A16A21');
+  });
+});
+
 test('phone Dock stays in one row and its windows can be searched, filtered and restored', async () => {
   for (const width of [320,390,768]) await withHome({width,height:844}, async page => {
     const hero = page.locator('#top');

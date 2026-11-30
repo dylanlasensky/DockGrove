@@ -183,7 +183,8 @@ import AppKit
     precondition(github.snapshot != nil, "Committing an unchanged text field must preserve the reading")
     github.repository = "other/repo"; precondition(github.snapshot == nil)
     print("PASS: GitHub reading survives unchanged text-field commits; changed repo clears stale data")
-    let kit = Toolkit(store: store), utility = kit.utilities
+    let layout = DockModel(defaults: store)
+    let kit = layout.toolkit, utility = kit.utilities
     kit.note = "Saved note"; kit.draftTask = "  Task  "; kit.addTask(); kit.draftTask = "   "; kit.addTask()
     precondition(kit.tasks.count == 1 && kit.tasks[0].title == "Task")
     kit.tasks[0].done = true
@@ -192,7 +193,8 @@ import AppKit
     for kind in ToolKind.allCases { kit.toggle(kind, true); kit.toggle(kind, true) }
     precondition(kit.enabled.count == ToolKind.allCases.count)
     let separatorIndex = kit.enabled.firstIndex(of: "separator")!
-    kit.moveWidget(.separator, by: -1); precondition(kit.enabled[separatorIndex - 1] == "separator")
+    precondition(layout.moveStudioEntry("separator", by: -1))
+    precondition(kit.enabled[separatorIndex - 1] == "separator")
     kit.resetTimer(5); precondition(kit.seconds == 300)
     kit.toggleTimer(); precondition(kit.focusEnd != nil); kit.toggleTimer(); precondition(kit.focusEnd == nil)
     kit.focusEnd = Date().addingTimeInterval(-1); kit.tickNow(); precondition(kit.focusFinished && kit.seconds == 0)

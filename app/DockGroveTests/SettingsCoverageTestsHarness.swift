@@ -130,16 +130,20 @@ import AppKit
         }
     }
 
-    func press(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
+    func element(_ label: String) -> NSObject? {
         var match: NSObject?
         func walk(_ value: Any, _ depth: Int) {
             guard match == nil, depth < 40, let node = value as? NSObject else { return }
-            let title = (DockHarness.get(node, "accessibilityLabel") as? String) ?? (DockHarness.get(node, "accessibilityTitle") as? String)
-            if title == label || (DockHarness.get(node, "accessibilityIdentifier") as? String) == label { match = node; return }
+            if ["accessibilityLabel", "accessibilityTitle", "accessibilityIdentifier", "accessibilityValue"].contains(where: {
+                DockHarness.get(node, $0) as? String == label
+            }) { match = node; return }
             for child in (DockHarness.get(node, "accessibilityChildren") as? [Any]) ?? [] { walk(child, depth + 1) }
         }
         walk(host, 0)
-        guard let match else { XCTFail("Missing control: \(label)", file: file, line: line); return }
+        return match
+    }
+    func press(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
+        guard let match = element(label) else { XCTFail("Missing control: \(label)", file: file, line: line); return }
         _ = match.perform(NSSelectorFromString("accessibilityPerformPress"))
         settle()
     }

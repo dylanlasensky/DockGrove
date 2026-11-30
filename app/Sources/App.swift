@@ -329,7 +329,7 @@ final class DockPanel: NSPanel {
         if show { if !panel.isVisible { panel.orderFrontRegardless() } }
         else if panel.isVisible { panel.orderOut(nil) }
     }
-    @objc func showSettings() { settings.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+    @objc func showSettings() { DockSystemEffect.handler(.present(settings)) }
     @objc func toggleVisibility() { model.setShown(!model.visible); updateVisibility() }
     /// ⌥⌘D and the status menu's "Turn Hiding On/Off".
     @objc func toggleHiding() { model.toggleHiding(); updateVisibility() }

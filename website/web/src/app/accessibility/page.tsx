@@ -83,10 +83,12 @@ export default function AccessibilityPage() {
           <li>Text fields in widgets, such as tasks and the calculator, submit with Return.</li>
         </ul>
         <p>
-          Reordering does not require dragging: app tiles have Move left and Move right, and widgets
-          have Move earlier and Move later, in their menus. Widgets can also be added or removed with
-          a click in Settings. The Windows widget moves a selected window with its controls, as an
-          alternative to dragging it to a screen edge.
+          In the Library, press <strong>⌘F</strong>, type a widget name or task and choose <strong>Add to Dock</strong>.
+          Select <strong>In my Dock</strong> to find its <strong>Remove from Dock</strong> button.
+          In <strong>Arrange items on your Dock</strong>, select a tile and choose <strong>Move earlier</strong> or <strong>Move later</strong>.
+          In Settings, <strong>⌘K</strong> opens <strong>Find a setting</strong>. Return opens the first match and Escape goes back.
+          The Windows widget also offers
+          buttons to place a selected window on a screen edge.
         </p>
 
         <h2>Reduce Motion</h2>
@@ -129,7 +131,7 @@ export default function AccessibilityPage() {
         <ul className="my-4 list-disc space-y-2 pl-5 text-[var(--muted)]">
           <li>
             <strong>VoiceOver.</strong> Some icon-only buttons rely on a tooltip instead of an
-            explicit label. App tiles do not announce whether an app is running.
+            explicit label. App tiles expose their running state to assistive technology.
           </li>
           <li>
             <strong>Keyboard.</strong> No shortcut moves focus into the Dock, so opening a Dock tile

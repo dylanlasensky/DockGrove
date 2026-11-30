@@ -95,6 +95,7 @@ struct CalendarAgendaView: View {
             if setupAllowed {
                 if calendar.google { Text("Add Google in Internet Accounts, then allow access and select calendars below.").font(.caption) }
                 Toggle("Allow calendar access", isOn: Binding(get: { calendar.connected }, set: { $0 ? calendar.connect() : calendar.disconnect() })).disabled(calendar.loading)
+                    .accessibilityIdentifier("setup.calendar.access")
                 Button("Open Internet Accounts") { calendar.open(URL(string: "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension")!) }
             } else { ConnectionSettingsButton() }
             if calendar.connected { Button("Refresh", action: calendar.connect).disabled(calendar.loading) }

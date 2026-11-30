@@ -1,6 +1,6 @@
 # Horizontal notch strip
 
-Enable **Settings → Appearance → Notch quick access** on a compatible display. DockGrove detects the camera housing with `NSScreen.safeAreaInsets`, `auxiliaryTopLeftArea`, and `auxiliaryTopRightArea`; it does not rely on a Mac model list.
+Enable **Settings → Appearance → Notch** on a compatible display. DockGrove detects the camera housing with `NSScreen.safeAreaInsets`, `auxiliaryTopLeftArea`, and `auxiliaryTopRightArea`; it does not rely on a Mac model list.
 
 The collapsed panel exactly matches the system camera housing. Hover or click to expand a strip with adjustable width, capped to the screen. In Appearance settings, drag the Notch width number, use its minus/plus buttons, or choose Compact (640), Balanced (760), or Wide (1000). The preferred width is saved across launches, with a 600–1600-point range. Its content adds only 112 points below the camera row: on the development Mac, the total expanded size is 760×144 points, down from 760×356. The camera area remains empty.
 

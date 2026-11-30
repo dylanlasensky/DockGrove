@@ -29,7 +29,31 @@ struct DockStudioItem: Codable, Transferable, Equatable {
     }
 }
 
+enum DockStarterSet: String, CaseIterable {
+    case study = "Study", projects = "Projects", downtime = "Downtime"
+
+    var widgets: [ToolKind] {
+        switch self {
+        case .study: return [.focus, .tasks]
+        case .projects: return [.files, .notes, .calculator]
+        case .downtime: return [.music, .pet, .water]
+        }
+    }
+}
+
+struct SavedLayoutAppearance {
+    var theme: String
+    var accent: String
+    var albumColors: Bool
+    var richWidgets: Bool
+    var alignment: Double
+    var elevation: Double
+    var edge: String
+    var applicationsStack: Bool
+}
+
 struct DockStudioSnapshot {
+    let id: UUID
     var apps: [DockApp]
     var widgets: [String]
     var order: [String]
@@ -40,16 +64,102 @@ struct DockStudioSnapshot {
     var widthFraction: Double
     var toolbarHeight: Double
     var fitToolbarToContent: Bool
+    var savedLayoutAppearance: SavedLayoutAppearance?
+}
+
+/// Every editing surface undoes changes in order. A pin edit restores only pins and tile order.
+enum DockLayoutChange: Identifiable {
+    case tileOrder(id: UUID, apps: [DockApp], order: [String], widgets: [String]?)
+    case applicationsStack(id: UUID, wasShown: Bool)
+    case layout(DockStudioSnapshot)
+
+    var id: UUID {
+        switch self {
+        case .tileOrder(let id, _, _, _), .applicationsStack(let id, _): return id
+        case .layout(let snapshot): return snapshot.id
+        }
+    }
 }
 
 extension DockModel {
-    var studioEntries: [DockEntry] { orderedEntries.filter { entry in
-        if case .app(let app) = entry { return apps.contains(app) }
-        return DockStudioItem(entry) != nil
-    } }
+    var savedAndVisibleEntryIDs: [String] {
+        let stored = Set(entryOrder)
+        return entryOrder + orderedEntries.map(\.id).filter { !stored.contains($0) }
+    }
+
+    func rememberTileOrder(includingWidgets: Bool = false) {
+        recordLayoutChange(.tileOrder(id: UUID(), apps: apps, order: entryOrder, widgets: includingWidgets ? toolkit.enabled : nil))
+    }
+    func canMoveStudioEntry(_ id: String, by offset: Int) -> Bool {
+        studioMoveIndices(id, by: offset, in: studioEntries.map(\.id)) != nil
+    }
+
+    private func studioMoveIndices(_ id: String, by offset: Int, in ids: [String]) -> (from: Int, to: Int)? {
+        guard canUseFeatures, offset != 0, let from = ids.firstIndex(of: id),
+              offset >= -from, offset < ids.count - from else { return nil }
+        return (from, from + offset)
+    }
+
+    @discardableResult func moveStudioEntry(_ id: String, by offset: Int) -> Bool {
+        let editable = studioEntries.map(\.id)
+        guard let move = studioMoveIndices(id, by: offset, in: editable) else { return false }
+        var moved = editable
+        let source = moved.remove(at: move.from)
+        moved.insert(source, at: move.to)
+        rememberTileOrder(includingWidgets: true)
+        writeTileOrder(moved, replacing: editable)
+        return true
+    }
+
+    /// Write a permutation into its own slots. Untouched items retain their positions even when
+    /// hidden by access or missing from the currently visible Dock.
+    func writeTileOrder(_ moved: [String], replacing previous: [String]) {
+        let replacements = Dictionary(uniqueKeysWithValues: zip(previous, moved))
+        entryOrder = savedAndVisibleEntryIDs.map { replacements[$0] ?? $0 }
+
+        let pins = Dictionary(uniqueKeysWithValues: apps.map { ("app:" + $0.id, $0) })
+        let orderedPins = moved.compactMap { pins[$0] }
+        if orderedPins.count == apps.count && orderedPins != apps {
+            apps = orderedPins
+            persistApps()
+        }
+        let enabled = Set(toolkit.enabled)
+        let previousWidgets = previous.filter(enabled.contains)
+        let movedWidgets = moved.filter(enabled.contains)
+        if previousWidgets != movedWidgets {
+            let widgetSlots = Set(previousWidgets)
+            var widgets = movedWidgets.makeIterator()
+            var seen = Set<String>()
+            toolkit.enabled = toolkit.enabled.compactMap { id in
+                guard seen.insert(id).inserted else { return nil }
+                return widgetSlots.contains(id) ? widgets.next() : id
+            }
+        }
+    }
+
+    func setApplicationsStackShown(_ shown: Bool) {
+        guard canUseFeatures, showApplicationsStack != shown else { return }
+        recordLayoutChange(.applicationsStack(id: UUID(), wasShown: showApplicationsStack))
+        showApplicationsStack = shown
+    }
     func rememberStudioLayout() {
-        studioHistory.append(DockStudioSnapshot(apps: apps, widgets: toolkit.enabled, order: entryOrder, clock: showClock, usage: showUsageCard, shapes: toolkit.widgetShapes, iconSize: iconSize, widthFraction: widthFraction, toolbarHeight: toolbarHeight, fitToolbarToContent: fitToolbarToContent))
+        rememberStudioLayout(includingAppearance: false)
+    }
+    func rememberStudioLayout(includingAppearance: Bool) {
+        let appearance = includingAppearance ? SavedLayoutAppearance(theme: theme, accent: accent, albumColors: albumColors, richWidgets: toolkit.richWidgets, alignment: alignment, elevation: elevation, edge: toolkit.edge, applicationsStack: showApplicationsStack) : nil
+        recordLayoutChange(.layout(DockStudioSnapshot(id: UUID(), apps: apps, widgets: toolkit.enabled, order: entryOrder, clock: showClock, usage: showUsageCard, shapes: toolkit.widgetShapes, iconSize: iconSize, widthFraction: widthFraction, toolbarHeight: toolbarHeight, fitToolbarToContent: fitToolbarToContent, savedLayoutAppearance: appearance)))
+    }
+    func recordLayoutChange(_ change: DockLayoutChange) {
+        studioHistory.append(change)
         if studioHistory.count > 30 { studioHistory.removeFirst() }
+    }
+    @discardableResult func addStarterSet(_ set: DockStarterSet) -> [ToolKind] {
+        guard canUseFeatures, set.widgets.allSatisfy(canAccess) else { return [] }
+        let missing = set.widgets.filter { !toolkit.enabled.contains($0.rawValue) }
+        guard !missing.isEmpty else { return [] }
+        rememberStudioLayout()
+        toolkit.enabled.append(contentsOf: missing.map(\.rawValue))
+        return missing
     }
     /// An explicit Dock length always wins: fit-to-items would otherwise cap it at the content width
     /// and the length control would appear to do nothing.
@@ -59,7 +169,31 @@ extension DockModel {
         if fitToolbarToContent { fitToolbarToContent = false }
     }
     func undoStudioLayout() {
-        guard let snapshot = studioHistory.popLast() else { return }
+        guard let change = studioHistory.popLast() else { return }
+        switch change {
+        case .tileOrder(_, let previousApps, let previousOrder, let widgets):
+            apps = previousApps
+            entryOrder = previousOrder
+            if let widgets, widgets != toolkit.enabled { toolkit.enabled = widgets }
+            persistApps()
+        case .applicationsStack(_, let wasShown):
+            showApplicationsStack = wasShown
+        case .layout(let snapshot):
+            restoreStudioSnapshot(snapshot)
+        }
+    }
+
+    private func restoreStudioSnapshot(_ snapshot: DockStudioSnapshot) {
+        if let appearance = snapshot.savedLayoutAppearance {
+            theme = appearance.theme
+            accent = appearance.accent
+            albumColors = appearance.albumColors
+            toolkit.richWidgets = appearance.richWidgets
+            alignment = appearance.alignment
+            elevation = appearance.elevation
+            if !replacingDock { toolkit.edge = appearance.edge }
+            showApplicationsStack = appearance.applicationsStack
+        }
         apps = snapshot.apps; toolkit.enabled = snapshot.widgets; entryOrder = snapshot.order
         toolkit.widgetShapes = snapshot.shapes
         iconSize = snapshot.iconSize; widthFraction = snapshot.widthFraction
@@ -78,13 +212,11 @@ extension DockModel {
         case .app:
             guard item.value.hasPrefix("/") else { return false }
             let url = URL(fileURLWithPath: item.value).standardizedFileURL
-            var directory: ObjCBool = false
-            guard url.path == item.value, url.pathExtension.lowercased() == "app",
-                  FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), directory.boolValue else { return false }
+            guard url.path == item.value, DockApp(url: url).isAvailable else { return false }
         case .usage: guard canAccessAI else { return false }
         case .clock: break
         }
-        rememberStudioLayout()
+        if item.kind == .app { rememberTileOrder() } else { rememberStudioLayout() }
         switch item.kind {
         case .widget:
             toolkit.toggle(ToolKind(rawValue: item.value)!, true)
@@ -95,23 +227,33 @@ extension DockModel {
         case .clock: showClock = true
         case .usage: showUsageCard = true
         }
-        var order = studioEntries.map(\.id).filter { $0 != item.id }
+        let previous = studioEntries.map(\.id)
+        var order = previous.filter { $0 != item.id }
         let insertion = target.flatMap { order.firstIndex(of: $0) } ?? order.endIndex
         order.insert(item.id, at: insertion)
-        // Keep temporarily locked/hidden items so restoring access restores layout.
-        entryOrder = order + entryOrder.filter { !order.contains($0) }
+        writeTileOrder(order, replacing: previous)
         return true
     }
 
-    @discardableResult func removeStudioItem(_ item: DockStudioItem) -> Bool {
-        guard canUseFeatures else { return false }
+    private func containsStudioItem(_ item: DockStudioItem) -> Bool {
         switch item.kind {
-        case .widget: guard toolkit.enabled.contains(item.value) else { return false }
-        case .app: guard apps.contains(where: { $0.id == item.value }) else { return false }
-        case .clock: guard showClock else { return false }
-        case .usage: guard showUsageCard else { return false }
+        case .widget: return toolkit.enabled.contains(item.value)
+        case .app: return apps.contains { $0.id == item.value }
+        case .clock: return showClock
+        case .usage: return showUsageCard
         }
-        rememberStudioLayout()
+    }
+
+    func studioItemVisibility(_ item: DockStudioItem) -> Binding<Bool> {
+        Binding(get: { self.containsStudioItem(item) }, set: { shown in
+            guard shown != self.containsStudioItem(item) else { return }
+            if shown { self.placeStudioItem(item) } else { self.removeStudioItem(item) }
+        })
+    }
+
+    @discardableResult func removeStudioItem(_ item: DockStudioItem) -> Bool {
+        guard canUseFeatures, containsStudioItem(item) else { return false }
+        if item.kind == .app { rememberTileOrder() } else { rememberStudioLayout() }
         switch item.kind {
         case .widget: toolkit.enabled.removeAll { $0 == item.value }
         case .app: apps.removeAll { $0.id == item.value }; persistApps()

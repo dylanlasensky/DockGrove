@@ -110,7 +110,7 @@ struct DockAppearanceSettings: View {
             Picker("Position",selection:edge) { Text("Bottom").tag("Bottom"); Text("Top").tag("Top"); Text("Floating").tag("Floating") }.disabled(model.replacingDock)
             if model.toolkit.edge == "Floating" { HStack { Text("Floating height"); Slider(value:$model.elevation,in:0...1) }; Text("When hidden, move to the nearer top or bottom screen edge to reveal this dock.").font(.caption).foregroundStyle(.secondary) }
             Button("Reset position") { model.alignment=0.5; model.elevation=0.5; model.widthFraction=1; model.toolkit.edge=model.isAdditionalDock ? "Top" : "Bottom" }
-            Toggle("Show Codex usage tile",isOn:$model.showUsageCard)
+            Toggle("Show Codex usage tile", isOn: model.studioItemVisibility(DockStudioItem(kind: .usage))).disabled(!model.canAccessAI)
             Toggle("Use album colors in music widgets",isOn:$model.albumColors)
             Button("Manage all docks…") { model.manageDocksAction?() }
         }

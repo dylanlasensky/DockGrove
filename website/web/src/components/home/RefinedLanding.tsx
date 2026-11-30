@@ -72,7 +72,7 @@ function FeaturePreview({kind}: {kind: "apps" | "widgets" | "usage"}) {
 function DemoDock({light=false, graphite=false, accent, pet="dragon"}: {light?: Light; graphite?: boolean; accent?: Accent; pet?: string}) {
   const petName = COMPANIONS.find(companion => companion.file === pet)?.ariaName ?? "Companion";
   const [musicPlaying, setMusicPlaying] = useState(true);
-  return <div className={`${s.dock} ${light===null?`${s.autoLight} ${s.autoAccent}`:light?s.light:""} ${graphite?s.graphite:""}`} style={accent?accentVars(accent,light):undefined}>
+  return <div className={`${s.dock} ${light===null?`${s.autoLight} ${s.autoAccent}`:light?s.light:""} ${graphite?s.graphite:""}`} role={accent ? "group" : undefined} aria-label={accent ? "Customized Dock preview" : undefined} style={accent?accentVars(accent,light):undefined}>
     <AppIcons/>
     <span className={s.divider}/>
     <UsageFace/>
@@ -87,8 +87,8 @@ export default function RefinedLanding(){
   const [paused,setPaused]=useState(false);
   const [mood,setMoodPick]=useState<Mood>("Automatic");
   const moving=!paused&&!reduced;
-  const [packIndex,setPackIndex]=useState(0);
-  const accent=signature(ACCENT_PACKS[packIndex]);
+  const [{packIndex, accent}, setPalette] = useState(() => ({packIndex: 0, accent: signature(ACCENT_PACKS[0])}));
+  const pickPack = (index: number) => setPalette({packIndex: index, accent: signature(ACCENT_PACKS[index])});
   const [petIndex,setPetIndex]=useState(0);
   const prefersDark=usePrefersDark();
   const focus=useSectionFocus([...NAV.map(n=>n.id),"more","questions","download"]);
@@ -138,7 +138,7 @@ export default function RefinedLanding(){
       <NotchShowcase/>
       <DockSizeShowcase/>
       <LauncherShowcase/>
-      <section id="widgets" className={s.workspace}><div className={s.workspaceInner}><Reveal><h2>Set the tone.</h2><p>Pick a finish and an accent for your Dock, or let it follow your Mac’s appearance.</p><div className={light===null?s.autoAccent:undefined} style={accentVars(accent,light)}><AppearanceStudio mood={mood} onPickMood={setMoodPick} packIndex={packIndex} onPickPack={setPackIndex} light={light}/></div></Reveal><Reveal step={1} className={s.workspaceDocks}><DemoDock light={light} graphite={mood==="Graphite"} accent={accent} pet={pet}/><p>{mood}{mood==="Automatic"&&prefersDark!==null?` (${prefersDark?"dark":"light"} right now)`:""} · {accent.name} · {chosen.heading}. Sample data.</p></Reveal></div></section>
+      <section id="widgets" className={s.workspace}><div className={s.workspaceInner}><Reveal><h2>Set the tone.</h2><p>Pick a finish and an accent for your Dock, or let it follow your Mac’s appearance.</p><div className={light===null?s.autoAccent:undefined} style={accentVars(accent,light)}><AppearanceStudio mood={mood} onPickMood={setMoodPick} packIndex={packIndex} onPickPack={pickPack} accent={accent} onPickAccent={color => setPalette({packIndex, accent: color})} light={light}/></div></Reveal><Reveal step={1} className={s.workspaceDocks}><DemoDock light={light} graphite={mood==="Graphite"} accent={accent} pet={pet}/><p>{mood}{mood==="Automatic"&&prefersDark!==null?` (${prefersDark?"dark":"light"} right now)`:""} · {accent.name} · {chosen.heading}. Sample data.</p></Reveal></div></section>
       <section id="companions" className={s.companions}><div className={s.companionIntro}><Reveal><h2>A little company.<br/>A lot of character.</h2><p>Nine companions to make your Dock feel like yours. More room to roam, with care and details just a click away.</p></Reveal>
         <Reveal step={1}><div className={s.petShow} role="group" aria-label="Choose a companion">
           <div className={s.petSpotlight}><div key={pet} className={s.petHero}><Pet name={pet}/></div><div aria-live="polite" aria-atomic="true"><div key={pet} className={s.petCaption}><b>{chosen.heading}</b><span>{chosen.tagline}</span></div></div></div>

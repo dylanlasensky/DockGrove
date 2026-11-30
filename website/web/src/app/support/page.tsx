@@ -101,15 +101,29 @@ export default function SupportPage() {
             about your Dock changes yet.
           </li>
           <li>
-            Open Settings from the DockGrove icon in the menu bar, or from the sliders button in
-            DockGrove.
+            Click <strong>+</strong> on DockGrove. Choose <strong>Add App…</strong> to find an
+            application or <strong>Browse Widgets…</strong> to open the Library. If your app is in
+            a custom folder or on a connected drive, choose <strong>Browse for an app…</strong>
+            in the app picker. To pin several apps in one visit, choose <strong>Choose apps…</strong>
+            in the Quick start guide.
           </li>
           <li>
-            In <strong>Library</strong>, drag widgets or apps into <strong>Your Dock</strong>, or
-            directly onto the DockGrove bar.
+            Search for something you want to do, like “set a timer” or “check memory.” Read the
+            widget description and select <strong>Add to Dock</strong>. Turn on{" "}
+            <strong>In my Dock</strong> to see what you’ve already added.
+            A pinned widget that uses an account or Mac permission has a <strong>Set up…</strong> link.
+            On the Music card, select <strong>Spotify</strong> or <strong>Apple Music</strong>.
           </li>
           <li>
-            In <strong>Appearance</strong>, choose a theme, toolbar size and widget shapes.
+            Expand <strong>Arrange items on your Dock</strong>, select a tile, and choose <strong>Move earlier</strong> or <strong>Move later</strong>.
+            You can also drag cards straight onto the bar. <strong>Undo layout</strong> reverses
+            recent edits.
+          </li>
+          <li>
+            In <strong>Appearance</strong>, choose <strong>Theme &amp; Color</strong>,{" "}
+            <strong>Size &amp; Position</strong> or <strong>Widgets</strong> for the part you
+            want to change. <strong>Saved layouts</strong> in the sidebar lets you keep and
+            switch between arrangements. If you’re unsure where a control lives, choose <strong>Find a setting</strong> and type a term like “dock width.”
           </li>
           <li>
             In <strong>Behavior</strong>, choose a display, automatic hiding and window snapping.
@@ -122,8 +136,8 @@ export default function SupportPage() {
           </li>
         </ol>
         <p>
-          Changes save automatically. Select <strong>Quick start guide</strong> in Settings to see
-          the guide again.
+          Changes save automatically. Open <strong>Quick start guide</strong> in Settings to try
+          a set of widgets. Each set shows what it includes and adds only the widgets you’re missing.
         </p>
 
         <h2 id="permissions">Permissions</h2>
@@ -338,7 +352,7 @@ export default function SupportPage() {
         <h3 className={subheading}>The notch</h3>
         <p>
           Notch quick access is off until you turn it on in{" "}
-          <strong>Settings → Appearance → Notch quick access</strong>. It needs a display with a
+          <strong>Settings → Appearance → Notch</strong>. It needs a display with a
           built-in camera notch. If you see “Not available on this display”, no compatible display
           is connected. With several displays, it uses the first compatible one.
         </p>

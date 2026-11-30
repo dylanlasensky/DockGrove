@@ -186,15 +186,30 @@ final class WidgetsUntitledReminder: EKReminder {
         XCTAssertTrue(host.has("Login note"))
         host.press("Open DockGrove at login")
         XCTAssertTrue(log.names.contains { $0.hasPrefix("login:") })
-        host.press("Export layouts…"); host.press("Import layouts…")
+        var requestedSection: StudioSection?
+        let route = model.studioSectionRequests.sink { requestedSection = $0 }
+        defer { route.cancel() }
+        host.press("Saved layouts…")
+        XCTAssertEqual(requestedSection, .layouts)
+        model.layoutTransferMessage = "Imported 1 layout."
+        let saved = WidgetHost(StudioSavedLayouts(model: model, kit: kit).environment(\.widgetEffects, log.handler), width: 600, height: 900)
+        XCTAssertTrue(saved.has("Imported 1 layout."))
+        saved.press("Export layouts…"); saved.press("Import layouts…")
         XCTAssertTrue(log.names.contains("export") && log.names.contains("import"))
-        host.type("Studio")
-        host.press("Save layout")
+        saved.type("Studio")
+        saved.press("Save layout")
         XCTAssertEqual(kit.profiles.map(\.name), ["Desk", "Studio"])
-        host.press("Apply")
+        let initialWidgets = kit.enabled
+        saved.press("Apply Desk")
         XCTAssertEqual(kit.enabled, ["focus"])
-        host.press("Remove")
+        saved.press("Undo layout change")
+        XCTAssertEqual(kit.enabled, initialWidgets)
+        saved.press("Remove Desk")
         XCTAssertEqual(kit.profiles.map(\.name), ["Studio"])
+        saved.press("Undo removal")
+        XCTAssertEqual(kit.profiles.map(\.name), ["Desk", "Studio"])
+        saved.submit("Keyboard layout")
+        XCTAssertEqual(kit.profiles.map(\.name), ["Desk", "Studio", "Keyboard layout"])
         if let screen = NSScreen.screens.first {
             host.press("Display: " + screen.localizedName)
             host.press(screen.localizedName, index: 0)
