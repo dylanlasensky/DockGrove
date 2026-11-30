@@ -524,7 +524,7 @@ private final class CoreOtherInstance: NSRunningApplication {
         // Replacement: success, failure and the licensing kill switch.
         delegate.setReplacement(true)
         XCTAssertTrue(model.replacingDock, "setReplacement(true) replaces the Dock")
-        XCTAssertEqual(model.toolkit.edge, "Bottom", "replacement pins the dock to the bottom")
+        XCTAssertEqual(model.effectiveEdge, "Bottom", "replacement pins the dock to the bottom")
         await coreSleep(0.9) // lets the delayed re-layout run; nothing asserts on it
         dockFailures = true
         delegate.setReplacement(false)
@@ -566,6 +566,66 @@ private final class CoreOtherInstance: NSRunningApplication {
         let testingDelegate = self.delegate(["DockGrove", "--ui-test"])
         launch(testingDelegate)
         XCTAssertEqual(testingDelegate.applicationShouldTerminate(NSApplication.shared), .terminateNow, "UI-test mode skips Dock restore")
+    }
+
+    func testTryingReplacementKeepsTheCompanionPositionAcrossRestoreAndRelaunch() throws {
+        let preferences = suite()
+        let app = delegate(preferences: preferences)
+        app.featuresAllowed = { _ in true }
+        launch(app)
+        app.visibilityTimer?.invalidate()
+        let dock = try XCTUnwrap(app.model)
+        let panel = try XCTUnwrap(app.panel)
+        dock.toolkit.autoHide = false
+        dock.toolkit.hideOnOverlap = false
+        dock.elevation = 0.65
+        let appearance = SettingsHarness(StudioAppearance(model: dock, pane: .position), width: 800, height: 850)
+        defer { appearance.close() }
+        let behavior = SettingsHarness(StudioBehavior(model: dock), width: 800, height: 1100)
+        defer { behavior.close() }
+        func edgeControl() throws -> NSSegmentedControl {
+            try XCTUnwrap(appearance.segments().first { $0.label(forSegment: 0) == "Bottom" })
+        }
+
+        for (index, edge) in [(1, "Top"), (2, "Floating")] {
+            appearance.select(index, in: try edgeControl())
+            app.layout(panel, model: dock)
+            let originalFrame = panel.frame
+            behavior.press("Use DockGrove as my Dock")
+            appearance.settle()
+            XCTAssertTrue(dock.replacingDock)
+            XCTAssertEqual(dock.effectiveEdge, "Bottom")
+            XCTAssertLessThan(panel.frame.midY, originalFrame.midY)
+            XCTAssertEqual(try edgeControl().selectedSegment, 0)
+            XCTAssertFalse(try edgeControl().isEnabled)
+            dock.edgeSelection.wrappedValue = "Bottom"
+            XCTAssertEqual(preferences.string(forKey: "edge"), edge, "Trying replacement must keep the companion preference")
+            if edge == "Top" {
+                behavior.press("Use DockGrove as my Dock")
+            } else {
+                app.runAlert = { _ in .alertFirstButtonReturn }
+                behavior.press("Restore Apple Dock…")
+            }
+            appearance.settle()
+            XCTAssertFalse(dock.replacingDock)
+            XCTAssertEqual(dock.effectiveEdge, edge)
+            XCTAssertEqual(try edgeControl().selectedSegment, index)
+            XCTAssertTrue(try edgeControl().isEnabled)
+            XCTAssertEqual(panel.frame, originalFrame)
+        }
+
+        dock.toolkit.edge = "Top"
+        dock.changeDockAction?(true)
+        XCTAssertEqual(app.applicationShouldTerminate(NSApp), .terminateNow)
+        let reopened = delegate(preferences: preferences)
+        reopened.featuresAllowed = { _ in true }
+        launch(reopened)
+        reopened.visibilityTimer?.invalidate()
+        let reopenedDock = try XCTUnwrap(reopened.model)
+        XCTAssertTrue(reopenedDock.replacingDock)
+        XCTAssertEqual(reopenedDock.effectiveEdge, "Bottom")
+        reopenedDock.changeDockAction?(false)
+        XCTAssertEqual(reopenedDock.effectiveEdge, "Top")
     }
 
     func testRestoreAppleDockIsReachableWhenNotReplacing() throws {

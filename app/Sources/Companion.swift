@@ -41,6 +41,7 @@ struct CompanionState: Codable, Equatable {
         return (state.choseName ?? !legacyDefault) ? state.name : Self.displayName(animal)
     }
     @Published var state: CompanionState { didSet { save() } }
+    @Published fileprivate var nameEditRequested = false
     @Published private(set) var playRequest = 0
     func play() { guard !state.resting else { return }; state.play(); playRequest &+= 1 }
     private let defaults: UserDefaults
@@ -143,8 +144,9 @@ struct CompanionView: View {
 /// Editing takes place in a regular key window, never in the Dock's nonactivating panel.
 /// The same window is reused so another click cannot discard an unfinished name edit.
 extension DockModel {
-    func showCompanionPlayroom() {
+    func showCompanionPlayroom(editName: Bool = false) {
         guard canAccess(.pet) else { settingsAction?(); return }
+        if editName { toolkit.pet.nameEditRequested = true }
         if let companionWindow {
             DockSystemEffect.handler(.present(companionWindow))
             return
@@ -261,6 +263,9 @@ struct CompanionPlayroomView: View {
         }.padding(24).frame(minWidth: 712, minHeight: 472)
             .background(Color(nsColor: .windowBackgroundColor))
             .onAppear { restoreRestingPlace() }
+            .onChange(of: pet.nameEditRequested, initial: true) { _, requested in
+                if requested { showingDetails = true }
+            }
             .onChange(of: pet.animal) { _, _ in
                 toss = nil
                 restoreRestingPlace()
@@ -411,6 +416,14 @@ struct CompanionDetailsView: View {
             }.padding(1)
         }.onAppear { name = pet.displayName }
             .onChange(of: pet.displayName) { _, newName in if !editingName { name = newName } }
+            .task(id: pet.nameEditRequested) {
+                if pet.nameEditRequested {
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    editingName = true
+                    pet.nameEditRequested = false
+                }
+            }
     }
     private func rename() { pet.rename(name); name = pet.displayName; editingName = false }
     private func meter(_ title: String, _ value: Double) -> some View {

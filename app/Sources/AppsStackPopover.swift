@@ -152,16 +152,25 @@ struct StackCalloutShape: Shape {
     /// Items per row; 1 for List, -1 for Fan (whose first item sits nearest the Dock, so Up moves forward).
     var columns = 1
     var activate: (Int) -> Void = { _ in }
+    private var typePrefix = ""
+    private var lastTypedAt: TimeInterval = 0
 
-    func reset(names: [String], columns: Int) { self.names = names; self.columns = columns; selection = nil }
+    func reset(names: [String], columns: Int) {
+        self.names = names
+        self.columns = columns
+        selection = nil
+        typePrefix = ""
+    }
 
     func move(_ delta: Int) {
+        typePrefix = ""
         guard !names.isEmpty else { return }
         guard let current = selection else { selection = delta < 0 ? names.count - 1 : 0; return }
         selection = min(max(0, current + delta), names.count - 1)
     }
 
     func handleKey(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
         switch event.keyCode {
         case 123: move(-1); return true
         case 124: move(1); return true
@@ -171,10 +180,16 @@ struct StackCalloutShape: Shape {
             if let selection { activate(selection) }
             return true
         default:
-            guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
-                  let typed = event.charactersIgnoringModifiers?.lowercased(), typed.count == 1,
-                  typed.unicodeScalars.allSatisfy(CharacterSet.alphanumerics.contains),
-                  let index = names.firstIndex(where: { $0.lowercased().hasPrefix(typed) }) else { return false }
+            guard let text = event.characters, text.count == 1,
+                  text.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
+            // Rapid keystrokes narrow the name. After a pause, start a fresh selection.
+            let elapsed = event.timestamp - lastTypedAt
+            let prefix = (0..<1).contains(elapsed) ? typePrefix + text : text
+            guard let index = names.firstIndex(where: {
+                $0.range(of: prefix, options: [.anchored, .caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != nil
+            }) else { return false }
+            typePrefix = prefix
+            lastTypedAt = event.timestamp
             selection = index
             return true
         }
@@ -250,7 +265,8 @@ struct StackCalloutShape: Shape {
         case .list: columns = 1
         case .fan: columns = -1
         }
-        navigator.reset(names: contents.map(\.name), columns: columns)
+        let displayed = style == .fan ? contents.prefix(StackPopoverLayout.fanLimit) : contents[...]
+        navigator.reset(names: displayed.map(\.name), columns: columns)
         navigator.activate = { [weak self] index in
             guard let self, self.apps.indices.contains(index) else { return }
             self.launch(self.apps[index])

@@ -97,17 +97,22 @@ struct DockWorkspaceRow: View {
     init(dock:ExtraDock,remove:@escaping ()->Void) { self.dock=dock; self.model=dock.model; self.remove=remove }
     var body: some View { HStack { TextField("Dock name",text:$model.dockName); Toggle("Show",isOn:Binding(get:{ model.visible },set:{ model.setShown($0) })).toggleStyle(.switch); Button("Customize",action:dock.showSettings); Button("Remove",action:remove) }.padding(12).background(.quaternary,in:RoundedRectangle(cornerRadius:12)) }
 }
+extension DockModel {
+    var edgeSelection: Binding<String> {
+        Binding(get: { self.effectiveEdge }, set: { if !self.replacingDock { self.toolkit.edge = $0 } })
+    }
+}
+
 struct DockAppearanceSettings: View {
     @ObservedObject var model: DockModel
-    var edge: Binding<String> { Binding(get:{model.toolkit.edge},set:{model.toolkit.edge=$0}) }
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
             TextField("Dock name",text:$model.dockName).textFieldStyle(.roundedBorder)
             Picker("Appearance",selection:$model.theme) { ForEach(["Automatic","Glass","Graphite","Pearl","System"],id:\.self) { Text($0) } }
             DockLengthSlider(model:model)
             HStack { Text("Horizontal position"); Slider(value:$model.alignment,in:0...1) }
-            Picker("Position",selection:edge) { Text("Bottom").tag("Bottom"); Text("Top").tag("Top"); Text("Floating").tag("Floating") }.disabled(model.replacingDock)
-            if model.toolkit.edge == "Floating" { HStack { Text("Floating height"); Slider(value:$model.elevation,in:0...1) }; Text("When hidden, move to the nearer top or bottom screen edge to reveal this dock.").font(.caption).foregroundStyle(.secondary) }
+            Picker("Position",selection:model.edgeSelection) { Text("Bottom").tag("Bottom"); Text("Top").tag("Top"); Text("Floating").tag("Floating") }.disabled(model.replacingDock)
+            if model.effectiveEdge == "Floating" { HStack { Text("Floating height"); Slider(value:$model.elevation,in:0...1) }; Text("When hidden, move to the nearer top or bottom screen edge to reveal this dock.").font(.caption).foregroundStyle(.secondary) }
             Button("Reset position") { model.alignment=0.5; model.elevation=0.5; model.widthFraction=1; model.toolkit.edge=model.isAdditionalDock ? "Top" : "Bottom" }
             Toggle("Show Codex usage tile", isOn: model.studioItemVisibility(DockStudioItem(kind: .usage))).disabled(!model.canAccessAI)
             Toggle("Use album colors in music widgets",isOn:$model.albumColors)

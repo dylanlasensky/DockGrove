@@ -95,9 +95,18 @@ struct DockApp: Identifiable, Equatable {
     var manageDocksAction: (() -> Void)?
     var screenID: String { get { defaults.string(forKey: "screenID") ?? "" } set { defaults.set(newValue, forKey: "screenID") } }
     var selectedScreen: NSScreen? {
-        if let found = NSScreen.screens.first(where: { Self.displayID($0) == screenID }) { return found }
-        return NSScreen.screens.isEmpty ? nil : NSScreen.screens[min(max(0, toolkit.screenIndex), NSScreen.screens.count-1)]
+        let screens = NSScreen.screens
+        guard let index = selectedDisplayIndex(in: screens, identifiedBy: Self.displayID) else { return nil }
+        return screens[index]
     }
+
+    func selectedDisplayIndex<Display>(in displays: [Display], identifiedBy id: (Display) -> String) -> Int? {
+        guard !displays.isEmpty else { return nil }
+        let preferred = screenID
+        if !preferred.isEmpty, let index = displays.firstIndex(where: { id($0) == preferred }) { return index }
+        return min(max(0, toolkit.screenIndex), displays.count - 1)
+    }
+
     static func displayID(_ screen: NSScreen) -> String {
         guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
               let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return screen.localizedName }
@@ -324,7 +333,7 @@ struct DockApp: Identifiable, Equatable {
             showClock: showClock, showUsageCard: showUsageCard, showApplicationsStack: showApplicationsStack,
             id: id, name: name, apps: apps.map(\.id), widgets: toolkit.enabled, accent: accent, size: iconSize,
             richWidgets: toolkit.richWidgets, theme: theme, widthFraction: widthFraction, alignment: alignment,
-            elevation: elevation, edge: toolkit.edge, albumColors: albumColors, entryOrder: entryOrder,
+            elevation: elevation, edge: effectiveEdge, albumColors: albumColors, entryOrder: entryOrder,
             widgetShapes: toolkit.widgetShapes, toolbarHeight: toolbarHeight, fitToolbarToContent: fitToolbarToContent
         )
     }

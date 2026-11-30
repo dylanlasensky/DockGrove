@@ -1532,6 +1532,104 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertEqual(launched.count, 1)
     }
 
+    func testOptionArrowsMoveTheFocusedPinAcrossPagesAndRespectFixedControls() throws {
+        let model = dockModel(widgets: ["notes", "tasks"])
+        let app = try XCTUnwrap(model.apps.first)
+        let id = "app:" + app.id
+        model.apps = [app]
+        model.persistApps()
+        model.showApplicationsStack = true
+        model.showClock = false
+        model.showUsageCard = false
+        model.entryOrder = [id, "notes", "tasks", "add"]
+        let initial = model.studioEntries.map(\.id)
+        let panel = DockPanel(contentRect: CGRect(x: -20_000, y: -20_000, width: 600, height: 160),
+                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: DockView(model: model, screenLookup: { _ in nil }))
+        let harness = DockHarness(view: host, size: host.fittingSize, window: panel)
+        defer { harness.close() }
+        let keys = model.keyboard
+        func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+            let character = code == 123 ? "\u{f702}" : code == 124 ? "\u{f703}" : "\r"
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                context: nil, characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: code)!
+            panel.sendEvent(event)
+            harness.spin()
+        }
+        key(124, .option)
+        XCTAssertTrue(model.studioHistory.isEmpty)
+        keys.begin()
+        panel.focusForKeyboard()
+        harness.spin()
+        XCTAssertEqual(keys.selection, DockEntry.applicationsID)
+        key(124, .option)
+        XCTAssertEqual(keys.reorderFeedback, "This Dock control stays in place.")
+        key(124)
+        XCTAssertEqual(keys.selection, id)
+        XCTAssertNil(keys.reorderFeedback)
+        key(123, .option)
+        XCTAssertEqual(keys.reorderFeedback, "\(app.name) is already the first pinned item.")
+        XCTAssertTrue(model.studioHistory.isEmpty)
+        key(124, .option)
+        XCTAssertEqual(model.studioEntries.map(\.id), ["notes", id, "tasks"])
+        XCTAssertEqual(keys.selection, id)
+        XCTAssertNotNil(model.tileFrames[id], "The selected app follows its new page")
+        XCTAssertNil(model.tileFrames[DockEntry.applicationsID])
+        XCTAssertEqual(keys.reorderFeedback, "\(app.name), position 2 of 3 pinned items.")
+        XCTAssertEqual(DockModel(defaults: model.defaults).studioEntries.map(\.id), ["notes", id, "tasks"])
+        key(124, .option)
+        key(124, .option)
+        XCTAssertEqual(keys.reorderFeedback, "\(app.name) is already the last pinned item.")
+        XCTAssertEqual(model.studioHistory.count, 2)
+        key(124)
+        XCTAssertEqual(keys.selection, "add")
+        key(123, .option)
+        XCTAssertEqual(model.studioHistory.count, 2)
+        key(123)
+        XCTAssertEqual(keys.selection, id)
+        key(123, .option)
+        XCTAssertEqual(model.studioEntries.map(\.id), ["notes", id, "tasks"])
+        model.undoStudioLayout()
+        model.undoStudioLayout()
+        model.undoStudioLayout()
+        XCTAssertEqual(DockModel(defaults: model.defaults).studioEntries.map(\.id), initial)
+        harness.spin()
+        key(124)
+        XCTAssertEqual(keys.selection, "notes")
+        key(123, .option)
+        XCTAssertEqual(model.studioEntries.map(\.id), ["notes", id, "tasks"])
+        XCTAssertNotNil(model.tileFrames["notes"])
+        model.undoStudioLayout()
+        harness.spin()
+        key(123)
+        XCTAssertEqual(keys.selection, id)
+        key(124, [.command, .option])
+        XCTAssertEqual(model.studioEntries.map(\.id), initial)
+        var opened: URL?
+        model.openApplication = { url, done in opened = url; done(nil) }
+        key(36)
+        XCTAssertEqual(opened, app.url)
+        XCTAssertFalse(keys.active)
+        XCTAssertNil(keys.reorderFeedback)
+    }
+
+    func testKeyboardReorderFeedbackForSinglePinAndTemporaryApp() {
+        let model = dockModel(widgets: ["notes"])
+        model.apps = []
+        model.showUsageCard = false
+        model.showClock = false
+        let keys = model.keyboard
+        keys.layout(pages: [["notes", "app:/Temporary.app"]], currentPage: 0, unlocked: true)
+        keys.begin()
+        XCTAssertEqual(keys.reorderSelection(earlier: false, in: model), "Quick note is the only pinned item.")
+        keys.move(1)
+        XCTAssertEqual(keys.reorderSelection(earlier: true, in: model), "Pin this app to move it with the keyboard.")
+        keys.activate("app:/Temporary.app", mounted: false) {}
+        XCTAssertNil(keys.reorderSelection(earlier: true, in: model))
+        XCTAssertTrue(model.studioHistory.isEmpty)
+    }
+
     func testFocusedDockTileOpensItsOwnShortcutMenuAndKeepsSelection() throws {
         let model = dockModel(widgets: ["notes", "focus", "pet"])
         model.showApplicationsStack = false
@@ -2282,7 +2380,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         model.isAdditionalDock = true
         harness.press("Reset position")
         XCTAssertEqual(model.toolkit.edge, "Top")
-        DockAppearanceSettings(model: model).edge.wrappedValue = "Floating"
+        model.edgeSelection.wrappedValue = "Floating"
         XCTAssertEqual(model.toolkit.edge, "Floating")
         harness.spin(0.1)
         model.replacingDock = true

@@ -100,6 +100,32 @@ async function scrollThrough(){
 
 let browser,origin;
 
+test('browser toolbar color follows each page and the current appearance', async () => {
+  const context = await browser.newContext({viewport: {width: 390, height: 844}});
+  try {
+    const page = await context.newPage();
+    for (const route of ['/support', '/recover', '/']) {
+      await page.goto(origin + route);
+      for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({colorScheme});
+        const colors = await page.evaluate(home => {
+          const active = [...document.querySelectorAll('meta[name="theme-color"]')]
+            .filter(meta => !meta.media || matchMedia(meta.media).matches);
+          const probe = document.createElement('span');
+          probe.style.color = active[0]?.content;
+          document.body.appendChild(probe);
+          const requested = getComputedStyle(probe).color;
+          probe.remove();
+          const surface = home ? document.querySelector('.home-theme') : document.body;
+          return {count: active.length, requested, surface: getComputedStyle(surface).backgroundColor};
+        }, route === '/');
+        assert.equal(colors.count, 1, route + ' should specify one matching toolbar color');
+        assert.equal(colors.requested, colors.surface, route + ' ' + colorScheme);
+      }
+    }
+  } finally { await context.close(); }
+});
+
 before(async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  origin=`http://127.0.0.1:${server.address().port}`;
@@ -483,6 +509,38 @@ test('individual accent choices update the Dock by mouse and keyboard', async ()
   });
 });
 
+test('window preview accepts a keyboard choice while search keeps focus', async () => {
+  await withHome({width: 1024, height: 800}, async page => {
+    const trigger = page.locator('#top').getByRole('button', {name: 'Show open and minimized sample windows'});
+    await trigger.click();
+    const dialog = page.getByRole('dialog', {name: 'Sample window shelf'});
+    const field = dialog.getByLabel('Search sample windows');
+    const activeTitle = () => field.evaluate(input =>
+      document.getElementById(input.getAttribute('aria-activedescendant'))?.querySelector('b')?.textContent);
+    assert.equal(await activeTitle(), 'Current project');
+    await field.press('Shift+ArrowDown');
+    assert.equal(await activeTitle(), 'Current project');
+    await field.dispatchEvent('keydown', {key: 'Enter', isComposing: true});
+    assert.match(await dialog.getByRole('status').innerText(), /Select a window/);
+    await field.press('ArrowDown');
+    assert.equal(await activeTitle(), 'A good idea');
+    await field.press('Enter');
+    assert.match(await dialog.getByRole('status').innerText(), /Notes window restored/);
+    assert.ok(await field.evaluate(input => input === document.activeElement));
+    await field.fill('safari');
+    assert.equal(await activeTitle(), 'Research');
+    await field.press('ArrowUp');
+    await field.press('Enter');
+    assert.match(await dialog.getByRole('status').innerText(), /Safari window brought forward/);
+    await field.fill('no such window');
+    await field.press('Enter');
+    assert.equal(await field.getAttribute('aria-activedescendant'), null);
+    assert.ok(await dialog.getByText('No matching windows.').isVisible());
+    await field.press('Escape');
+    assert.ok(await trigger.evaluate(button => button === document.activeElement));
+  });
+});
+
 test('phone Dock stays in one row and its windows can be searched, filtered and restored', async () => {
   for (const width of [320,390,768]) await withHome({width,height:844}, async page => {
     const hero = page.locator('#top');
@@ -500,17 +558,56 @@ test('phone Dock stays in one row and its windows can be searched, filtered and 
     const dialog = hero.getByRole('dialog', {name:'Sample window shelf'});
     const box = await dialog.boundingBox();
     assert.ok(box.x >= 0 && box.x+box.width <= width, 'window shelf is inside the viewport');
-    const search = dialog.getByRole('textbox', {name:'Search sample windows'});
+    const search = dialog.getByRole('combobox', {name:'Search sample windows'});
     assert.equal(await search.evaluate(el=>document.activeElement===el),true);
     await search.fill('notes');
     await dialog.getByRole('button',{name:'Open',exact:true}).click();
     assert.equal(await dialog.getByText('No matching windows.').count(),1);
     await dialog.getByRole('button',{name:'Minimized',exact:true}).click();
-    await dialog.getByRole('button',{name:/A good idea/}).click();
+    await dialog.getByRole('option',{name:/A good idea/}).click();
     await dialog.getByRole('button',{name:'Open',exact:true}).click();
-    assert.equal(await dialog.getByRole('button',{name:/A good idea/}).count(),1);
+    assert.equal(await dialog.getByRole('option',{name:/A good idea/}).count(),1);
     await page.keyboard.press('Escape');
     assert.equal(await shelfButton.evaluate(el=>document.activeElement===el),true);
+  });
+});
+
+test('the open window shelf stays usable when rotating a phone', async () => {
+  await withHome({width: 390, height: 844}, async page => {
+    const trigger = page.locator('#top').getByRole('button', {name: 'Show open and minimized sample windows'});
+    await trigger.click();
+    const dialog = page.getByRole('dialog', {name: 'Sample window shelf'});
+    const search = dialog.getByRole('combobox');
+    await search.fill('notes');
+    await page.setViewportSize({width: 844, height: 390});
+    await page.waitForFunction(() => document.querySelector('[role="dialog"]:popover-open'));
+    const rect = await dialog.boundingBox();
+    assert.ok(rect.y >= 0 && rect.y + rect.height <= 390);
+    const option = dialog.getByRole('option', {name: /A good idea/});
+    assert.ok(await option.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }));
+    await option.click();
+    assert.match(await dialog.getByRole('status').innerText(), /Notes window restored/);
+    await page.setViewportSize({width: 620, height: 280});
+    await search.fill('');
+    await search.press('ArrowDown');
+    await search.press('ArrowDown');
+    await page.waitForFunction(() => {
+      const active = document.querySelector('[role="dialog"] [role="option"][aria-selected="true"]');
+      if (!active?.textContent.includes('Research')) return false;
+      const r = active.getBoundingClientRect();
+      return active.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }, undefined, {timeout: 3000});
+    assert.ok(await search.evaluate(el => document.activeElement === el));
+    await search.fill('notes');
+    await page.setViewportSize({width: 390, height: 844});
+    await page.waitForFunction(() => !document.querySelector('[role="dialog"][popover]'));
+    assert.equal(await search.inputValue(), 'notes');
+    assert.ok(await search.evaluate(el => document.activeElement === el), 'search keeps focus when the picker returns to its anchor');
+    await dialog.getByRole('button', {name: 'Close sample window shelf'}).click();
+    assert.ok(await trigger.evaluate(el => document.activeElement === el));
   });
 });
 

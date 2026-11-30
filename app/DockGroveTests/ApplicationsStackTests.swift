@@ -1005,8 +1005,41 @@ import SwiftUI
         XCTAssertNil(first?.contentView)
     }
 
-    private func typed(_ text: String, code: UInt16) -> NSEvent {
-        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+    private func typed(_ text: String, code: UInt16, at timestamp: TimeInterval = 0) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: timestamp, windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+    }
+
+    func testStackSelectsTypedNameAndStartsFreshAfterNavigationOrPause() {
+        let nav = StackNavigator()
+        nav.reset(names: ["Dictionary", "Discord", "Image Capture", "Safari", "Éditeur"], columns: 1)
+        for (offset, letter) in ["d", "i", "s"].enumerated() {
+            XCTAssertTrue(nav.handleKey(typed(letter, code: 0, at: 1 + Double(offset) * 0.12)))
+        }
+        XCTAssertEqual(nav.selection, 1)
+        XCTAssertFalse(nav.handleKey(key(125, flags: .control)))
+        XCTAssertEqual(nav.selection, 1)
+        XCTAssertTrue(nav.handleKey(typed("s", code: 1, at: 3)))
+        XCTAssertEqual(nav.selection, 3)
+        nav.move(-1)
+        XCTAssertTrue(nav.handleKey(typed("e", code: 14, at: 3.1)))
+        XCTAssertEqual(nav.selection, 4)
+        nav.reset(names: ["Espresso"], columns: 1)
+        XCTAssertTrue(nav.handleKey(typed("Ｅ", code: 14, at: 3.2)))
+        XCTAssertEqual(nav.selection, 0)
+    }
+
+    func testFanKeyboardSelectionStaysOnVisibleApplications() {
+        let model = model(apps: StackPopoverLayout.fanLimit + 3)
+        model.applicationsStackStyle = .fan
+        let stack = AppsStackPopover.shared
+        stack.show(model: model, anchor: bottomTile, visible: visible)
+        XCTAssertEqual(stack.style, .fan)
+        XCTAssertGreaterThan(stack.apps.count, StackPopoverLayout.fanLimit)
+        XCTAssertEqual(stack.navigator.names.count, StackPopoverLayout.fanLimit)
+        for _ in stack.apps { stack.panel?.keyDown(with: key(126)) }
+        XCTAssertEqual(stack.navigator.selection, StackPopoverLayout.fanLimit - 1)
+        stack.panel?.keyDown(with: key(36))
+        XCTAssertEqual(launched.last, stack.apps[StackPopoverLayout.fanLimit - 1].url)
     }
 
     func testKeyboardNavigatesAndLaunches() {
@@ -1030,7 +1063,10 @@ import SwiftUI
         XCTAssertTrue(nav.names[nav.selection!].lowercased().hasPrefix("s"))
         XCTAssertFalse(nav.handleKey(typed("§", code: 10)))
         XCTAssertFalse(nav.handleKey(typed("q", code: 12)), "no app starts with q")
-        nav.selection = nav.names.firstIndex(of: "Sample 02")
+        for (offset, character) in "Sample 02".enumerated() {
+            stack.panel?.keyDown(with: typed(String(character), code: 0, at: 2 + Double(offset) * 0.1))
+        }
+        XCTAssertEqual(nav.selection, nav.names.firstIndex(of: "Sample 02"))
         stack.panel?.keyDown(with: key(36))
         XCTAssertEqual(launched.last?.lastPathComponent, "Sample 02.app", "Return launches the selection")
         XCTAssertNil(stack.panel, "launching closes the stack")

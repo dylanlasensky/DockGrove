@@ -147,9 +147,16 @@ struct DockView: View {
                     .background(.regularMaterial,in:Capsule()).allowsHitTesting(false)
             } else if let id = keyboard.selection, let title = keyboardTitle(id, entries: entries) {
                 HStack(spacing: 6) {
-                    Text(title).fontWeight(.semibold)
-                    Text(id.hasPrefix("dock:") ? "← → move · Return open · Esc leave" : "← → move · Return open · ⌃Return menu · Esc leave")
-                        .foregroundStyle(.secondary)
+                    if let feedback = keyboard.reorderFeedback {
+                        Text(feedback)
+                    } else {
+                        Text(title).fontWeight(.semibold)
+                        if model.studioEntries.contains(where: { $0.id == id }) {
+                            Text("⌥←/⌥→ reorder").foregroundStyle(.secondary)
+                        }
+                        Text(id.hasPrefix("dock:") ? "← → select · Return open · Esc leave" : "← → select · Return open · ⌃Return menu · Esc leave")
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .font(.system(size: 10)).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 2)
                 .background(.regularMaterial, in: Capsule()).allowsHitTesting(false).accessibilityHidden(true)
@@ -327,7 +334,7 @@ struct DockBarMenu: View {
         Button(model.hidingMenuTitle) { model.toggleHiding() }.keyboardShortcut("d", modifiers: [.option, .command])
         Menu("Position on Screen") {
             ForEach(["Bottom", "Top", "Floating"], id: \.self) { edge in
-                Toggle(edge, isOn: Binding(get: { kit.edge == edge }, set: { _ in kit.edge = edge }))
+                Toggle(edge, isOn: Binding(get: { model.effectiveEdge == edge }, set: { _ in kit.edge = edge }))
             }
         }.disabled(model.replacingDock)
         Divider()
@@ -478,7 +485,7 @@ struct UsageTile: View {
             Button("Remove from Dock") { model.removeStudioItem(DockStudioItem(kind: .usage)) }
         }
         .onReceive(model.keyboard.open) { if $0 == "usage" { interaction.expanded = true } }
-        .popover(isPresented: $interaction.expanded, arrowEdge: model.toolkit.edge == "Top" ? .bottom : .top) { UsageDetails(model: model).padding(22).frame(width: 335).preferredColorScheme(model.scheme) }
+        .popover(isPresented: $interaction.expanded, arrowEdge: model.effectiveEdge == "Top" ? .bottom : .top) { UsageDetails(model: model).padding(22).frame(width: 335).preferredColorScheme(model.scheme) }
     }
 }
 
