@@ -67,6 +67,14 @@ import SwiftUI
         return model
     }
 
+    private func waitForScan(in kit: Toolkit) async {
+        let finished = expectation(description: "Application discovery has published the reconciled catalog")
+        let observation = kit.$scanningApps.first(where: { !$0 }).sink { _ in finished.fulfill() }
+        await fulfillment(of: [finished], timeout: 30)
+        observation.cancel()
+        XCTAssertFalse(kit.scanningApps)
+    }
+
     private func key(_ code: UInt16, flags: NSEvent.ModifierFlags = []) -> NSEvent {
         NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil, characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: code)!
     }
@@ -542,6 +550,51 @@ import SwiftUI
         XCTAssertEqual(state.count, 0, "A disconnected pin is removed even when the catalog revision stays the same")
     }
 
+    func testLauncherHoverHighlightsThePointedAppAndClearsOnExit() throws {
+        let model = model(apps: 3)
+        model.theme = "Graphite"
+        let state = AppsChooserState()
+        state.layout = .list
+        let view = AppsLauncherView(model: model, kit: model.toolkit, state: state, close: {})
+            .transformEnvironment(\.self) { $0._accessibilityReduceMotion = true }
+            .environment(\.colorScheme, .light)
+        let harness = DockHarness(view, size: AppsLauncher.panelSize)
+        defer { harness.close() }
+        // Match the launcher's real window level so another ordinary window cannot occlude
+        // the tracking regions. Keep the hardware cursor clear of the row being sampled.
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        let x = NSEvent.mouseLocation.x < screen.midX ? screen.maxX - harness.window.frame.width : screen.minX
+        harness.window.setFrameOrigin(CGPoint(x: x, y: screen.minY + 16))
+        harness.window.level = .popUpMenu
+        harness.window.appearance = NSAppearance(named: .aqua)
+        harness.window.acceptsMouseMovedEvents = true
+        harness.window.orderFrontRegardless()
+        XCTAssertFalse(harness.window.canBecomeKey)
+        XCTAssertTrue(widgetsWait { harness.window.occlusionState.contains(.visible) })
+        let frame = try XCTUnwrap(harness.frame("Sample 01"))
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        let outside = CGPoint(x: center.x, y: 8)
+        XCTAssertFalse(frame.contains(outside))
+        let rect = harness.host.convert(CGRect(x: center.x, y: center.y, width: 3, height: 3), from: nil)
+        XCTAssertTrue(harness.host.bounds.contains(rect))
+        func rowBrightness() -> CGFloat? {
+            harness.host.displayIfNeeded()
+            guard let bitmap = harness.host.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
+            harness.host.cacheDisplay(in: rect, to: bitmap)
+            return bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?
+                .usingColorSpace(.deviceRGB)?.brightnessComponent
+        }
+        harness.hover(outside, entering: false)
+        let initial = try XCTUnwrap(rowBrightness())
+        harness.hover(center, entering: true)
+        XCTAssertTrue(widgetsWait { rowBrightness().map { $0 < initial - 0.02 } == true },
+                      "A pointer must darken the light row background (before \(initial), after \(String(describing: rowBrightness())))")
+        harness.hover(outside, entering: false)
+        XCTAssertTrue(widgetsWait { rowBrightness().map { abs($0 - initial) < 0.005 } == true },
+                      "The row must return to its original brightness after the pointer leaves")
+        XCTAssertTrue(launched.isEmpty)
+    }
+
     func testChooserSearchesFiltersAndLaunches() {
         let model = model(apps: 40) // 41 with Finder
         let state = AppsChooserState()
@@ -585,10 +638,8 @@ import SwiftUI
         harness.enter("")
         harness.spin(0.3)
 
-        // Icons: hover, click to launch, and their context menu.
+        // Icon clicks and shortcut menus launch and pin the selected app.
         guard let icon = harness.center("Sample 01") else { return XCTFail("icon missing: \(harness.labels())") }
-        harness.hover(icon, entering: true)
-        harness.hover(icon, entering: false)
         harness.press("Sample 01")
         XCTAssertEqual(launched.last?.lastPathComponent, "Sample 01.app")
         XCTAssertEqual(harness.menuTitles(at: icon), ["Open", "Keep in Dock", "Show in Finder"])
@@ -1092,19 +1143,12 @@ import SwiftUI
         let stack = AppsStackPopover.shared
         var presentations = 0
         stack.present = { _ in presentations += 1 }
-        func waitForScan() async {
-            let finished = expectation(description: "Application discovery has published the reconciled catalog")
-            let observation = kit.$scanningApps.first(where: { !$0 }).sink { _ in finished.fulfill() }
-            await fulfillment(of: [finished], timeout: 30)
-            observation.cancel()
-            XCTAssertFalse(kit.scanningApps)
-        }
 
         XCTAssertTrue(kit.appIndex.records.isEmpty)
         stack.show(model: model, anchor: bottomTile, visible: visible)
         let panel = try XCTUnwrap(stack.panel)
         let host = try XCTUnwrap(panel.contentView)
-        await waitForScan()
+        await waitForScan(in: kit)
         XCTAssertTrue(stack.panel === panel)
         XCTAssertTrue(panel.contentView === host)
         XCTAssertEqual(presentations, 1)
@@ -1121,7 +1165,7 @@ import SwiftUI
         let newApp = root.appendingPathComponent("Aardvark.app")
         try FileManager.default.createDirectory(at: newApp.appendingPathComponent("Contents"), withIntermediateDirectories: true)
         kit.scanApplications(force: true)
-        await waitForScan()
+        await waitForScan(in: kit)
         XCTAssertEqual(stack.apps.first, DockApp(url: newApp))
         let movedIndex = try XCTUnwrap(stack.navigator.selection)
         XCTAssertGreaterThan(movedIndex, originalIndex)
@@ -1199,8 +1243,14 @@ import SwiftUI
         }
     }
 
-    func testGridUsesOnlyFullColumnsAtNarrowWidthsAndNavigatesToTheRowBelow() throws {
-        let model = model(apps: 55)
+    func testGridUsesOnlyFullColumnsAtNarrowWidthsAndNavigatesToTheRowBelow() async throws {
+        let count = 55
+        let model = model(apps: count, scan: false)
+        let kit = model.toolkit
+        kit.scanApplications(force: true)
+        await waitForScan(in: kit)
+        let names = kit.appIndex.records.map(\.name).filter { $0.hasPrefix("Sample ") }
+        XCTAssertEqual(names, (0..<count).map { String(format: "Sample %02d", $0) })
         model.applicationsStackStyle = .grid
         let stack = AppsStackPopover.shared
         for (width, expectedColumns) in [(640.0, 6), (735.0, 7)] {

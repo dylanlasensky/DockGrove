@@ -1277,6 +1277,54 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         activate.close()
     }
 
+    func testDockActivationGoesStraightToAccessFromPointerAndKeyboard() throws {
+        let model = dockModel(widgets: [])
+        let store = SettingsFakePurchaseStore()
+        let panel = DockPanel(contentRect: CGRect(x: -20000, y: -20000, width: 600, height: 100),
+                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: DockView(model: model))
+        let dock = DockHarness(view: host, size: host.fittingSize, window: panel)
+        defer { dock.close() }
+        let settings = SettingsHarness(
+            SettingsView(model: model, section: .layouts, purchases: store, terminate: { _ in })
+                .environment(\.studioAccess, .fixed(features: false, tier: .free, purchases: false)),
+            width: 960, height: 700)
+        defer { settings.close() }
+        var presentations = 0
+        model.settingsAction = { presentations += 1 }
+        func expectAccess(line: UInt = #line) {
+            settings.settle()
+            XCTAssertEqual(presentations, 1, line: line)
+            XCTAssertNil(settings.element("Open license settings"), "Activation should bypass the restricted section", line: line)
+            XCTAssertNotNil(settings.element("Manage access on this Mac."), "Open the actual Access pane", line: line)
+            if LicenseConfiguration.commercial {
+                XCTAssertNotNil(settings.textFields().first { $0.placeholderString == "License key" }, line: line)
+            }
+            XCTAssertTrue(store.calls.isEmpty, "Opening Access must not start a transaction", line: line)
+        }
+        XCTAssertNotNil(settings.element("Open license settings"))
+        // The commercial test build provides its real locked Dock. In Development, mount its locked control explicitly.
+        let activation = model.canUseFeatures
+            ? DockHarness(DockActivateButton(model: model, locked: true), size: CGSize(width: 200, height: 48)) : dock
+        defer { if activation !== dock { activation.close() } }
+        let button = try XCTUnwrap(activation.frame("Activate DockGrove"))
+        activation.click(CGPoint(x: button.midX, y: button.midY))
+        expectAccess()
+
+        settings.press("Saved layouts")
+        XCTAssertNotNil(settings.element("Open license settings"))
+        presentations = 0
+        if model.canUseFeatures { model.keyboard.layout(pages: [[]], currentPage: 0, unlocked: false) }
+        model.keyboard.begin()
+        panel.focusForKeyboard()
+        XCTAssertEqual(model.keyboard.selection, DockKeyboardNavigation.activation)
+        let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        panel.sendEvent(enter)
+        expectAccess()
+    }
+
     func testUnavailableAppTileHasAccessiblePlaceholder() {
         let model = dockModel(widgets: [])
         let missing = DockApp(url: URL(fileURLWithPath: "/Volumes/Disconnected-" + UUID().uuidString + "/Missing.app"))

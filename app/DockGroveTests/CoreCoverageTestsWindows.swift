@@ -1076,10 +1076,23 @@ private func winWakeAccessibility() async {
         }
         try await studio.submitSettingsSearch("minimized windows", expecting: "Open and minimized windows")
         let overview = try XCTUnwrap(manager.overviewWindow)
-        await winWait { manager.windows.count == 2 && overview.firstResponder is NSTextView }
-        XCTAssertEqual(manager.windows.count, 2)
+        let content = try XCTUnwrap(overview.contentView)
+        func isSelected(_ draft: Int) -> Bool? {
+            let title = WindowManager.windowTitle(app: owner.localizedName, window: "Draft \(draft)", fallback: "")
+            guard let card = SettingsHarness.element("\(title), minimized. Restore window", in: content)
+            else { return nil }
+            return WidgetHost.axBool(card, "isAccessibilitySelected")
+        }
+        await winWait {
+            (overview.firstResponder as? NSTextView)?.isFieldEditor == true
+                && isSelected(1) == true && isSelected(2) == false
+        }
+        XCTAssertEqual(isSelected(1), true, "The first card is visibly selected before Down")
+        XCTAssertEqual(isSelected(2), false)
         sendOverviewKey(125, "\u{f701}", in: overview)
-        await winSettle()
+        await winWait { isSelected(2) == true }
+        XCTAssertEqual(isSelected(2), true, "Down selects the second visible card before Return")
+        XCTAssertEqual(isSelected(1), false)
         sendOverviewKey(36, "\r", in: overview)
         await winWait { manager.overviewWindow == nil }
         XCTAssertNil(manager.overviewWindow)
