@@ -384,7 +384,11 @@ import ServiceManagement
             XCTAssertEqual(pet.playRequest, 2, "Clicking the landed ball tosses it back")
             harness.spin(reduceMotion ? 0.06 : 0.7)
             XCTAssertNotEqual(try artwork(at: landing), landedArtwork)
-            XCTAssertEqual(try XCTUnwrap(harness.center("Ribbon ball")).x, start.x, accuracy: 1)
+            let firstToss = CompanionBallToss(from: CompanionRoomStation.toy.destination)
+            let returnToss = CompanionBallToss(from: firstToss.to)
+            let pointsPerUnit = (start.x - landing.x) / (firstToss.from - firstToss.to)
+            XCTAssertEqual(try XCTUnwrap(harness.center("Ribbon ball")).x,
+                           landing.x + (returnToss.to - returnToss.from) * pointsPerUnit, accuracy: 1)
         }
     }
 
