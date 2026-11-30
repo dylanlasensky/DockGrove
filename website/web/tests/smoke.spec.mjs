@@ -484,6 +484,41 @@ test('launcher search can pin and replace apps without duplicate pins', async ()
   });
 });
 
+test('the customization link opens the launcher and any visible pin can be replaced', async () => {
+  await withHome({width: 320, height: 640}, async page => {
+    await page.getByRole('link', {name: 'Customize the Dock'}).click();
+    assert.equal(new URL(page.url()).hash, '#launcher');
+    const demo = page.locator('#launcher');
+    const pins = demo.getByRole('group', {name: 'Your preview Dock'});
+    const names = () => pins.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')));
+    assert.deepEqual(await names(), ['Replace Finder', 'Replace Safari', 'Replace Notes', 'Replace Calendar']);
+    await pins.getByRole('button', {name: 'Replace Calendar', exact: true}).focus();
+    await page.keyboard.press('Enter');
+    const search = demo.getByRole('searchbox', {name: 'Search applications'});
+    await search.fill('Messages');
+    await search.press('Enter');
+    assert.deepEqual(await names(), ['Replace Finder', 'Replace Safari', 'Replace Notes', 'Replace Messages']);
+    assert.match(await demo.getByRole('status').innerText(), /Messages replaced Calendar/);
+    await demo.getByRole('button', {name: '+ Add', exact: true}).click();
+    await search.fill('Mail');
+    await search.press('Enter');
+    await search.press('Enter');
+    assert.deepEqual(await names(), ['Replace Finder', 'Replace Safari', 'Replace Notes', 'Replace Messages', 'Replace Mail']);
+    await pins.getByRole('button', {name: 'Replace Mail', exact: true}).click();
+    await search.fill('Photos');
+    await search.press('Enter');
+    assert.deepEqual(await names(), ['Replace Finder', 'Replace Safari', 'Replace Notes', 'Replace Messages', 'Replace Photos']);
+    await demo.getByRole('button', {name: '+ Add', exact: true}).click();
+    await search.fill('VS Code');
+    await search.press('Enter');
+    assert.equal(await pins.getByRole('button', {name: 'Replace Visual Studio Code', exact: true}).count(), 1);
+    const modeButton = demo.getByRole('button', {name: '+ Add', exact: true});
+    assert.notEqual(await modeButton.evaluate(el => getComputedStyle(el).backgroundColor),
+      await demo.getByRole('button', {name: 'Open', exact: true}).evaluate(el => getComputedStyle(el).backgroundColor));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  });
+});
+
 test('individual accent choices update the Dock by mouse and keyboard', async () => {
   await withHome({width: 390, height: 844}, async page => {
     const studio = page.getByRole('group', {name: 'Preview Dock appearance'});

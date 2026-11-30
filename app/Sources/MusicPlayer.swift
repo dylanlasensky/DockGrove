@@ -24,7 +24,7 @@ struct TrackSnapshot: Equatable {
         return TrackSnapshot(title: lines[1], artist: lines[2], playing: lines[0] == "playing", artworkReference: lines.count == 4 ? lines[3] : "")
     }
 }
-enum MusicCommand: String, CaseIterable { case previous = "previous track", toggle = "playpause", next = "next track" }
+enum MusicCommand: String, CaseIterable { case previous = "previous track", play, pause, next = "next track" }
 @MainActor final class MusicPlayer: ObservableObject {
     let name: String
     let bundleID: String
@@ -33,8 +33,24 @@ enum MusicCommand: String, CaseIterable { case previous = "previous track", togg
     @Published var artworkTint = Color(white:0.12)
     private var artworkKey = ""
     private var artworkTask: Task<Void,Never>?
-    @Published var connected = false
+    @Published var connected = false {
+        didSet {
+            guard connected != oldValue else { return }
+            if connected {
+                let timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+                    Task { @MainActor in if self?.connected == true { self?.refresh() } }
+                }
+                timer.tolerance = 1
+                self.timer = timer
+            } else {
+                timer?.invalidate()
+                timer = nil
+            }
+        }
+    }
     @Published var busy = false
+    @Published private(set) var requestedCommand: MusicCommand?
+    var playbackCommand: MusicCommand { track?.playing == true ? .pause : .play }
     @Published var status = "Connect to your running music player. macOS may ask for Automation permission."
     private var generation = 0
     private(set) var timer: Timer?
@@ -47,18 +63,24 @@ enum MusicCommand: String, CaseIterable { case previous = "previous track", togg
     nonisolated static func osascript(_ source: String, timeout: TimeInterval) throws -> Data { try BoundedProcess.run("/usr/bin/osascript", arguments: ["-e", source], timeout: timeout) }
     init(name: String, bundleID: String) {
         self.name = name; self.bundleID = bundleID
-        timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in Task { @MainActor in if self?.connected == true { self?.refresh() } } }
     }
     deinit { timer?.invalidate(); artworkTask?.cancel() }
     func openPlayer() {
         guard let url = locate(bundleID) else { status = "\(name) is not installed on this Mac."; return }
         launch(url)
     }
-    func disconnect() { generation += 1; connected = false; track = nil; clearArtwork(); busy = false; status = "Disconnected." }
+    func disconnect() { generation += 1; connected = false; requestedCommand = nil; track = nil; clearArtwork(); busy = false; status = "Disconnected." }
     func refresh(command: MusicCommand? = nil) {
-        guard !busy else { return }
+        // An automatic track read must not swallow a click. Send one requested action
+        // after the read completes so the two Apple events cannot arrive out of order.
+        if busy {
+            if connected, let command, requestedCommand == nil { requestedCommand = command }
+            return
+        }
         guard isRunning(bundleID) else { connected = false; track = nil; clearArtwork(); status = "Open \(name), then allow access in Connection settings."; return }
-        busy = true; let requestID = generation, bundle = bundleID, runScript = runScript
+        busy = true
+        if let command { requestedCommand = command }
+        let requestID = generation, bundle = bundleID, runScript = runScript
         // Only fixed application IDs and enumerated transport commands enter the script.
         let script = """
         try
@@ -90,6 +112,10 @@ enum MusicCommand: String, CaseIterable { case previous = "previous track", togg
             case .failure:
                 connected = false; track = nil; clearArtwork()
                 status = "Could not read \(name). Allow DockGrove in Privacy & Security > Automation, or select a track and retry."
+            }
+            if let requested = requestedCommand {
+                requestedCommand = nil
+                if command == nil, connected { refresh(command: requested) }
             }
         }
     }
@@ -172,11 +198,12 @@ struct MusicPlayerView: View {
                 if player.connected { Button("Refresh") { player.refresh() }.disabled(player.busy) }
             }
             if player.connected {
+                let playback = player.playbackCommand
                 HStack {
                     Button("Previous") { player.refresh(command: .previous) }
-                    Button(player.track?.playing == true ? "Pause" : "Play") { player.refresh(command: .toggle) }
+                    Button(playback == .pause ? "Pause" : "Play") { player.refresh(command: playback) }
                     Button("Next") { player.refresh(command: .next) }
-                }.disabled(player.busy)
+                }.disabled(player.requestedCommand != nil)
                 if setupAllowed { Button("Remove access", action: player.disconnect) }
             }
         }

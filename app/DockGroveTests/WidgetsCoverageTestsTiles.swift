@@ -337,7 +337,7 @@ struct WidgetsContentsHost: View {
         music.press("Play music")
         let apple = card(.appleMusic)
         apple.press("Pause music")
-        XCTAssertEqual(log.names, ["music:playpause", "music:playpause"])
+        XCTAssertEqual(log.names, ["music:play", "music:pause"])
         kit.focusEnd = nil
         let focus = card(.focus)
         focus.press("Start focus"); XCTAssertNotNil(kit.focusEnd)

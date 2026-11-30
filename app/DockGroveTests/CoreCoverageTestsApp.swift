@@ -140,6 +140,51 @@ private final class CoreOtherInstance: NSRunningApplication {
         XCTAssertFalse(panel.ignoresMouseEvents)
     }
 
+    func testWindowInspectionChecksOwnersOnlyForWindowsThatCanHideTheDock() throws {
+        let delegate = delegate()
+        launch(delegate)
+        delegate.visibilityTimer?.invalidate()
+        let model = try XCTUnwrap(delegate.model)
+        let panel = try XCTUnwrap(delegate.panel)
+        let screen = try XCTUnwrap(model.selectedScreen)
+        delegate.pointerLocation = { NSPoint(x: screen.frame.minX - 20, y: screen.frame.midY) }
+        let owner = CoreOtherInstance()
+        var ownerReads = 0
+        delegate.windowOwner = { _ in ownerReads += 1; return owner }
+        delegate.frontmostPID = { owner.processIdentifier }
+        func window(_ rect: CGRect) -> [String: Any] {
+            [kCGWindowOwnerPID as String: owner.processIdentifier, kCGWindowLayer as String: 0,
+             kCGWindowBounds as String: rect.dictionaryRepresentation]
+        }
+        func global(_ frame: CGRect) -> CGRect {
+            CGRect(x: frame.minX, y: primaryScreenTop() - frame.maxY, width: frame.width, height: frame.height)
+        }
+        let clear = window(CGRect(x: screen.frame.midX, y: global(screen.frame).midY, width: 8, height: 8))
+        let overlapping = window(global(panel.frame))
+        var windows = Array(repeating: clear, count: 50)
+        delegate.windowList = { windows }
+        model.toolkit.autoHide = false
+        model.toolkit.hideOnOverlap = true
+        delegate.checkAutoHide()
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(ownerReads, 0)
+        windows += Array(repeating: overlapping, count: 8)
+        ownerReads = 0
+        delegate.checkAutoHide()
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertEqual(ownerReads, 1)
+        model.toolkit.hideOnOverlap = false
+        ownerReads = 0
+        delegate.checkAutoHide()
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(ownerReads, 0)
+        windows.insert(window(global(screen.frame)), at: 0)
+        ownerReads = 0
+        delegate.checkAutoHide()
+        XCTAssertFalse(panel.isVisible, "a foreground full-screen window always suppresses the Dock")
+        XCTAssertEqual(ownerReads, 1)
+    }
+
     /// Records registrations instead of installing a real system-wide hot key.
     private final class FakeHotKeys: HotKeyRegistrar {
         var registered: [HotKey] = []

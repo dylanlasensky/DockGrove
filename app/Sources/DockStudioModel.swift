@@ -29,6 +29,26 @@ struct DockStudioItem: Codable, Transferable, Equatable {
     }
 }
 
+enum DockPinDrop {
+    /// SwiftUI can finish importing several Transferables out of order. Keep Finder's
+    /// original provider order while the URLs load, then pin the whole selection at once.
+    @MainActor static func receive(_ providers: [NSItemProvider],
+                                   place: @escaping @MainActor (DockStudioItem) -> Void,
+                                   files: @escaping @MainActor ([URL]) -> Void) -> Bool {
+        if providers.count == 1, let provider = providers.first,
+           provider.hasItemConformingToTypeIdentifier(UTType.dockStudioItem.identifier) {
+            _ = provider.loadTransferable(type: DockStudioItem.self) { result in
+                if case .success(let item) = result {
+                    Task { @MainActor in place(item) }
+                }
+            }
+            return true
+        }
+        guard providers.allSatisfy({ $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else { return false }
+        return NotchFileIntake.receive(providers, completion: files)
+    }
+}
+
 enum DockStarterSet: String, CaseIterable {
     case study = "Study", projects = "Projects", downtime = "Downtime"
 

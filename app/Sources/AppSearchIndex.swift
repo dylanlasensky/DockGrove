@@ -17,6 +17,8 @@ struct AppSearchIndex {
         var lookups: [String: Int] = [:]
         /// Other installed links that open this same bundle.
         var linkedPaths: [String] = []
+        /// Older catalogs need one check for labels that removed a literal ".app".
+        var checkedFinderName = false
 
         fileprivate var searchNames: [String] {
             aliases + linkedPaths.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent }
@@ -129,20 +131,37 @@ struct AppSearchIndex {
         if compact != folded { (byTerm[compact] ?? []).forEach(take) }
         (abbreviations[compact] ?? []).forEach(take)
 
+        let words: [Substring] = folded.split(whereSeparator: \.isWhitespace).sorted { $0.count > $1.count }
+        // A partial word can stand for each word of a name, in either order. Try the
+        // longer prefixes first so a short prefix doesn't claim the only specific match.
+        func matchesWords(in names: [String]) -> Bool {
+            guard words.count > 1 else { return false }
+            return names.contains { name in
+                var parts: [Substring] = name.split { !$0.isLetter && !$0.isNumber }
+                for word in words {
+                    guard let position = parts.firstIndex(where: { $0.hasPrefix(word) }) else { return false }
+                    parts.remove(at: position)
+                }
+                return true
+            }
+        }
+        var partialWords: [DockApp] = []
         var pinnedPrefixes: [DockApp] = [], pinnedSubstrings: [DockApp] = []
         for pin in external {
             let name = Self.fold(pin.name)
             if name == folded || (compact.count > 1 && Self.nameAbbreviations(name).contains(compact)) { ranked.append(pin) }
             else if name.hasPrefix(folded) { pinnedPrefixes.append(pin) }
             else if name.contains(folded) { pinnedSubstrings.append(pin) }
+            else if matchesWords(in: [name]) { partialWords.append(pin) }
         }
         var others: [DockApp] = []
         for index in records.indices where !seen.contains(index) {
             let terms = [foldedNames[index]] + foldedAliases[index]
             if terms.contains(where: { $0.hasPrefix(folded) }) { take(index) }
             else if terms.contains(where: { $0.contains(folded) }) || (includePaths && foldedPaths[index].contains(folded)) { others.append(displayed[index]) }
+            else if matchesWords(in: terms) { partialWords.append(displayed[index]) }
         }
-        return ranked + pinnedPrefixes + others + pinnedSubstrings
+        return ranked + pinnedPrefixes + others + pinnedSubstrings + partialWords
     }
 
     /// The catalog after `app` was opened from a search for `query`, or nil when nothing should be learned.
@@ -166,6 +185,7 @@ enum AppIndexYAML {
         for record in records {
             lines.append("  - name: " + quote(record.name))
             lines.append("    path: " + quote(record.path))
+            if record.checkedFinderName { lines.append("    checkedFinderName: true") }
             if let bundle = record.bundleIdentifier { lines.append("    bundle: " + quote(bundle)) }
             if let modified = record.modified { lines.append("    modified: \(modified.timeIntervalSince1970)") }
             lines.append("    aliases: [" + record.aliases.map(quote).joined(separator: ", ") + "]")
@@ -208,6 +228,7 @@ enum AppIndexYAML {
             switch key {
             case "name": current?.name = scalar(value)
             case "path": current?.path = scalar(value)
+            case "checkedFinderName": current?.checkedFinderName = value == "true"
             case "bundle": current?.bundleIdentifier = scalar(value)
             case "modified": current?.modified = Double(value).map(Date.init(timeIntervalSince1970:))
             case "aliases": current?.aliases = list(value)

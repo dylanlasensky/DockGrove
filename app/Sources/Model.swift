@@ -7,7 +7,18 @@ struct DockApp: Identifiable, Equatable {
     let url: URL
     var id: String { url.standardizedFileURL.path }
     static func == (lhs: DockApp, rhs: DockApp) -> Bool { lhs.id == rhs.id }
-    var name: String { FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "") }
+    var finderName: String { FileManager.default.displayName(atPath: url.path) }
+    var name: String { Self.name(for: url, finderName: finderName) }
+
+    /// Finder may already have hidden the bundle extension or supplied a localized title.
+    static func name(for url: URL, finderName: String) -> String {
+        let filename = url.lastPathComponent
+        let label = finderName == url.path ? filename : finderName
+        guard url.pathExtension.lowercased() == "app" else { return label }
+        // Finder can append a canonical ".app" to a filename with a mixed-case bundle extension.
+        if label == filename || label == filename + ".app" { return url.deletingPathExtension().lastPathComponent }
+        return label
+    }
     private enum Availability { case available, missing, invalid }
     private var availability: Availability {
         guard url.isFileURL, url.pathExtension.lowercased() == "app" else { return .invalid }

@@ -194,11 +194,12 @@ struct NotchMusicCard: View {
                 Text(player.track?.artist ?? player.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }.frame(maxWidth: .infinity, alignment: .leading)
             if player.connected {
+                let playback = player.playbackCommand
                 HStack(spacing: 18) {
                     Button { player.refresh(command: .previous) } label: { Image(systemName: "backward.fill") }.accessibilityLabel("Previous track")
-                    Button { player.refresh(command: .toggle) } label: { Image(systemName: player.track?.playing == true ? "pause.fill" : "play.fill") }.accessibilityLabel("Play or pause music")
+                    Button { player.refresh(command: playback) } label: { Image(systemName: playback == .pause ? "pause.fill" : "play.fill") }.accessibilityLabel(playback == .pause ? "Pause music" : "Play music")
                     Button { player.refresh(command: .next) } label: { Image(systemName: "forward.fill") }.accessibilityLabel("Next track")
-                }.disabled(player.busy)
+                }.disabled(player.requestedCommand != nil)
             } else {
                 Button(action: openSettings) { Image(systemName: "gearshape").padding(5) }.buttonStyle(.plain)
                     .accessibilityLabel("Open " + player.name + " connection settings")

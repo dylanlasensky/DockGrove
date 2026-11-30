@@ -88,6 +88,18 @@ import XCTest
 }
 
 @MainActor final class AppIndexPersistenceTests: XCTestCase {
+    func testAppLabelPreservesTheFinderLocalizationAndOnlyDropsTheActualSuffix() {
+        let url = URL(fileURLWithPath: "/Volumes/Offline/Name.app.app")
+        XCTAssertEqual(DockApp.name(for: url, finderName: "Éditeur.app"), "Éditeur.app")
+        XCTAssertEqual(DockApp.name(for: url, finderName: "Name.app"), "Name.app")
+        XCTAssertEqual(DockApp.name(for: url, finderName: "Name.app.app"), "Name.app")
+        XCTAssertEqual(DockApp.name(for: url, finderName: url.path), "Name.app")
+        let mixed = URL(fileURLWithPath: "/Volumes/Offline/Lumen.APP Tools.App")
+        XCTAssertEqual(DockApp.name(for: mixed, finderName: "Lumen.APP Tools.App.app"), "Lumen.APP Tools")
+        let file = URL(fileURLWithPath: "/Volumes/Offline/Name.document")
+        XCTAssertEqual(DockApp.name(for: file, finderName: file.lastPathComponent), "Name.document")
+    }
+
     func testExternalAliasEditsAndLaunchesFromTwoDocksSurviveRefreshAndRestart() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let apps = root.appendingPathComponent("Apps")
