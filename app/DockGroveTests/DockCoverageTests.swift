@@ -1611,7 +1611,10 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertEqual(model.toolkit.windows.selectedID, "report")
         XCTAssertEqual(activations.pids, [getpid()])
         harness.choose("Show All Windows", inMenuAt: point)
-        if case .present(let window)? = effects.last { XCTAssertEqual(window.title, "App windows") } else { XCTFail("Show All Windows should present a window") }
+        if case .present(let window)? = effects.last {
+            XCTAssertTrue(window === model.appPickerWindow)
+            XCTAssertEqual(window.title, app.name + " windows")
+        } else { XCTFail("Show All Windows should present a window") }
         model.appPickerWindow?.close()
         harness.choose("Replace app…", inMenuAt: point)
         if case .present(let window)? = effects.last { XCTAssertTrue(window === AppsLauncher.shared.panel) } else { XCTFail("Replace app… should present the launcher") }

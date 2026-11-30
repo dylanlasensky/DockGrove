@@ -1164,8 +1164,11 @@ import SwiftUI
         let root = URL(fileURLWithPath: try XCTUnwrap(kit.applicationRoots.first))
         let newApp = root.appendingPathComponent("Aardvark.app")
         try FileManager.default.createDirectory(at: newApp.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        sendClickToAnotherWindow()
+        XCTAssertTrue(stack.panel === panel, "An unpresented fixture should not observe other windows' clicks")
         kit.scanApplications(force: true)
         await waitForScan(in: kit)
+        XCTAssertNotNil(kit.appIndex.record(atPath: newApp.path), "The second scan must discover the new bundle")
         XCTAssertEqual(stack.apps.first, DockApp(url: newApp))
         let movedIndex = try XCTUnwrap(stack.navigator.selection)
         XCTAssertGreaterThan(movedIndex, originalIndex)
@@ -1341,6 +1344,10 @@ import SwiftUI
     func testStackClosesOnEscapeClickOutsideAndResign() {
         let model = model(apps: 2)
         let stack = AppsStackPopover.shared
+        stack.present = { panel in
+            panel.setFrameOrigin(CGPoint(x: -20000, y: -20000))
+            panel.orderFrontRegardless()
+        }
         stack.close() // no-op when closed
         stack.dismiss()
         stack.show(model: model, anchor: bottomTile, visible: visible)
@@ -1358,16 +1365,20 @@ import SwiftUI
         XCTAssertNotNil(stack.panel)
 
         // A click in another of DockGrove's windows dismisses it through the local monitor.
+        sendClickToAnotherWindow()
+        XCTAssertNil(stack.panel, "clicking outside closes the stack")
+        let deadline = Date().addingTimeInterval(5)
+        while first?.contentView != nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertNil(first?.contentView)
+    }
+
+    private func sendClickToAnotherWindow() {
         let other = DockHarness(Color.clear, size: CGSize(width: 50, height: 50))
         defer { other.close() }
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { // through NSApp so local monitors see it
             NSApp.sendEvent(NSEvent.mouseEvent(with: type, location: CGPoint(x: 10, y: 10), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                windowNumber: other.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
         }
-        XCTAssertNil(stack.panel, "clicking outside closes the stack")
-        let deadline = Date().addingTimeInterval(5)
-        while first?.contentView != nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-        XCTAssertNil(first?.contentView)
     }
 
     private func typed(_ text: String, code: UInt16, at timestamp: TimeInterval = 0) -> NSEvent {
