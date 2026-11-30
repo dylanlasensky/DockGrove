@@ -232,13 +232,14 @@ struct DockView: View {
         }
         if item.id == "add" || item.id == DockEntry.applicationsID {
             // Both sources share one destination so Finder and Library drops can reach it.
-            content.dropDestination(for: DockPinDrop.self) { items, point in
-                if items.count == 1, case .studio(let studioItem) = items[0] { return place(studioItem, point) }
-                let files = items.compactMap { if case .file(let url) = $0 { return url }; return nil }
-                guard files.count == items.count, let pin = model.pinDroppedApplications(files) else { return false }
-                revealAfterDrop("app:" + pin.id)
-                return true
-            } isTargeted: { highlight($0) }
+            content.onDrop(of: [.dockStudioItem, .fileURL],
+                           isTargeted: Binding(get: { studioDropTarget == item.id }, set: highlight)) { providers, point in
+                DockPinDrop.receive(providers) { studioItem in
+                    _ = place(studioItem, point)
+                } files: { files in
+                    if let pin = model.pinDroppedApplications(files) { revealAfterDrop("app:" + pin.id) }
+                }
+            }
         } else {
             content.dropDestination(for: DockStudioItem.self) { items, point in
                 items.count == 1 && place(items[0], point)
