@@ -11,12 +11,12 @@ import ServiceManagement
 @MainActor private final class DockPointerFixtureWindow: NSWindow {
     var virtualPointer: NSPoint?
 
-    // SwiftUI checks the window's current pointer while handling tracking-area events.
+    // Active AppKit windows query the current pointer as they process tracking-area events.
     override var mouseLocationOutsideOfEventStream: NSPoint { virtualPointer ?? super.mouseLocationOutsideOfEventStream }
 }
 
-/// Hosts SwiftUI in an offscreen borderless window so pointer events, accessibility
-/// presses and context menus drive the views without taking focus.
+/// Hosts SwiftUI in an offscreen borderless window that never becomes key, so synthesized
+/// mouse events, accessibility presses and context menus drive real view code without focus.
 @MainActor final class DockHarness {
     let window: NSWindow
     let host: NSView
@@ -121,8 +121,9 @@ import ServiceManagement
 
     /// Moves a virtual pointer over `point`, driving SwiftUI hover tracking.
     func hover(_ point: CGPoint, entering: Bool) {
+        // Typing hides the cursor. A hardware move reveals it before AppKit delivers hover.
+        NSCursor.setHiddenUntilMouseMoves(false)
         (window as? DockPointerFixtureWindow)?.virtualPointer = point
-        window.acceptsMouseMovedEvents = true
         var areas: [NSTrackingArea] = []
         func collect(_ view: NSView) { view.layoutSubtreeIfNeeded(); view.updateTrackingAreas(); areas += view.trackingAreas; view.subviews.forEach(collect) }
         collect(host)
@@ -1135,6 +1136,15 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         let harness = DockHarness(AppTile(app: app, model: model), size: CGSize(width: 80, height: 80))
         defer { harness.close() }
         let point = CGPoint(x: 40, y: 45)
+        func hoverVisibleTile(_ tile: DockHarness) {
+            // AppKit need not maintain SwiftUI hover regions for an offscreen window.
+            tile.window.center()
+            tile.window.acceptsMouseMovedEvents = true
+            tile.window.orderFrontRegardless()
+            tile.spin(0.1)
+            tile.hover(CGPoint(x: 200, y: 200), entering: false)
+            tile.hover(point, entering: true)
+        }
         harness.click(point)
         XCTAssertEqual(launched, [app.url])
         DockSystemEffect.modifiers = { .command }
@@ -1142,7 +1152,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertEqual(launched, [app.url], "Command-click must not launch the tile")
         if case .reveal(let urls)? = effects.last { XCTAssertEqual(urls, [app.url]) } else { XCTFail("Command-click should reveal the app") }
         DockSystemEffect.modifiers = { [] }
-        harness.hover(point, entering: true)
+        hoverVisibleTile(harness)
         wait { !model.toolkit.windows.loading }
         harness.hover(CGPoint(x: 200, y: 200), entering: false)
 
@@ -1171,7 +1181,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         DockSystemEffect.modifiers = { .option }
         harness.choose("Quit", inMenuAt: point)
         if case .forceTerminate? = effects.last {} else { XCTFail("Option held while choosing Quit force quits") }
-        harness.hover(point, entering: true)
+        hoverVisibleTile(harness)
         harness.hover(CGPoint(x: 200, y: 200), entering: false)
         harness.choose("Force Quit", inMenuAt: point)
         if case .forceTerminate(let running)? = effects.last { XCTAssertEqual(running.processIdentifier, getpid()) } else { XCTFail("Force Quit should go through effects") }
@@ -1260,7 +1270,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         var reads = 0
         AppLoginItems.read = { done in reads += 1; done(["/Applications/Elsewhere.app/", idle.url.path]) }
         AppLoginItems.lastRead = nil
-        idleTile.hover(point, entering: true)
+        hoverVisibleTile(idleTile)
         idleTile.hover(CGPoint(x: 200, y: 200), entering: false)
         XCTAssertEqual(reads, 1)
         XCTAssertEqual(model.appLoginItems, ["/Applications/Elsewhere.app", idle.id])
