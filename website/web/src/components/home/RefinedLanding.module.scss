@@ -614,6 +614,45 @@ button.tile:active {
   gap: 50px;
   align-items: center;
 }
+.roomLink {
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 0 3px;
+  border: 0;
+  background: transparent;
+  color: var(--action-blue);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  &:hover { text-decoration: underline; }
+}
+.roomDialog {
+  width: min(816px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: clamp(12px, 2.5vw, 22px);
+  overflow-y: auto;
+  border: 1px solid color-mix(in srgb, CanvasText 16%, transparent);
+  border-radius: 22px;
+  color: CanvasText;
+  background: Canvas;
+  color-scheme: light dark;
+  box-shadow: 0 18px 64px #0004;
+  &::backdrop { background: rgb(15 20 30 / 56%); }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+  h3 { margin: 0; font-size: clamp(19px, 3vw, 24px); }
+  header button { min-height: 44px; padding: 0 10px; border: 0; border-radius: 8px; color: inherit; background: transparent; font: inherit; cursor: pointer; }
+  header button:hover { background: color-mix(in srgb, CanvasText 8%, transparent); }
+  video { display: block; width: 100%; height: auto; max-height: 65dvh; border-radius: 10px; background: #111; }
+}
+.companions .roomDialog > p {
+  color: CanvasText;
+  max-width: 75ch;
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 12px 0 0;
+}
 .companions .eyebrow {
   margin-bottom: 15px;
 }

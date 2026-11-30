@@ -582,6 +582,147 @@ private func usageResponse() throws -> UsageResponse {
         XCTAssertEqual(kit.clipboard, ["first", "second"])
     }
 
+    func testFocusRestoresRunningAndPausedSessionsAndCreditsAnElapsedSessionOnce() throws {
+        let store = defaults()
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        func reopen() -> Toolkit { Toolkit(store: store, focusClock: { now }) }
+        var kit = reopen()
+        kit.resetTimer(5)
+        kit.toggleTimer()
+        now.addTimeInterval(45.4)
+        kit = reopen()
+        XCTAssertEqual(kit.seconds, 255)
+        XCTAssertEqual(kit.focusActionTitle, "Pause")
+
+        now.addTimeInterval(61)
+        kit.toggleTimer() // Pause before the next one-second UI tick.
+        XCTAssertEqual(kit.seconds, 194)
+        now.addTimeInterval(120)
+        kit = reopen()
+        XCTAssertEqual(kit.seconds, 194)
+        XCTAssertEqual(kit.focusActionTitle, "Resume")
+        let count = kit.pet.state.sessions
+        kit.toggleTimer()
+        now.addTimeInterval(195)
+        kit = reopen()
+        XCTAssertTrue(kit.focusFinished)
+        XCTAssertEqual(kit.pet.state.sessions, count + 1)
+        kit = reopen()
+        kit.tickNow()
+        XCTAssertEqual(kit.pet.state.sessions, count + 1)
+        kit.toggleTimer()
+        XCTAssertEqual(kit.seconds, 300, "Repeat uses the selected duration")
+        now.addTimeInterval(300)
+        kit.toggleTimer()
+        XCTAssertTrue(kit.focusFinished)
+        XCTAssertNil(kit.focusEnd, "Pausing at the deadline cannot restart the session")
+
+        store.set(Data(#"{"duration":-1,"remaining":5,"paused":false,"finished":false}"#.utf8), forKey: "focusSession")
+        kit = reopen()
+        XCTAssertNil(kit.focusEnd)
+        XCTAssertEqual(kit.seconds, 1_500)
+        XCTAssertEqual(kit.focusActionTitle, "Start")
+    }
+
+    func testShelfFollowsMovesAndSeparatesAReplacementAtTheOldName() async throws {
+        let store = defaults()
+        let kit = Toolkit(store: store)
+        let original = directory.appendingPathComponent("Sketch.txt")
+        let moved = directory.appendingPathComponent("Drawing.txt")
+        try Data("first".utf8).write(to: original)
+        let volumeWithoutUUID = try XCTUnwrap(ShelfFileReference.Identity(at: original, volumeUUID: { _ in nil }))
+        let attributes = try FileManager.default.attributesOfItem(atPath: original.path)
+        XCTAssertEqual(volumeWithoutUUID.volume, (attributes[.systemNumber] as? NSNumber)?.stringValue)
+        kit.addFile(original)
+        try FileManager.default.moveItem(at: original, to: moved)
+        try Data("new".utf8).write(to: original)
+        XCTAssertEqual(try String(contentsOf: XCTUnwrap(kit.shelfFile(at: original.path)), encoding: .utf8), "first")
+        kit.addFile(original)
+        XCTAssertEqual(kit.files.map { URL(fileURLWithPath: $0).lastPathComponent }, ["Drawing.txt", "Sketch.txt"])
+        let reopened = Toolkit(store: store)
+        let movedKey = try XCTUnwrap(reopened.files.first)
+        let refreshed = await reopened.refreshShelfFile(movedKey)
+        XCTAssertEqual(refreshed?.resolvingSymlinksInPath(), moved.resolvingSymlinksInPath())
+        try Data("saved edit".utf8).write(to: moved, options: .atomic)
+        XCTAssertEqual(try String(contentsOf: XCTUnwrap(reopened.shelfFile(at: movedKey)), encoding: .utf8), "saved edit")
+        _ = await reopened.refreshShelfFile(movedKey)
+        let afterEditing = directory.appendingPathComponent("Edited drawing.txt")
+        try FileManager.default.moveItem(at: moved, to: afterEditing)
+        try Data("different file".utf8).write(to: moved)
+        let tracked = await reopened.refreshShelfFile(movedKey)
+        XCTAssertEqual(tracked?.resolvingSymlinksInPath(), afterEditing.resolvingSymlinksInPath())
+        reopened.removeShelfFiles([afterEditing.path])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: afterEditing.path))
+    }
+
+    func testShelfSharesTheOriginalEvenWhenFinderReusesItsOldName() async throws {
+        let original = directory.appendingPathComponent("To share.txt")
+        let moved = directory.appendingPathComponent("Renamed for sharing.txt")
+        try Data("chosen document".utf8).write(to: original)
+        let reference = try XCTUnwrap(ShelfFileReference(url: original))
+        func exportedURL() async throws -> URL {
+            let provider = NSItemProvider()
+            provider.register(reference)
+            return try await withCheckedThrowingContinuation { done in
+                _ = provider.loadTransferable(type: URL.self) { done.resume(with: $0) }
+            }
+        }
+        try FileManager.default.moveItem(at: original, to: moved)
+        try Data("unrelated document".utf8).write(to: original)
+        let shared = try await exportedURL()
+        XCTAssertEqual(try String(contentsOf: shared, encoding: .utf8), "chosen document")
+        try FileManager.default.removeItem(at: moved)
+        do {
+            _ = try await exportedURL()
+            XCTFail("A delayed share must not send an unrelated replacement")
+        } catch { XCTAssertTrue(FileManager.default.fileExists(atPath: original.path)) }
+    }
+
+    func testUndoShelfRemovalPreservesLaterAdditionsAndRestoresTracking() throws {
+        let kit = Toolkit(store: defaults())
+        let urls = ["A", "B", "C"].map { directory.appendingPathComponent($0) }
+        for url in urls { try Data(url.lastPathComponent.utf8).write(to: url) }
+        kit.addFile(urls[0]); kit.addFile(urls[1])
+        kit.removeShelfFiles(Set(kit.files))
+        XCTAssertEqual(kit.shelfUndoTitle, "Undo clear")
+        kit.addFile(urls[2])
+        kit.undoShelfRemoval()
+        XCTAssertEqual(kit.files, urls.map(\.path))
+        XCTAssertNil(kit.shelfUndoTitle)
+        kit.removeShelfFiles([urls[1].path])
+        XCTAssertEqual(kit.shelfUndoTitle, "Undo removal")
+        let moved = directory.appendingPathComponent("Renamed")
+        try FileManager.default.moveItem(at: urls[1], to: moved)
+        kit.addFile(moved)
+        kit.undoShelfRemoval()
+        XCTAssertEqual(kit.files.count, 3, "An explicitly re-added file is never duplicated")
+        XCTAssertFalse(kit.files.contains(urls[1].path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: moved.path))
+    }
+
+    func testLegacyAndMissingShelfShortcutsReconnectWithoutLosingOrder() async throws {
+        let store = defaults()
+        let missing = directory.appendingPathComponent("Missing.txt")
+        let existing = directory.appendingPathComponent("Existing.txt")
+        let located = directory.appendingPathComponent("Located.txt")
+        try Data("original".utf8).write(to: existing)
+        try Data("restored".utf8).write(to: located)
+        store.set([missing.path, existing.path], forKey: "shelfFiles")
+        let kit = Toolkit(store: store)
+        XCTAssertEqual(kit.shelfFile(at: existing.path)?.path, existing.path)
+        XCTAssertNil(kit.shelfFile(at: missing.path))
+        let absent = await kit.refreshShelfFile(missing.path)
+        XCTAssertNil(absent)
+        let found = await kit.refreshShelfFile(existing.path)
+        XCTAssertEqual(found?.path, existing.path)
+        XCTAssertFalse(kit.reconnectShelfFile(missing.path, to: existing))
+        XCTAssertFalse(kit.reconnectShelfFile(missing.path, to: missing))
+        XCTAssertEqual(kit.files, [missing.path, existing.path])
+        XCTAssertTrue(kit.reconnectShelfFile(missing.path, to: located))
+        XCTAssertEqual(Toolkit(store: store).files, [located.path, existing.path])
+        XCTAssertEqual(kit.lastKnownShelfURL(located.path).path, located.path)
+    }
+
     func testToolkitApplicationScanAndWeather() async throws {
         let kit = Toolkit(store: defaults(), purchasesEnabled: true)
         let other = directory.appendingPathComponent("Other")
@@ -608,10 +749,15 @@ private func usageResponse() throws -> UsageResponse {
 
         let snapshot = WeatherSnapshot(city: "Paris", temperature: .init(value: 20, unit: .celsius), apparentTemperature: .init(value: 19, unit: .celsius), condition: "Clear", symbolName: "sun.max", date: Date(), attributionURL: URL(string: "https://example.com")!, lightMarkURL: URL(string: "https://example.com/l")!, darkMarkURL: URL(string: "https://example.com/d")!)
         kit.weatherFetch = { _ in snapshot }
+        kit.weatherLocale = Locale(identifier: "en_US")
         kit.weatherCity = "Paris"
         kit.fetchWeather()
         await waitUntil { kit.weatherSnapshot != nil }
         XCTAssertEqual(kit.weatherText, "68°F")
+        kit.weatherLocale = Locale(identifier: "en_GB")
+        NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
+        await waitUntil { kit.weatherText == "20°C" }
+        XCTAssertTrue(kit.weatherDetail.contains("Feels like 19°C"))
         kit.weatherSnapshot = nil
         await kit.loadWeather()
         XCTAssertNotNil(kit.weatherSnapshot)

@@ -38,6 +38,7 @@ struct SettingsView<Store: PurchaseStore>: View {
     @State private var findingSetting = false
     @State private var appearancePane = StudioAppearance.Pane.theme
     @State private var libraryTab = StudioLibraryTab.widgets
+    @State private var focusLibrarySearch = false
     @State private var widgetSearch = ""
     @State private var behaviorAnchor: BehaviorAnchor?
     private let terminate: (Any?) -> Void
@@ -91,7 +92,7 @@ struct SettingsView<Store: PurchaseStore>: View {
                 VStack(alignment: .leading, spacing: 18) {
                     if section == .library && showQuickStart && access.canUseFeatures(model) {
                         DockQuickStart(model: model, kit: model.toolkit, dismiss: { showQuickStart = false },
-                                       chooseApps: { navigate(to: .library, library: .apps) })
+                                       browse: { navigate(to: .library, library: $0, focusSearch: true) })
                     }
                     if access.canUseFeatures(model) && (section == .library || section == .appearance) {
                         DisclosureGroup("Arrange items on your Dock", isExpanded: $showLayoutEditor) {
@@ -126,11 +127,12 @@ struct SettingsView<Store: PurchaseStore>: View {
         }.id(navigationID)
     }
 
-    private func navigate(to destination: StudioSection, library: StudioLibraryTab = .widgets) {
+    private func navigate(to destination: StudioSection, library: StudioLibraryTab = .widgets, focusSearch: Bool = false) {
         findingSetting = false
         showQuickStart = false
         showLayoutEditor = false
         libraryTab = library
+        focusLibrarySearch = focusSearch
         widgetSearch = ""
         appearancePane = .theme
         behaviorAnchor = nil
@@ -147,7 +149,7 @@ struct SettingsView<Store: PurchaseStore>: View {
 
     @ViewBuilder private var sectionContent: some View {
         switch section {
-        case .library: StudioLibrary(model: model, initialTab: libraryTab, initialWidgetQuery: widgetSearch, openPurchases: { section = .purchases })
+        case .library: StudioLibrary(model: model, initialTab: libraryTab, initialWidgetQuery: widgetSearch, focusSearchOnOpen: focusLibrarySearch, openPurchases: { section = .purchases })
         case .appearance: StudioAppearance(model: model, pane: appearancePane)
         case .layouts: StudioSavedLayouts(model: model, kit: model.toolkit)
         case .behavior: StudioBehavior(model: model)
@@ -287,7 +289,7 @@ private struct DockQuickStart: View {
     @ObservedObject var kit: Toolkit
     @Environment(\.studioAccess) private var access
     let dismiss: () -> Void
-    let chooseApps: () -> Void
+    let browse: (StudioLibraryTab) -> Void
     @State private var added: [ToolKind] = []
     @State private var additionID: UUID?
 
@@ -330,8 +332,8 @@ private struct DockQuickStart: View {
                 }
             }
             HStack(spacing: 16) {
-                Button("Choose apps…", action: chooseApps)
-                Button("Browse widgets", action: dismiss)
+                Button("Choose apps…") { browse(.apps) }
+                Button("Browse widgets") { browse(.widgets) }
             }.controlSize(.small)
         }.padding(14).background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
     }
@@ -345,6 +347,7 @@ private struct StudioLibrary: View {
     @ObservedObject var model: DockModel
     @ObservedObject var kit: Toolkit
     let openPurchases: () -> Void
+    let focusSearchOnOpen: Bool
     @Environment(\.studioAccess) private var access
     @FocusState private var searchFocused: Bool
     @State private var library: StudioLibraryTab
@@ -355,8 +358,9 @@ private struct StudioLibrary: View {
     @State private var dockWidgetsOnly = false
     @State private var dockAppsOnly = false
 
-    init(model: DockModel, initialTab: StudioLibraryTab, initialWidgetQuery: String = "", openPurchases: @escaping () -> Void) {
+    init(model: DockModel, initialTab: StudioLibraryTab, initialWidgetQuery: String, focusSearchOnOpen: Bool, openPurchases: @escaping () -> Void) {
         self.model = model; kit = model.toolkit; self.openPurchases = openPurchases
+        self.focusSearchOnOpen = focusSearchOnOpen
         _library = State(initialValue: initialTab)
         _widgetQuery = State(initialValue: initialWidgetQuery)
     }
@@ -483,6 +487,14 @@ private struct StudioLibrary: View {
             if value == .apps { kit.scanApplications() }
         }
             .onChange(of: appQuery) { appNotice = nil }
+            .task {
+                if focusSearchOnOpen {
+                    // The previous guide button is torn down in this same update.
+                    // Let the new search field join its window's responder chain first.
+                    await Task.yield()
+                    if !Task.isCancelled { searchFocused = true }
+                }
+            }
             .onReceive(model.studioSectionRequests) { if $0 == .library { browseWidgets() } }
     }
 }

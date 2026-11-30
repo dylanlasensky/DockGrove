@@ -2,7 +2,7 @@
 
 The macOS app uses `WeatherService.shared.weather(for:including: .current)` to load current temperature, apparent temperature, condition, and SF Symbol. Apple geocoding resolves the manually entered city. No device-location permission, REST token, or embedded API key is used. Both development and commercial builds use this provider.
 
-The weather popover includes Apple Weather branding and the data-source link returned by `WeatherService.attribution`. Compact and rich weather tiles also identify Apple Weather. Temperature remains Fahrenheit, matching the existing widget. Editing the city clears the old result, and a response for an earlier query cannot overwrite the new city.
+The weather popover includes Apple Weather branding and the data-source link returned by `WeatherService.attribution`. Compact and rich weather tiles also identify Apple Weather. Current and apparent temperatures use the Mac’s regional temperature preference. A change to this preference updates the displayed reading locally. Editing the city clears the old result, and a response for an earlier query cannot overwrite the new city.
 
 ## Signing and account configuration
 

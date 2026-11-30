@@ -290,8 +290,9 @@ export default function SupportPage() {
         <p>
           Click the overlapping windows at the end of the Dock, select <strong>All</strong>, clear the search, and
           choose <strong>Refresh windows</strong>. Browser tabs share their browser window.
-          Click a minimized window to restore it, or choose <strong>Mission Control</strong> for the
-          system overview.
+          Click a minimized window to restore it. From the search field you can also use Up or Down
+          to choose a window, press Return to open it and press Escape to close the overview.
+          Choose <strong>Mission Control</strong> for the system overview.
         </p>
         <p>
           If you replaced DockGrove and macOS still shows its permission enabled, quit the app and
@@ -331,7 +332,8 @@ export default function SupportPage() {
           </li>
           <li>
             <strong>Weather:</strong> updates only when you refresh it. It uses the first city that
-            matches your search, and shows Fahrenheit.
+            matches your search and displays temperatures in your Mac’s preferred units. Add a state
+            or country if several places share the same name.
           </li>
           <li>
             <strong>Currency:</strong> updates only when you choose Refresh rate. It shows daily

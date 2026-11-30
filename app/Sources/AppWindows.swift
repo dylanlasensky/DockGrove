@@ -80,21 +80,16 @@ extension DockModel {
     }
     func acceptFiles(_ providers: [NSItemProvider], for app: DockApp) -> Bool {
         guard canUseFeatures else { return false }
-        let supported = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
-        guard !supported.isEmpty else { return false }
-        for provider in supported {
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                let url = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
-                guard let url, url.isFileURL else { return }
-                Task { @MainActor in
-                    guard self.canUseFeatures else { return }
-                    DockSystemEffect.handler(.openFiles([url], application: app.url) { _, error in
-                        if error != nil { Task { @MainActor in self.systemError = "This app could not open the dropped file." } }
-                    })
+        return NotchFileIntake.receive(providers) { [weak self] urls in
+            guard let self, self.canUseFeatures, !urls.isEmpty else { return }
+            DockSystemEffect.handler(.openFiles(urls, application: app.url) { _, error in
+                if error != nil {
+                    Task { @MainActor in
+                        self.systemError = urls.count == 1 ? "This app could not open the dropped file." : "This app could not open the dropped files."
+                    }
                 }
-            }
+            })
         }
-        return true
     }
 }
 
@@ -123,6 +118,19 @@ struct WindowShelfButton: View {
 }
 
 private final class WindowOverviewWindow: NSWindow {
+    let searchMovement = PassthroughSubject<Int, Never>()
+    override func sendEvent(_ event: NSEvent) {
+        // Keep text editing, input-method composition, and navigation of other controls native.
+        if event.type == .keyDown, event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+           let editor = firstResponder as? NSTextView, editor.isFieldEditor, !editor.hasMarkedText() {
+            switch event.keyCode {
+            case 125, 126: searchMovement.send(event.keyCode == 125 ? 1 : -1); return
+            case 53: close(); return
+            default: break
+            }
+        }
+        super.sendEvent(event)
+    }
     var onClose: (() -> Void)?
     func fit(in visibleFrame: NSRect, centered: Bool) {
         let available = visibleFrame.insetBy(dx: 16, dy: 16)
@@ -155,7 +163,7 @@ extension WindowManager {
         window.minSize = NSSize(width: 620, height: 440)
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.fullScreenPrimary]
-        let host = NSHostingView(rootView: WindowShelfView(manager: self) { [weak window] in window?.close() })
+        let host = NSHostingView(rootView: WindowShelfView(manager: self, searchMovement: window.searchMovement.eraseToAnyPublisher()) { [weak window] in window?.close() })
         // AppKit owns the resizable viewport. A growing list must not turn SwiftUI's
         // ideal content height into an offscreen window frame.
         host.sizingOptions = []
@@ -182,28 +190,40 @@ struct WindowShelfGroup: Identifiable {
     let windows: [ManagedWindow]
     static func make(from windows: [ManagedWindow]) -> [WindowShelfGroup] {
         Dictionary(grouping: windows, by: { $0.owner.processIdentifier }).map { pid, windows in
-            WindowShelfGroup(id: pid, name: windows.first?.owner.localizedName ?? "App", windows: windows.sorted { $0.menuTitle.localizedStandardCompare($1.menuTitle) == .orderedAscending })
-        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            let sorted = windows.sorted { lhs, rhs in
+                let order = lhs.menuTitle.localizedStandardCompare(rhs.menuTitle)
+                return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
+            }
+            return WindowShelfGroup(id: pid, name: windows.first?.owner.localizedName ?? "App", windows: sorted)
+        }.sorted { lhs, rhs in
+            let order = lhs.name.localizedStandardCompare(rhs.name)
+            return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
+        }
     }
 }
 
 struct WindowShelfView: View {
     @ObservedObject var manager: WindowManager
     var refreshEvents: AnyPublisher<Date, Never> = Timer.publish(every: 3, on: .main, in: .common).autoconnect().eraseToAnyPublisher()
+    var searchMovement: AnyPublisher<Int, Never> = Empty().eraseToAnyPublisher()
     var dismiss: () -> Void
     @State private var query = ""
     @State private var filter = WindowShelfFilter.all
+    @State private var selectedResult: String?
     @FocusState private var searchFocused: Bool
     var matches: [ManagedWindow] {
         let search = AppSearchIndex.fold(query)
         return manager.windows.filter { filter.includes($0) && (search.isEmpty || AppSearchIndex.fold($0.title).contains(search)) }
     }
     var body: some View {
+        let groups = WindowShelfGroup.make(from: matches)
+        let results = groups.flatMap(\.windows)
+        let selected = results.first { $0.id == selectedResult } ?? results.first
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Your windows").font(.system(size: 27, weight: .bold))
-                    Text("Pick up where you left off.").foregroundStyle(.secondary)
+                    if manager.trusted { Text("↑ ↓ to select a window · Return to open").foregroundStyle(.secondary) }
                 }
                 Spacer()
                 Button {
@@ -234,41 +254,49 @@ struct WindowShelfView: View {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                         TextField("Search apps or window titles", text: $query).textFieldStyle(.plain)
                             .focused($searchFocused)
-                            .onSubmit { if let first = WindowShelfGroup.make(from: matches).first?.windows.first { restore(first) } }
+                            .accessibilityHint("Use the Up and Down Arrow keys to choose a window, then press Return to open it.")
+                            .onSubmit(restoreSelectedResult)
                     }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
                     Picker("Show windows", selection: $filter) {
                         ForEach(WindowShelfFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented).labelsHidden().accessibilityLabel("Show windows").frame(width: 230)
                 }
-                if matches.isEmpty {
+                if results.isEmpty {
                     ContentUnavailableView(manager.loading ? "Finding windows…" : "No matching windows", systemImage: "macwindow", description: Text(query.isEmpty ? "Open an app window or choose another filter." : "Try a different app or window title."))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 24) {
-                            ForEach(WindowShelfGroup.make(from: matches)) { group in
-                                VStack(alignment: .leading, spacing: 10) {
-                                    HStack(spacing: 7) {
-                                        Text(group.name).font(.headline)
-                                        Text("\(group.windows.count)").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                                    }
-                                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 178, maximum: 280), spacing: 12)], spacing: 12) {
-                                        ForEach(group.windows) { window in
-                                            Button { restore(window) } label: { WindowShelfCard(window: window) }
-                                                .buttonStyle(.plain).disabled(manager.acting)
-                                                .contextMenu { WindowShelfActions(manager: manager, window: window) }
-                                                .accessibilityLabel("\(window.title), \(window.isMinimized ? "minimized" : "open"). Restore window")
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 24) {
+                                ForEach(groups) { group in
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        HStack(spacing: 7) {
+                                            Text(group.name).font(.headline)
+                                            Text("\(group.windows.count)").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                                        }
+                                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 178, maximum: 280), spacing: 12)], spacing: 12) {
+                                            ForEach(group.windows) { window in
+                                                let isSelected = selected?.id == window.id
+                                                Button { restore(window) } label: { WindowShelfCard(window: window, selected: isSelected) }
+                                                    .buttonStyle(.plain).disabled(manager.acting)
+                                                    .contextMenu { WindowShelfActions(manager: manager, window: window) }
+                                                    .accessibilityLabel("\(window.title), \(window.isMinimized ? "minimized" : "open"). Restore window")
+                                                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                                                    .id(window.id)
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        }.padding(2)
+                            }.padding(2)
+                        }.onChange(of: selected?.id) { _, id in
+                            if let id { proxy.scrollTo(id) }
+                        }
                     }.frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                 }
                 HStack(alignment: .top, spacing: 16) {
                     Text(manager.status).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                     Spacer(minLength: 0)
-                    Text("\(matches.count) \(matches.count == 1 ? "window" : "windows")")
+                    Text("\(results.count) \(results.count == 1 ? "window" : "windows")")
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
                 }
                 Text("Browser tabs stay inside their browser window. This overview shows app windows, including minimized ones.")
@@ -276,6 +304,16 @@ struct WindowShelfView: View {
             }
         }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
+        .onReceive(searchMovement) { movement in
+            guard !manager.acting, !results.isEmpty else { return }
+            let current = results.firstIndex { $0.id == selectedResult } ?? 0
+            selectedResult = results[min(max(current + movement, 0), results.count - 1)].id
+        }
+        .onChange(of: query) { selectedResult = nil }
+        .onChange(of: filter) { selectedResult = nil }
+        .onChange(of: results.map(\.id)) { _, ids in
+            if let selectedResult, !ids.contains(selectedResult) { self.selectedResult = nil }
+        }
         .onAppear { manager.refresh(); searchFocused = true }
         .onReceive(refreshEvents) { _ in
             if let window = manager.overviewWindow {
@@ -285,16 +323,27 @@ struct WindowShelfView: View {
         }
         .onDisappear { manager.cancelDiscovery() }
     }
+    private func restoreSelectedResult() {
+        // The native field editor can stay alive while the filter or the window list
+        // changes. Resolve against the current list when the user actually hits Return.
+        let current = WindowShelfGroup.make(from: matches).flatMap(\.windows)
+        if let target = current.first(where: { $0.id == selectedResult }) ?? current.first { restore(target) }
+    }
     private func restore(_ window: ManagedWindow) {
-        manager.selectedID = window.id
-        Task { if await manager.focus() { dismiss() } }
+        Task {
+            guard !manager.acting else { return }
+            manager.selectedID = window.id
+            if await manager.focus() { dismiss() }
+        }
     }
 }
 
 private struct WindowShelfCard: View {
     let window: ManagedWindow
+    let selected: Bool
     @State private var hovering = false
     var body: some View {
+        let border = hovering ? Color.accentColor.opacity(0.45) : Color.secondary.opacity(0.14)
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Image(nsImage: window.owner.icon ?? NSImage()).resizable().frame(width: 34, height: 34)
@@ -311,8 +360,9 @@ private struct WindowShelfCard: View {
                 Image(systemName: "arrow.up.forward").font(.caption).foregroundStyle(.secondary)
             }
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(hovering ? Color.accentColor.opacity(0.09) : Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(hovering ? Color.accentColor.opacity(0.45) : Color.secondary.opacity(0.14), lineWidth: 1))
+            .background(selected || hovering ? Color.accentColor.opacity(0.09) : Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(selected ? Color.accentColor : border, lineWidth: selected ? 2 : 1))
             .contentShape(RoundedRectangle(cornerRadius: 14))
             .onHover { hovering = $0 }
     }

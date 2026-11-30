@@ -356,12 +356,23 @@ struct NotchTrayHeader: View {
     let controller: NotchController
     var body: some View {
         let count = kit.files.count, title = "File tray" + (count == 0 ? "" : " · \(count) file\(count == 1 ? "" : "s")")
-        Label(title, systemImage: "tray").font(.caption)
-            .accessibilityElement(children: .ignore).accessibilityLabel(title)
-            .contextMenu { if count > 0 { Button("Clear tray", action: clear) } }
-            .accessibilityAction(named: Text("Clear tray"), clear)
+        HStack {
+            Label(title, systemImage: "tray").font(.caption)
+                .accessibilityElement(children: .ignore).accessibilityLabel(title)
+                .contextMenu { if count > 0 { Button("Clear tray", action: clear) } }
+                .accessibilityAction(named: Text("Clear tray"), clear)
+            if let title = kit.shelfUndoTitle {
+                Button(title) {
+                    kit.undoShelfRemoval()
+                    controller.trayMessage = "Shortcuts restored."
+                }.buttonStyle(.link).font(.caption)
+            }
+        }
     }
-    private func clear() { kit.files.removeAll(); controller.trayMessage = "Original files are unchanged." }
+    private func clear() {
+        kit.removeShelfFiles(Set(kit.files))
+        controller.trayMessage = "Tray cleared."
+    }
 }
 
 struct NotchShelfView: View {

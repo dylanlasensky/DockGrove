@@ -7,6 +7,7 @@ import WeatherKit
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let kit = Toolkit(store: defaults)
+    kit.weatherLocale = Locale(identifier: "en_US")
     let fixture = WeatherSnapshot(city: "Boston, Massachusetts, United States",
         temperature: Measurement(value: 0, unit: .celsius),
         apparentTemperature: Measurement(value: -5, unit: .celsius),
@@ -26,6 +27,8 @@ import WeatherKit
     }
     precondition(requests == 1 && !kit.weatherLoading && kit.weatherText == "32°F")
     precondition(kit.weatherDetail.contains("Feels like 23°F") && kit.weatherDetail.contains("Snow"))
+    precondition(WeatherSnapshot.displayTemperature(fixture.temperature, locale: Locale(identifier: "en_GB")) == "0°C")
+    precondition(WeatherSnapshot.displayTemperature(fixture.apparentTemperature, locale: Locale(identifier: "en-US-u-mu-celsius")) == "-5°C")
     precondition(kit.weatherSnapshot?.attributionURL == fixture.attributionURL)
     kit.weatherCity = "Tokyo"
     precondition(kit.weatherSnapshot == nil && kit.weatherDetail.isEmpty)
@@ -51,5 +54,5 @@ import WeatherKit
         return fixture
     }
     precondition(kit.weatherSnapshot?.city == fixture.city && !kit.weatherLoading)
-    print("PASS: WeatherKit presentation, Fahrenheit conversion, attribution, empty/duplicate requests, stale city responses, missing city, authorization/network failures, and retry")
+    print("PASS: WeatherKit presentation, regional temperatures, attribution, empty/duplicate requests, stale city responses, missing city, authorization/network failures, and retry")
 }
