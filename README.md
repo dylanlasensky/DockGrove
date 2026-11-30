@@ -5,15 +5,13 @@
   <img alt="DockGrove — Everything within reach." src="app/Assets.xcassets/Brand/DockGrove-wordmark.imageset/DockGrove-wordmark.png" width="420">
 </picture>
 
-**Your apps, useful widgets, and AI usage in one native Mac Dock.**
+**Apps, widgets and window controls in a personal Dock for macOS.** Pin an app, restore a minimized window, check Codex usage or open your companion’s playroom from the same bar. DockGrove runs alongside Apple’s Dock until you choose replacement mode.
 
-DockGrove is a native Mac app. It gives you a customizable glass Dock with app launchers, a widget library, saved layouts, and a tile for the usage limits returned by your ChatGPT account's Codex service.
+[Try the interactive Dock](https://dockgrove.com/) · [Setup](SETUP.md) · [Support](https://dockgrove.com/support)
 
-Built with Swift, SwiftUI, and AppKit. The 1.0 commercial candidate adds purchase and activation services while keeping notes, tasks, recordings and companion progress local.
+![DockGrove with app shortcuts and widgets](website/web/public/assets/dockgrove-native-bar.png)
 
-> **Planned direct purchase:** US **$9.99 once**, covering major version 1 and its maintenance updates on three personal Macs, with a license token for activation. Checkout remains unavailable while production payments, customer terms, signing and notarization are unfinished. See [commerce setup and release blockers](docs/COMMERCE.md). The earlier [StoreKit experiment](docs/IN-APP-PURCHASES.md) is retained for reference; it is not the selected release route. Development builds are for source testing and must not be sold as the commercial artifact. The repository retains its MIT license and existing notices. DockGrove is independent and not affiliated with Apple, CoolDock or OpenAI.
-
-[DockGrove website](https://dockgrove.com/) · Website source and the test-commerce implementation are under `website/`. Fixture tests do not establish a production purchase or activation flow.
+DockGrove runs on macOS 14 or later on Apple silicon and Intel Macs. The planned direct license is **$9.99 once** for version 1 and its maintenance updates on three personal Macs. Public purchases and commercial downloads are in preparation. Developers can build the app from source using Xcode. The [release checklist](docs/COMMERCE.md) covers checkout, signing and distribution.
 
 Compatible Macs can enable **Notch quick access** in Settings → Appearance. The resting notch matches the system camera housing. Hover or click to open a short horizontal strip. Home contains controls and searchable widgets; the second Files tab holds the file tray. Use the page controls to explore without growing the shelf. Appearance settings control the notch width, and Files has separate Tray and AirDrop drop zones. See [notch behavior and validation](docs/NOTCH.md).
 
@@ -21,7 +19,7 @@ Toolbar dimensions are available in Settings → Appearance → Toolbar size. Dr
 
 Unavailable pinned apps keep their saved position, including when restoring a layout. A question-mark icon identifies a missing app or disconnected volume; right-click to replace or remove the pin.
 
-## Refined desktop preview
+## Windows and companions
 
 A permanent cube button at the side of every Dock page opens **Your windows**, a resizable overview grouped by app. Search open and minimized windows, filter by state, and click to restore. Slow apps no longer prevent later apps from appearing. Accessibility permission is required; no Screen Recording permission is needed. Browser tabs are represented by their containing windows. Mission Control is available for macOS’s live window previews.
 
@@ -82,7 +80,7 @@ The **Development** configuration builds a universal, ad-hoc-signed app with a s
 4. In **Appearance → Widget shapes**, choose a widget and select Card, Square, Circle, or Pill. You can mix shapes in one Dock; compact shapes open the complete widget controls when clicked. Shapes travel with dragged widgets, save with named layouts, and support Undo layout. Choose a theme preview in **Appearance**, then adjust icon size, accent, rich cards, width, and position. Browse **16 color packs and 92 accents**, grouped into Essentials, Nature, Soft, Vivid, Earth, and Seasonal collections. Pack cards preview their swatches; select a pack, then choose its accent. New packs include light/dark variants. New installations follow the Mac’s appearance; existing themes are preserved.
 5. In **Behavior**, choose a display, automatic hiding, hide-on-overlap, clock, and window snapping. Enable **Use DockGrove as my Dock** for replacement mode. Your original Apple Dock preferences return when you turn replacement off or quit.
 6. Save or import named layouts under **Behavior**, and manage extra docks from the sidebar. App paths must exist on the destination Mac.
-7. **Purchases** contains the one-time Plus and Full Access offers and Restore Purchases. Locked library cards show their required tier and open these offers when clicked.
+7. In the direct-license build, use **Access** to activate your license or deactivate this Mac. In the StoreKit build, **Purchases** contains the Plus and Full Access offers and Restore Purchases.
 
 The DockGrove menu-bar icon always gives access to Settings, show/hide, usage refresh, Apple Dock restoration, and Quit. **Done** closes Settings. ⌘W closes Settings and ⌘Q quits while DockGrove is active.
 
@@ -227,7 +225,7 @@ The Swift `CodexFixture` tool runs locally without credentials or network calls.
 
 ## Current limitations and roadmap
 
-This is a substantial early-access app, not a complete CoolDock clone. In particular:
+The current version has these limits:
 
 - Up to four independent docks, each selecting a display. Left/right vertical layout and automatic profile switching are not implemented.
 - Connected calendars refresh every minute and on Calendar changes. Weather refreshes manually and currently uses the first matching city and Fahrenheit.

@@ -43,8 +43,12 @@ struct RichWidgetCard: View {
                 Text(kit.timerText).font(.system(size: 27, weight: .medium)).monospacedDigit()
             }
         case .stopwatch:
-            TimelineView(.periodic(from: .now, by: 0.1)) { context in
-                VStack(alignment: .leading, spacing: 3) { eyebrow("STOPWATCH", icon: "stopwatch"); Text(String(format: "%02d:%04.1f", Int(kit.utilities.elapsed(at: context.date)) / 60, kit.utilities.elapsed(at: context.date).truncatingRemainder(dividingBy: 60))).font(.system(size: 23, weight: .medium)).monospacedDigit() }
+            TimelineView(.animation(minimumInterval: 0.1, paused: kit.utilities.stopwatchStart == nil)) { context in
+                VStack(alignment: .leading, spacing: 3) {
+                    eyebrow("STOPWATCH", icon: "stopwatch")
+                    Text(Utilities.stopwatchText(kit.utilities.elapsed(at: context.date)))
+                        .font(.system(size: 23, weight: .medium)).monospacedDigit()
+                }
             }
         case .system:
             VStack(alignment: .leading, spacing: 6) {

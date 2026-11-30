@@ -122,6 +122,8 @@ enum BoundedProcess {
         let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: path); process.arguments = arguments
         process.standardOutput = output; process.standardError = FileHandle.nullDevice
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
         try process.run()
         defer {
             try? output.fileHandleForReading.close()
@@ -130,17 +132,18 @@ enum BoundedProcess {
                 DispatchQueue.global().asyncAfter(deadline: .now() + 1) { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
             }
         }
-        var data = Data(); let deadline = Date().addingTimeInterval(timeout)
+        var data = Data()
+        let deadline = DispatchTime.now() + timeout
         let fd = output.fileHandleForReading.fileDescriptor
-        while Date() < deadline {
+        while DispatchTime.now() < deadline {
             var poller = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             if poll(&poller, 1, 100) > 0 {
                 var buffer = [UInt8](repeating: 0, count: 8192)
                 let count = Darwin.read(fd, &buffer, buffer.count)
                 if count == 0 {
                     // Do not block indefinitely if a child closes stdout before exiting.
-                    while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
-                    guard !process.isRunning, process.terminationStatus == 0 else { throw UsageError.service }
+                    guard finished.wait(timeout: deadline) == .success else { throw UsageError.timeout }
+                    guard process.terminationStatus == 0 else { throw UsageError.service }
                     return data
                 }
                 guard count > 0 else { throw UsageError.service }; data.append(contentsOf: buffer.prefix(count))

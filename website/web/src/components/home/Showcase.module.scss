@@ -1792,14 +1792,13 @@
   flex: 0 1 30px;
   min-width: 0;
   aspect-ratio: 1;
-  border-radius: 8px;
-  background: linear-gradient(145deg, #5ea2f8, #3478f6);
 }
-.sizeDock i:nth-child(3n + 2) {
-  background: linear-gradient(145deg, #f7b35b, #ee7f3a);
-}
-.sizeDock i:nth-child(3n) {
-  background: linear-gradient(145deg, #63d59a, #2aa76b);
+.sizeDock i img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 3px #0003);
 }
 .sizePages {
   position: absolute;
@@ -1971,3 +1970,18 @@
     transition: none;
   }
 }
+
+.appGrid li > button {
+  width: 100%;
+  min-height: 44px;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  color: inherit;
+  padding: 4px 0;
+}
+.appGrid li > button:hover { background: #ffffff12; }
+.launcher .launcherStatus { color: #d4dde8; font-size: 13px; }

@@ -2,7 +2,6 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { sharedOpenGraph } from "@/lib/metadata";
 import Brand from "@/components/site/Brand";
-import PreviewBanner from "@/components/site/PreviewBanner";
 import SkipLink from "@/components/site/SkipLink";
 
 /** The one place the support contact is defined. Replace it if an address is added. */
@@ -32,16 +31,14 @@ export default function SupportPage() {
   return (
     <>
       <SkipLink />
-      <PreviewBanner />
       <main className="section document" id="main">
         <Brand />
         <h1>Help with DockGrove.</h1>
         <p>
-          How to reach support, set up DockGrove, manage its permissions, fix common problems and
-          put Apple’s Dock back. This page describes the DockGrove 1.0 release candidate. Updated
-          November 6, 2026.
+          Set up your Dock, connect a widget, or bring Apple’s Dock back.
         </p>
-        <ul className={list}>
+        <nav aria-label="Support topics">
+        <ul className="support-topics">
           <li>
             <a href="#contact">Contact support</a>
           </li>
@@ -61,6 +58,7 @@ export default function SupportPage() {
             <a href="#purchases">Purchases and recovery</a>
           </li>
         </ul>
+        </nav>
 
         <h2 id="contact">Contact support</h2>
         <p>
@@ -93,10 +91,8 @@ export default function SupportPage() {
           </li>
         </ul>
         <p>
-          DockGrove 1.0 is not on sale yet and has no public commercial download. Current review
-          builds are not notarized by Apple. If macOS blocks a build you trust, use{" "}
-          <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>. Do not turn off
-          Gatekeeper.
+          DockGrove 1.0 is in development. See <Link href="/#download">release details</Link> for
+          public availability.
         </p>
         <h3 className={subheading}>First setup</h3>
         <ol className={steps}>
@@ -276,6 +272,19 @@ export default function SupportPage() {
           whole display, while your session is locked or inactive, and while the display sleeps. It
           returns on its own afterwards.
         </p>
+        <h3 className={subheading}>A window is missing from the overview</h3>
+        <p>
+          Click the cube at the end of the Dock, select <strong>All</strong>, clear the search, and
+          choose <strong>Refresh windows</strong>. Browser tabs share their browser window.
+          Click a minimized window to restore it, or choose <strong>Mission Control</strong> for the
+          system overview.
+        </p>
+        <p>
+          If you replaced DockGrove and macOS still shows its permission enabled, quit the app and
+          open Privacy &amp; Security. Find Accessibility (called Device Control and Data Access on
+          some versions), remove the old DockGrove entry, then add the copy you use in
+          Applications. Reopen DockGrove and refresh the overview.
+        </p>
         <h3 className={subheading}>Hiding and showing with ⌥⌘D</h3>
         <p>
           ⌥⌘D turns hiding on or off from any app. If you switched DockGrove off completely, it
@@ -419,7 +428,7 @@ export default function SupportPage() {
           <li>Restore Apple Dock using one of the options above, and check that it is back.</li>
           <li>
             If this Mac is activated, choose <strong>Deactivate this Mac</strong> in{" "}
-            <strong>Settings → Purchases</strong> to free its activation.
+            <strong>Settings → Access</strong> to free its activation.
           </li>
           <li>
             If you connected Claude Code, select <strong>Remove DockGrove status line</strong> in{" "}

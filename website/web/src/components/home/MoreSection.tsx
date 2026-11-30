@@ -31,8 +31,8 @@ const DETAILS = [
 export default function MoreSection() {
   return <section id="more" className={s.more}>
     <div className={s.moreHead}>
-      <Reveal><p className={s.eyebrow}>ONLY WHAT YOU NEED.</p><h2>A little space.<br/>So many possibilities.</h2></Reveal>
-      <Reveal step={1}><p>{WIDGETS.length} widgets, ready for your day. Keep the useful things close and leave the rest out of the way.</p></Reveal>
+      <Reveal><h2>Your widget library.</h2></Reveal>
+      <Reveal step={1}><p>Choose from {WIDGETS.length} widgets, from a clock for your team’s time zone to a note for your next idea.</p></Reveal>
     </div>
     <Reveal>
       <div className={s.widgetGallery} role="group" aria-label="Widget previews with sample data">

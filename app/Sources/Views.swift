@@ -29,12 +29,16 @@ struct DockView: View {
         _dragging = GestureState(initialValue: false)
         dragClock = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
     }
-    var entries: [DockEntry] { model.canUseFeatures ? model.dockEntries : [] }
     var body: some View {
+        // The running-app list can change during a drop. Keep page contents and indices
+        // from the same render pass, including in the gesture and drop closures.
+        let entries = model.canUseFeatures ? model.dockEntries : []
         let screen = screenLookup(model)
         let widths = entries.map { $0.width(iconSize: model.iconSize, rich: model.toolkit.richWidgets, shapes: model.toolkit.widgetShapes, tileHeight: model.tileHeight) }
         let width = model.toolbarWidth(screenWidth: screen?.frame.width ?? 1440, widths: widths)
-        let pages = DockPageLayout.pages(widths: widths, available: width - DockPageLayout.chrome)
+        let pages = DockPageLayout.pages(widths: widths, available: width - DockPageLayout.chrome).map { indices in
+            indices.map { entries[$0] }
+        }
         let current = min(page, pages.count - 1)
         HStack(spacing: 8) {
             DockActivateButton(model: model, locked: !model.canUseFeatures)
@@ -46,7 +50,7 @@ struct DockView: View {
                     acceptStudioPageDrop(items, destination: current - 1, pages: pages)
                 }
             HStack(spacing: DockPageLayout.gap) {
-                ForEach(pages[current].map { entries[$0] }) { item in
+                ForEach(pages[current]) { item in
                     tile(item)
                 }
                 Spacer(minLength: 0)
@@ -89,7 +93,7 @@ struct DockView: View {
                 } else if let direction = arrowFrames.first(where: { $0.value.insetBy(dx:-5,dy:-8).contains(value.location) })?.key {
                     let destination = turnedDuringDrag ? current : current + direction
                     guard pages.indices.contains(destination), destination != current || turnedDuringDrag else { return }
-                    let candidates = pages[destination].map { entries[$0].id }.filter { $0 != source }
+                    let candidates = pages[destination].map(\.id).filter { $0 != source }
                     guard let target = direction > 0 ? candidates.first : candidates.last else { return }
                     model.moveEntry(source,onto:target)
                     let moved = model.dockEntries
@@ -154,9 +158,9 @@ struct DockView: View {
                 else if studioDropTarget == item.id { studioDropTarget = nil }
             }
     }
-    private func acceptStudioPageDrop(_ items: [DockStudioItem], destination: Int, pages: [[Int]]) -> Bool {
+    private func acceptStudioPageDrop(_ items: [DockStudioItem], destination: Int, pages: [[DockEntry]]) -> Bool {
         guard items.count == 1, pages.indices.contains(destination) else { return false }
-        let target = pages[destination].map { entries[$0] }.first { $0.id != "add" && $0.id != DockEntry.applicationsID }?.id
+        let target = pages[destination].first { $0.id != "add" && $0.id != DockEntry.applicationsID }?.id
         guard model.placeStudioItem(items[0], before: target) else { return false }
         page = destination
         return true

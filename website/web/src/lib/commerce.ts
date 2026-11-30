@@ -213,7 +213,7 @@ export function requestRecovery(
 export const RECOVERY_REQUESTED_MESSAGE =
   "If an eligible purchase matches that address, recovery instructions will be sent. Check your inbox and spam folder.";
 export const RECOVERY_DEFAULT_MESSAGE =
-  "Recovery email must be configured by the owner before this test service can send instructions.";
+  "Enter the email address used at checkout.";
 export const RECOVERY_VERIFYING_MESSAGE = "Verifying your recovery link…";
 export const RECOVERY_RESTORED_MESSAGE =
   "License restored. Save it before leaving this page.";

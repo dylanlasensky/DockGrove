@@ -108,6 +108,10 @@ struct UnitConversion {
         if day != waterDay { water = 0; waterDay = day; store.set(day, forKey: "waterDay"); store.set(0, forKey: "waterCount") }
     }
     func drink(_ delta: Int) { refreshDay(); water = max(0, water + delta); store.set(water, forKey: "waterCount"); waterDue = false }
+    static func stopwatchText(_ elapsed: TimeInterval) -> String {
+        let tenths = Int(elapsed * 10)
+        return String(format: "%02ld:%02ld.%ld", tenths / 600, tenths / 10 % 60, tenths % 10)
+    }
     func elapsed(at now: Date) -> TimeInterval { stopwatchElapsed + (stopwatchStart.map { max(0, now.timeIntervalSince($0)) } ?? 0) }
     func toggleStopwatch(now: Date = Date()) {
         if stopwatchStart != nil { stopwatchElapsed = elapsed(at: now); stopwatchStart = nil }

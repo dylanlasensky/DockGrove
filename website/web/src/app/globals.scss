@@ -54,19 +54,19 @@
 @layer base {
   /* ---- Design tokens (names and values from base.css) --------------------- */
   :root {
-    --focus: #526b27;
-    --control-line: #818879;
-    --bg: #f8f7f4;
-    --ink: #202321;
-    --muted: #656961;
+    --focus: #245ec4;
+    --control-line: #767e89;
+    --bg: #f7f8fa;
+    --ink: #181b20;
+    --muted: #555e6b;
     --surface: #fff;
-    --soft: #eeeee8;
-    --line: #d8dcd3;
-    --accent: #d8f482;
-    --button: #242b22;
+    --soft: #e9edf2;
+    --line: #d4dbe4;
+    --accent: #accbff;
+    --button: #245fc2;
     --button-ink: #fff;
     --glass: rgba(255, 255, 255, 0.65);
-    --shadow: 0 20px 70px #1c302017;
+    --shadow: 0 20px 70px #202b4017;
     /* home.css-only tokens */
     --paper: #f5f5f3;
     --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
@@ -74,32 +74,32 @@
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-appearance="light"]) {
-      --focus: #d8f482;
-      --control-line: #7e8e75;
-      --bg: #151915;
-      --ink: #f3f5ec;
-      --muted: #a5afa2;
-      --surface: #20261f;
-      --soft: #293026;
-      --line: #3a4436;
-      --button: #d8f482;
-      --button-ink: #1d2713;
-      --glass: rgba(35, 44, 32, 0.7);
+      --focus: #accbff;
+      --control-line: #828d9c;
+      --bg: #15181d;
+      --ink: #f3f5f9;
+      --muted: #b2bbc9;
+      --surface: #20252c;
+      --soft: #29303a;
+      --line: #424b58;
+      --button: #accbff;
+      --button-ink: #172233;
+      --glass: rgba(32, 37, 44, 0.7);
       --shadow: 0 20px 70px #0003;
     }
   }
   :root[data-appearance="dark"] {
-    --focus: #d8f482;
-    --control-line: #7e8e75;
-    --bg: #151915;
-    --ink: #f3f5ec;
-    --muted: #a5afa2;
-    --surface: #20261f;
-    --soft: #293026;
-    --line: #3a4436;
-    --button: #d8f482;
-    --button-ink: #1d2713;
-    --glass: rgba(35, 44, 32, 0.7);
+    --focus: #accbff;
+    --control-line: #828d9c;
+    --bg: #15181d;
+    --ink: #f3f5f9;
+    --muted: #b2bbc9;
+    --surface: #20252c;
+    --soft: #29303a;
+    --line: #424b58;
+    --button: #accbff;
+    --button-ink: #172233;
+    --glass: rgba(32, 37, 44, 0.7);
     --shadow: 0 20px 70px #0003;
   }
   @media (prefers-contrast: more) {
@@ -1351,4 +1351,26 @@
       transform: none;
     }
   }
+}
+
+.support-topics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.5rem;
+  margin: 2rem 0;
+  padding: 0;
+  list-style: none;
+
+  a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    text-decoration: none;
+  }
+
+  a:hover { border-color: var(--control-line); }
 }

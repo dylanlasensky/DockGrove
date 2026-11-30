@@ -6,13 +6,16 @@ enum StudioSection: String, CaseIterable {
     var icon: String {
         switch self { case .library: return "square.grid.2x2"; case .appearance: return "paintpalette"; case .behavior: return "slider.horizontal.3"; case .connections: return "person.crop.circle.badge.checkmark"; case .purchases: return "sparkles" }
     }
+    func title(storeKit: Bool) -> String {
+        self == .purchases && !storeKit ? "Access" : rawValue
+    }
     var subtitle: String {
         switch self {
-        case .library: return "A place for your everyday essentials."
-        case .appearance: return "Make this little corner of your Mac feel like you."
-        case .behavior: return "Choose how your Dock fits into your day."
-        case .connections: return "App access and account setup in one place."
-        case .purchases: return "More useful widgets. One simple purchase."
+        case .library: return "Add, remove, and arrange apps and widgets."
+        case .appearance: return "Adjust the size, color, and position of your Dock."
+        case .behavior: return "Set visibility, window controls, and saved layouts."
+        case .connections: return "Manage the accounts and apps your widgets use."
+        case .purchases: return "Manage access on this Mac."
         }
     }
 }
@@ -46,7 +49,7 @@ struct SettingsView<Store: PurchaseStore>: View {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(section == .library ? "Build your Dock" : section.rawValue).font(.system(size: 27, weight: .bold, design: .rounded))
+                        Text(section == .library ? "Build your Dock" : section.title(storeKit: access.purchasesEnabled)).font(.system(size: 27, weight: .bold, design: .rounded))
                         Text(section.subtitle).font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -54,16 +57,16 @@ struct SettingsView<Store: PurchaseStore>: View {
                 }
                 ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                if showQuickStart {
+                if showQuickStart && access.canUseFeatures(model) {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Text("Make yourself at home").font(.headline)
+                            Text("Set up your Dock").font(.headline)
                             Spacer()
                             Button("Skip guide") { showQuickStart = false }.controlSize(.small)
                         }
-                        Text("Start alongside Apple's Dock. Add your everyday apps, then try widgets and the Windows cube. You can choose replacement mode later in Behavior.")
+                        Text("Choose your apps and widgets in Library. In Behavior, you can keep Apple’s Dock alongside DockGrove or switch to DockGrove as your main Dock.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        Text("Window controls ask for Accessibility access when you choose to enable them. Account connections are optional.")
+                        Text("Open the cube at the end of your Dock to find a window. Window controls use Accessibility access, which you can enable when you first use them.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         HStack {
                             Button("Choose apps and widgets") { section = .library; showQuickStart = false }
@@ -75,25 +78,22 @@ struct SettingsView<Store: PurchaseStore>: View {
                     DisclosureGroup("Dock layout editor", isExpanded: $showLayoutEditor) {
                         DockStudioPreview(model: model)
                     }
-                    HStack(spacing: 5) {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                        Text("Changes save immediately. Editor pages fit this window; the Dock fits your display.")
-                    }.font(.caption).foregroundStyle(.secondary)
+                    if showLayoutEditor {
+                        Text("Changes save automatically. Page sizes follow the width of the editor and your Dock.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                     Group {
-                        switch section {
-                        case .library:
-                            if access.canUseFeatures(model) { StudioLibrary(model: model, openPurchases: { section = .purchases }) }
-                            else { LicenseSettingsView() }
-                        case .appearance:
-                            if access.canUseFeatures(model) { StudioAppearance(model: model) }
-                        case .behavior:
-                            if access.canUseFeatures(model) { StudioBehavior(model: model) }
-                        case .connections:
-                            if access.canUseFeatures(model) { StudioConnections(model: model) }
-                        case .purchases:
-                            if access.purchasesEnabled { PurchaseSettingsView(store: purchases) }
-                            else { LicenseSettingsView() }
+                        if !access.canUseFeatures(model) && section != .purchases {
+                            ContentUnavailableView {
+                                Label("Activation required", systemImage: "key")
+                            } description: {
+                                Text("Activate DockGrove on this Mac to customize your Dock.")
+                            } actions: {
+                                Button("Open license settings") { section = .purchases }
+                            }
+                        } else {
+                            sectionContent
                         }
                     }.frame(maxWidth: .infinity, alignment: .topLeading).padding(.bottom, 16)
                 }
@@ -108,14 +108,25 @@ struct SettingsView<Store: PurchaseStore>: View {
         .onReceive(model.$connectionSettingsKind) { kind in if kind != nil { section = .connections } }
     }
 
+    @ViewBuilder private var sectionContent: some View {
+        switch section {
+        case .library: StudioLibrary(model: model, openPurchases: { section = .purchases })
+        case .appearance: StudioAppearance(model: model)
+        case .behavior: StudioBehavior(model: model)
+        case .connections: StudioConnections(model: model)
+        case .purchases:
+            if access.purchasesEnabled { PurchaseSettingsView(store: purchases) }
+            else { LicenseSettingsView() }
+        }
+    }
+
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 28) {
             HStack(spacing: 9) { BrandIcon().frame(width: 32, height: 32); Text("DockGrove").font(.system(size: 17, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.9) }
             VStack(alignment: .leading, spacing: 6) {
-                Text("YOUR SPACE").font(.system(size: 9, weight: .bold)).tracking(1.5).foregroundStyle(.secondary).padding(.leading, 12).padding(.bottom, 7)
                 ForEach(StudioSection.allCases, id: \.self) { item in
                     Button { section = item } label: {
-                        Label(item.rawValue, systemImage: item.icon).font(.system(size: 13, weight: section == item ? .semibold : .regular))
+                        Label(item.title(storeKit: access.purchasesEnabled), systemImage: item.icon).font(.system(size: 13, weight: section == item ? .semibold : .regular))
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 11)
                             .background(section == item ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 10))
@@ -129,10 +140,9 @@ struct SettingsView<Store: PurchaseStore>: View {
                     Label(purchases.tier.title, systemImage: purchases.tier == .free ? "leaf" : "checkmark.seal.fill").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 }
                 if !model.isAdditionalDock { Button("Manage docks…") { model.manageDocksAction?() }.buttonStyle(.link) }
-                Button("Quick start guide") { showQuickStart = true }.buttonStyle(.link)
+                if access.canUseFeatures(model) { Button("Quick start guide") { showQuickStart = true }.buttonStyle(.link) }
                 Button("Restore Apple Dock…") { model.restoreAppleDockAction?() }.buttonStyle(.link)
                 Button("Quit DockGrove") { terminate(nil) }.buttonStyle(.link)
-                Text("Thoughtfully at hand.").font(.system(size: 10)).foregroundStyle(.tertiary).padding(.top, 10)
             }
         }.padding(18).frame(width: 200).frame(maxHeight: .infinity)
             .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
@@ -144,22 +154,23 @@ private struct StudioLibrary: View {
     @ObservedObject var kit: Toolkit
     let openPurchases: () -> Void
     @State private var library = "Widgets"
-    @State private var query = ""
+    @State private var widgetQuery = ""
+    @State private var appQuery = ""
     @State private var category = "All"
     init(model: DockModel, openPurchases: @escaping () -> Void) {
         self.model = model; kit = model.toolkit; self.openPurchases = openPurchases
     }
     private var widgets: [ToolKind] {
-        ToolKind.allCases.filter { (category == "All" || $0.studioCategory == category) && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)) }
+        ToolKind.allCases.filter { (category == "All" || $0.studioCategory == category) && (widgetQuery.isEmpty || $0.title.localizedCaseInsensitiveContains(widgetQuery)) }
     }
     private var apps: [DockApp] {
-        kit.appIndex.search(query)
+        kit.appIndex.search(appQuery)
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 16) {
                 Picker("Library", selection: $library) { Text("Widgets").tag("Widgets"); Text("Apps").tag("Apps") }.pickerStyle(.segmented).labelsHidden().frame(width: 190)
-                HStack { Image(systemName: "magnifyingglass").foregroundStyle(.secondary); TextField(library == "Widgets" ? "Find a widget" : "Find an app", text: $query).textFieldStyle(.plain) }
+                HStack { Image(systemName: "magnifyingglass").foregroundStyle(.secondary); TextField(library == "Widgets" ? "Find a widget" : "Find an app", text: library == "Widgets" ? $widgetQuery : $appQuery).textFieldStyle(.plain) }
                     .padding(9).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
                 if library == "Apps" { Button { kit.scanApplications(force: true) } label: { Image(systemName: "arrow.clockwise") }.disabled(kit.scanningApps).help("Refresh installed apps").accessibilityLabel("Refresh installed apps") }
             }
@@ -174,7 +185,7 @@ private struct StudioLibrary: View {
                         }
                     }
                 }.scrollIndicators(.hidden)
-                if widgets.isEmpty { ContentUnavailableView.search(text: query) }
+                if widgets.isEmpty { ContentUnavailableView.search(text: widgetQuery) }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 205), spacing: 14)], spacing: 14) {
                     ForEach(widgets) { kind in
                         StudioWidgetCard(kind: kind, model: model, openPurchases: openPurchases)
@@ -182,7 +193,7 @@ private struct StudioLibrary: View {
                 }
             } else {
                 if kit.scanningApps { ProgressView("Finding your apps…").controlSize(.small) }
-                if !kit.scanningApps && apps.isEmpty { ContentUnavailableView.search(text: query) }
+                if !kit.scanningApps && apps.isEmpty { ContentUnavailableView.search(text: appQuery) }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 12)], spacing: 12) {
                     ForEach(apps) { app in
                         let pinned = model.apps.contains(app)
@@ -199,7 +210,7 @@ private struct StudioLibrary: View {
                                 .overlay { NativeStudioDragSource(item: DockStudioItem(kind: .app, value: app.id), clicked: {}) }
                             Button(pinned ? "Remove from Dock" : "Add to Dock", action: toggle)
                                 .controlSize(.small)
-                                .accessibilityLabel((pinned ? "Remove " : "Add ") + app.name + " from Dock library")
+                                .accessibilityLabel(pinned ? "Remove " + app.name + " from Dock" : "Add " + app.name + " to Dock")
                         }.padding(12)
                             .frame(maxWidth: .infinity)
                             .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 14))

@@ -1972,7 +1972,7 @@ button.tile:active {
 .cubeButton {
   display: grid;
   place-items: center;
-  width: 42px;
+  width: 44px;
   height: 48px;
   border: 1px solid #ffffff20;
   border-radius: 11px;
@@ -2016,8 +2016,8 @@ button.tile:active {
   border: 0;
   color: inherit;
   font-size: 23px;
-  min-width: 36px;
-  min-height: 36px;
+  min-width: 44px;
+  min-height: 44px;
 }
 .windowPreview input {
   width: 100%;
@@ -2043,7 +2043,7 @@ button.tile:active {
   flex: 1;
   border: 0;
   border-radius: 7px;
-  min-height: 34px;
+  min-height: 44px;
   background: #ffffff0b;
   color: #bfcbdc;
   font: inherit;
@@ -2110,7 +2110,7 @@ button.tile:active {
     display: none;
   }
   .cubeButton {
-    width: 34px;
+    width: 44px;
     height: 44px;
     border-radius: 9px;
   }
@@ -2125,13 +2125,11 @@ button.tile:active {
     right: -3px;
   }
   .windowPreview input {
+    min-height: 44px;
     font-size: 16px;
   }
 }
 @media (max-width: 360px) {
-  .cubeButton {
-    width: 30px;
-  }
   .stage > .dock {
     gap: 5px;
   }
@@ -2211,4 +2209,51 @@ button.tile:active {
   .stageCaption button {
     display: none;
   }
+}
+
+.heroCopy .lead {
+  max-width: 620px;
+  margin-inline: auto;
+  text-wrap: balance;
+}
+.heroCopy .playLink { min-height: 44px; }
+.heroCopy .playLink span { border: 0; width: auto; font-size: 16px; color: inherit; }
+.sectionHeading h2 { margin: 0 0 28px; }
+.featurePreview {
+  display: grid;
+  place-items: center;
+  height: clamp(146px, 15vw, 190px);
+  overflow: hidden;
+  border: 1px solid #dfe5ed;
+  border-radius: 20px;
+  background: radial-gradient(ellipse at top right, #f7fbff, transparent 60%), #dee8f2;
+}
+.featurePreview[data-kind="widgets"] { background-color: #e6e8ed; }
+.featurePreview[data-kind="usage"] { background-color: #e0e9ec; }
+.previewBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 94%;
+  padding: 9px;
+  border: 1px solid #c1ccd5;
+  border-radius: 22px;
+  color: white;
+  background: linear-gradient(145deg, #697684, #333d48);
+  box-shadow: inset 0 1px 1px #fff7, 0 9px 16px -8px #11283d66;
+}
+.featurePreview .apps { gap: clamp(2px, .55vw, 8px); padding: 3px; }
+.featurePreview .apps img { width: clamp(25px, 2.7vw, 42px); height: auto; }
+.previewBar .tile { min-width: 0; height: 70px; }
+.previewBar .calendar { display: flex; }
+.previewBar .usage { width: 164px; }
+.usage .allowance { display: block; font-size: 12px; }
+.usage .allowance strong { font-size: 15px; }
+.usage i { flex-shrink: 0; width: 100%; }
+.stage .usage em, .featurePreview .usage em { background: #81b5ff; }
+.featurePreview .focus svg circle:last-child { stroke: #81b5ff; }
+@media (max-width: 760px) {
+  .featurePreview .apps img { width: 39px; }
+  .heroCopy { padding-top: 0; }
+  .stageCaption { padding-top: 12px; }
 }

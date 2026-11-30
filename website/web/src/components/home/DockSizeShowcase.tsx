@@ -1,12 +1,17 @@
 "use client";
 
 import {useState} from "react";
+import Image from "next/image";
 import Reveal from "./Reveal";
 import s from "./Showcase.module.scss";
 
 /** The Size presets from Studio, with the same lengths and heights. */
 const PRESETS = [{name: "Compact", length: 65, height: 88}, {name: "Balanced", length: 85, height: 104}, {name: "Spacious", length: 100, height: 140}];
-const ITEMS = 10;
+const icons = [
+  ...["finder", "messages", "safari", "calendar", "vscode", "discord", "spotify", "notes"].map(name => `/assets/apps/${name}.png`),
+  "/assets/DockGrove-icon.png", "/assets/pets/dragon-thumb.webp",
+];
+const ITEMS = icons.length;
 const ITEM_SHARE = 8.5; // percent of the display one tile needs in this miniature
 
 /** Moving the slider or picking a preset sets an explicit length and turns Fit off, as in the app. */
@@ -31,15 +36,14 @@ export default function DockSizeShowcase() {
 
   return <section id="dock-size" className={s.sizeSection}>
     <Reveal className={s.sectionHeading}>
-      <p className={s.eyebrow}>SIZE IT TO FIT.</p>
-      <h2>As long as you like.<br/>Out of sight when you want.</h2>
+      <h2>A Dock that fits your screen.</h2>
       <p>Set your Dock from 35 to 100% of your display. Widgets stay whole, and pages hold whatever doesn’t fit.</p>
     </Reveal>
     <Reveal className={s.sizeGrid}>
       <div className={s.sizeStage} role="img" aria-label={`Dock preview at ${Math.round(shown)}% of the display${hidden ? ", hidden" : ""}.${paged ? " Extra items move to another page." : ""}`}>
         <p className={s.sizeHint}>{hidden ? "Move the pointer to the screen edge to show the Dock." : "Preview"}</p>
         <div className={s.sizeDock} data-hidden={hidden} style={{width: `${shown}%`, height: height * 0.62}}>
-          {Array.from({length: visible}, (_, i) => <i key={i}/>)}
+          {icons.slice(0, visible).map(src => <i key={src}><Image src={src} alt="" width={36} height={36} unoptimized/></i>)}
           {paged && <span className={s.sizePages}><b/><b/></span>}
         </div>
       </div>

@@ -478,6 +478,18 @@ extension Binding: IntegrationsAnyBinding {
         XCTAssertTrue(ClaudeStatusLineSetup.settingsURL.path.hasSuffix(".claude/settings.json"))
     }
 
+    func testReleasingLocalUsageWidgetInvalidatesBothPollingTimers() throws {
+        var widget: LocalAIWidget? = LocalAIWidget(.claude)
+        widget?.directory = try IntegrationsUI.temporaryDirectory(self)
+        widget?.runUsage = nil
+        widget?.start()
+        let fileTimer = try XCTUnwrap(widget?.timer)
+        let usageTimer = try XCTUnwrap(widget?.usageTimer)
+        widget = nil
+        XCTAssertFalse(fileTimer.isValid)
+        XCTAssertFalse(usageTimer.isValid)
+    }
+
     func testStoredReportsWithWindowsAndCostReload() throws {
         let root = try IntegrationsUI.temporaryDirectory(self)
         let report = LocalAIReport(provider: "claude", observed: Date(), windows: [LocalAIWindow(name: "5-hour window", used: 30, resets: Date().addingTimeInterval(600))], models: [], sessionCost: 1.25)

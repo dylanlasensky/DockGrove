@@ -70,6 +70,12 @@ final class WidgetsUntitledReminder: EKReminder {
         XCTAssertTrue(log.names.contains { $0.hasPrefix("browse:") && $0.hasSuffix("/Downloads") })
     }
 
+    func testStopwatchKeepsTenthsWithinTheCurrentMinute() {
+        XCTAssertEqual(Utilities.stopwatchText(59.99), "00:59.9")
+        XCTAssertEqual(Utilities.stopwatchText(60.00), "01:00.0")
+        XCTAssertEqual(Utilities.stopwatchText(3600.125), "60:00.1")
+    }
+
     func testStopwatchStartLapPauseReset() {
         let host = view(.stopwatch)
         host.press("Start")

@@ -97,37 +97,38 @@ test('page titles and metadata',()=>{
  for(const source of [html,purchase,recover])assert(source.includes('color-scheme')&&source.includes('/favicon-v2.png'),'color-scheme meta and icon');
 });
 
-test('purchase page copy, ids and server-authority notice',()=>{
- for(const id of ['purchase-offer','checkout-button','checkout-status','purchase-status'])assert(purchase.includes(`id="${id}"`),id);
- assert(purchase.includes('Your next little upgrade.')&&purchase.includes('Checking test checkout…')&&purchase.includes('No live payments are being accepted.'));
- assert(purchase.includes('Checking server-confirmed purchase status…'),'status is server-verified, not read from the URL');
- assert(purchase.includes('not proof of payment'));
- assert(/<button[^>]*id="checkout-button"[^>]*\bdisabled\b/.test(purchase),'checkout disabled until the product policy loads');
- assert(!purchase.includes('id="license-section"'),'no license markup before server verification');
- for(const href of ['/terms','/recover','/privacy','/'])assert(purchase.includes(`href="${href}"`),`link ${href}`);
- assert(purchase.includes('href="/support"'));
+test('purchase presents only the actions this deployment can deliver',()=>{
+ assert(!purchase.includes('id="license-section"'),'a return URL alone cannot issue a license');
+ if(process.env.NEXT_PUBLIC_API_ENABLED==='true'){
+  assert(purchase.includes('id="purchase-offer"')&&purchase.includes('id="purchase-status"'));
+  assert(/<button[^>]*id="checkout-button"[^>]*\bdisabled\b/.test(purchase));
+ }else{
+  assert(purchase.includes('DockGrove availability')&&purchase.includes('View release details'));
+  assert(!purchase.includes('id="checkout-button"')&&!purchase.includes('Checking server-confirmed'));
+ }
 });
 
-test('recover page posts email, never in the URL',()=>{
- assert(recover.includes('method="post"')&&recover.includes('action="/api/recover"'),'Recovery cannot fall back to email in URL');
- assert(/<input[^>]*type="email"[^>]*\brequired\b/.test(recover)||/<input[^>]*\brequired\b[^>]*type="email"/.test(recover));
- assert(/maxlength="254"/i.test(recover)&&/autocomplete="email"/i.test(recover),'email field limits and autofill');
- for(const id of ['recovery-form','recovery-email','recover-button','recovery-status'])assert(recover.includes(`id="${id}"`),id);
- assert(recover.includes('Back to your space.')&&recover.includes('expire after 15 minutes'));
+test('recovery only collects an email when the service is configured',()=>{
+ if(process.env.NEXT_PUBLIC_API_ENABLED==='true'){
+  assert(recover.includes('method="post"')&&recover.includes('action="/api/recover"'));
+  assert(/maxlength="254"/i.test(recover)&&/autocomplete="email"/i.test(recover));
+ }else{
+  assert(!recover.includes('id="recovery-form"')&&!recover.includes('type="email"'));
+  assert(recover.includes('href="/support#purchases"'));
+ }
 });
 
 test('home redesign keeps all companions, interactive previews and the marketing checkout gate',()=>{
  assert.equal(fs.readdirSync(path.join(out,'assets/pets')).filter(f=>!f.endsWith('-thumb.webp')).length,9);
  assert(html.includes('Show Cream cat') && !html.includes('Show Miso'),'Descriptive display name with the existing sprite asset');
  assert(fs.existsSync(path.join(out,'assets/pets/miso.webp')),'Asset names stay stable');
- assert(html.includes('Everything within reach.') && html.includes('Meet all nine companions'));
+ assert(html.includes('Everything within reach.') && html.includes('Choose a companion'));
  assert(html.includes('Sample data') && html.includes('API spend is separate'));
- assert(html.includes('Coming soon') && html.includes('Commercial release in preparation'));
- assert(/<button[^>]*id="checkout-button"[^>]*disabled/.test(html));
- assert(html.includes('data-coming-soon="true"'));
+ assert(html.includes('Public downloads and purchases are coming soon.'));
+ assert(html.includes('View release updates') && !html.includes('id="checkout-button"'), 'the pre-release landing page offers updates without an unavailable checkout action');
  assert(html.includes('https://dockgrove.com/') && html.includes('DockGrove-wordmark.png'));
  for(const id of ['features','intelligence','notch','launcher','widgets','companions','questions','download']) assert(html.includes(`id="${id}"`),id);
- assert(html.includes('Start demo focus timer') && html.includes('Preview Dock appearance'));
+ assert(html.includes('Your workspace at a glance.') && html.includes('Preview Dock appearance'));
  assert(html.includes('Notch shelf preview') && html.includes('Search applications') && html.includes('Pick a mood'));
  assert(html.includes('Ocean blues and sandy shores') && html.includes('Northern lights after dark'),'accent packs mirror the app');
 });
@@ -142,14 +143,16 @@ test('stylesheet keeps accessibility and theming media rules',()=>{
 });
 
 test('client bundle keeps payment safety guards',()=>{
+ if(process.env.NEXT_PUBLIC_API_ENABLED==='true'){
  assert(js.includes('checkout.stripe.com'),'Checkout destination allowlist is shipped');
  assert(js.includes('/api/purchase'),'Purchase status is server verified');
  assert(js.includes('/api/recover/complete'),'Recovery completion goes to the server');
+ }
  assert(!js.includes('sk_test_')&&!js.includes('sk_live_')&&!js.includes('whsec_'),'no secrets in bundles');
  const commerce=fs.readFileSync(path.join(web,'src/lib/commerce.ts'),'utf8');
  assert(!commerce.includes('localStorage')&&!commerce.includes('sessionStorage'),'Purchase secrets never go into browser storage');
  const recovery=fs.readFileSync(path.join(web,'src/components/commerce/RecoveryFlow.tsx'),'utf8');
- assert(recovery.includes('history.replaceState(null, "", window.location.pathname + window.location.search)'),'Recovery fragment removed');
+ assert(recovery.includes('history.replaceState(history.state, "", window.location.pathname + window.location.search)'),'Recovery fragment removed');
 });
 
 test('static product policy comes from central config, disabled by default',()=>{

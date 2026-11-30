@@ -10,13 +10,13 @@ type App = {name: string; icon?: string; glyph?: string; tint?: string};
 const APPS: App[] = [
   {name: "Finder", icon: "finder"}, {name: "Safari", icon: "safari"}, {name: "Notes", icon: "notes"}, {name: "Calendar", icon: "calendar"},
   {name: "Mail", glyph: "✉", tint: "#3d8bf7"}, {name: "Music", glyph: "♫", tint: "#f5435d"}, {name: "Photos", glyph: "✿", tint: "#f2a33a"}, {name: "Maps", glyph: "➤", tint: "#38b26a"},
-  {name: "Messages", glyph: "❝", tint: "#34c759"}, {name: "Terminal", glyph: "›_", tint: "#2b2f36"}, {name: "Preview", glyph: "◩", tint: "#5a8de0"}, {name: "Xcode", glyph: "⚒", tint: "#1f6fe0"},
+  {name: "Messages", icon: "messages"}, {name: "Terminal", glyph: "›_", tint: "#2b2f36"}, {name: "Preview", glyph: "◩", tint: "#5a8de0"}, {name: "Xcode", glyph: "⚒", tint: "#1f6fe0"},
 ];
 const PINNED = ["Finder", "Safari", "Notes", "Calendar"];
 
 type Mode = "launch" | "add" | "replace";
-const NOTES: Record<Mode, string> = {launch: "Every app, floating over your work.", add: "The + button opens the same view. Apps in the Dock have a check.", replace: "Replace app… swaps one for another."};
-const TITLES: Record<Mode, string> = {launch: "Applications", add: "Add an app to the Dock", replace: "Replace Safari"};
+const NOTES: Record<Mode, string> = {launch: "Choose an app to open in the preview.", add: "Choose an app to pin. A check marks apps already in the preview Dock.", replace: "Choose a new app for the second slot in the preview Dock."};
+const TITLES: Record<Exclude<Mode, "replace">, string> = {launch: "Applications", add: "Add an app to the Dock"};
 
 const MENUS = [
   {anchor: "safari", items: ["✓Start Page", "DockGrove — Release notes", "-", ">Options", "Show All Windows", "Hide", "Quit", "-", "Replace app…", "Remove from Dock"], hover: "Options", sub: ["✓Keep in Dock", "Show in Finder"], caption: "Right-click an app: windows, Options, Hide and Quit."},
@@ -28,29 +28,44 @@ export default function LauncherShowcase() {
   const [mode, setMode] = useState<Mode>("launch");
   const [menuIndex, setMenuIndex] = useState(0);
   const [query, setQuery] = useState("");
+  const [pinned, setPinned] = useState(PINNED);
+  const [notice, setNotice] = useState("");
+  const replacement = pinned[1];
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? APPS.filter(a => a.name.toLowerCase().includes(q)) : APPS;
   }, [query]);
   const menu = MENUS[menuIndex];
+  function chooseApp(app: App) {
+    if (mode === "launch") {
+      setNotice(`${app.name} opened in this preview.`);
+    } else if (pinned.includes(app.name)) {
+      setNotice(`${app.name} is already in the preview Dock.`);
+    } else if (mode === "add") {
+      setPinned([...pinned, app.name]);
+      setNotice(`${app.name} added to the preview Dock.`);
+    } else {
+      setPinned(pinned.map(name => name === replacement ? app.name : name));
+      setNotice(`${app.name} replaced ${replacement} in the preview Dock.`);
+    }
+  }
 
   return <section id="launcher" className={s.launcherSection}>
     <Reveal className={s.sectionHeading}>
-      <p className={s.eyebrow}>ONE PLACE FOR EVERY APP.</p>
-      <h2>Search, add, or swap.<br/>Right where you left off.</h2>
-      <p>A floating glass chooser, just like Apps on your Mac. It opens over your work and never takes over the screen.</p>
+      <h2>Find an app. Give it a spot.</h2>
+      <p>Search the launcher to open an app, add a favorite, or replace a pinned app.</p>
     </Reveal>
 
     <div className={s.launcherGrid}>
       <Reveal>
         <div className={s.launcher} role="group" aria-label="App launcher preview with sample apps">
           <div className={s.launcherTop}>
-            <p key={mode} className={`${s.launcherTitle} ${s.titleSwap}`}>{TITLES[mode]}</p>
+            <p key={mode} className={`${s.launcherTitle} ${s.titleSwap}`}>{mode === "replace" ? `Replace ${replacement}` : TITLES[mode]}</p>
             <div className={s.segmented} role="group" aria-label="Launcher modes">
-              {(["launch", "add", "replace"] as Mode[]).map(m => <button key={m} type="button" aria-current={mode === m} className={mode === m ? s.segActive : ""} onClick={() => { setQuery(""); setMode(m); }}>{m === "launch" ? "Open" : m === "add" ? "+ Add" : "Replace"}</button>)}
+              {(["launch", "add", "replace"] as Mode[]).map(m => <button key={m} type="button" aria-pressed={mode === m} className={mode === m ? s.segActive : ""} onClick={() => { setQuery(""); setNotice(""); setMode(m); }}>{m === "launch" ? "Open" : m === "add" ? "+ Add" : "Replace"}</button>)}
             </div>
           </div>
-          <form className={s.search} role="search" onSubmit={e => e.preventDefault()}>
+          <form className={s.search} role="search" onSubmit={event => { event.preventDefault(); if (results[0]) chooseApp(results[0]); }}>
             <span aria-hidden="true">⌕</span>
             <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search" aria-label="Search applications"/>
             <span className={s.searchMore} aria-hidden="true">•••</span>
@@ -58,20 +73,21 @@ export default function LauncherShowcase() {
           <div className={s.appsPanel}>
           <ul className={s.appGrid}>
             {results.map((app, i) => {
-              const inDock = mode === "add" && PINNED.includes(app.name);
-              const replacing = mode === "replace" && app.name === "Safari";
-              return <li key={app.name} style={{"--i": i} as CSSProperties} className={inDock || replacing ? s.inDock : ""}>
+              const inDock = mode !== "launch" && pinned.includes(app.name);
+              return <li key={app.name} style={{"--i": i} as CSSProperties} className={inDock ? s.inDock : ""}>
+                <button type="button" onClick={() => chooseApp(app)} aria-label={inDock ? `${app.name}, already pinned` : `${mode === "launch" ? "Open" : mode === "add" ? "Pin" : `Replace ${replacement} with`} ${app.name}`}>
                 <span className={s.appIcon}>
                   {app.icon ? <Image src={`/assets/apps/${app.icon}.png`} alt="" width={56} height={56} unoptimized/> : <span className={s.glyph} style={{background: app.tint}} aria-hidden="true">{app.glyph}</span>}
                   {inDock && <span className={s.check} aria-hidden="true">✓</span>}
                 </span>
                 <span className={s.appName}>{app.name}</span>
+                </button>
               </li>;
             })}
             {results.length === 0 && <li className={s.noResults}>No applications match “{query}”.</li>}
           </ul>
           </div>
-          <p key={mode} className={`${s.launcherStatus} ${s.titleSwap}`}>{NOTES[mode]}</p>
+          <p className={s.launcherStatus} role="status">{notice || NOTES[mode]}</p>
         </div>
       </Reveal>
 

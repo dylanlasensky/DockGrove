@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import Link from "next/link";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  API_ENABLED,
   assertLicense,
   completeRecovery,
   errorMessage,
@@ -13,43 +15,52 @@ import {
   requestRecovery,
 } from "@/lib/commerce";
 import LicensePanel from "./LicensePanel";
-import { cardButton, formCard, full, input, label, statusMessage } from "./classes";
+import { button, cardButton, formCard, full, input, label, p, statusMessage } from "./classes";
 
-// The one-time token arrives in the URL fragment. It is read once per page load and
-// the fragment is scrubbed from history (effect below) so it never lingers or gets shared.
-let consumedToken: string | null | undefined;
-const noSubscribe = () => () => {};
-const getToken = () => {
-  if (consumedToken === undefined) consumedToken = recoveryToken(window.location.hash);
-  return consumedToken;
-};
-const getServerToken = () => null;
-
-/** Port of the recover.html `.form-card` and app.js recovery behavior. */
 export default function RecoveryFlow() {
-  const token = useSyncExternalStore(noSubscribe, getToken, getServerToken);
+  // Effect replay subscribes to the same redemption. A later visit starts fresh.
+  const redemption = useRef<ReturnType<typeof completeRecovery> | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [license, setLicense] = useState("");
 
   useEffect(() => {
-    if (window.location.hash)
-      history.replaceState(null, "", window.location.pathname + window.location.search);
-    if (!token) return;
-    let cancelled = false;
-    completeRecovery(token)
-      .then((result) => {
-        if (cancelled) return;
+    let current = true;
+    let revision = 0;
+    function readLink() {
+      const token = recoveryToken(window.location.hash);
+      if (token) {
+        history.replaceState(history.state, "", window.location.pathname + window.location.search);
+        if (API_ENABLED) redemption.current = completeRecovery(token);
+      }
+      if (!redemption.current) return;
+      const request = ++revision;
+      setStatus(RECOVERY_VERIFYING_MESSAGE);
+      setLicense("");
+      redemption.current.then((result) => {
+        if (!current || request !== revision) return;
         setLicense(assertLicense(result.licenseKey));
         setStatus(RECOVERY_RESTORED_MESSAGE);
-      })
-      .catch((error) => {
-        if (!cancelled) setStatus(errorMessage(error));
+      }).catch((error) => {
+        if (current && request === revision) setStatus(errorMessage(error));
       });
+    }
+    readLink();
+    window.addEventListener("hashchange", readLink);
     return () => {
-      cancelled = true;
+      current = false;
+      window.removeEventListener("hashchange", readLink);
     };
-  }, [token]);
+  }, []);
+
+  if (!API_ENABLED) {
+    return (
+      <>
+        <p className={p}>License recovery will be available here when public purchases open.</p>
+        <Link className={button} href="/support#purchases">Purchase support</Link>
+      </>
+    );
+  }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -92,7 +103,7 @@ export default function RecoveryFlow() {
         </button>
       </form>
       <p id="recovery-status" className={statusMessage} role="status">
-        {status ?? (token ? RECOVERY_VERIFYING_MESSAGE : RECOVERY_DEFAULT_MESSAGE)}
+        {status ?? RECOVERY_DEFAULT_MESSAGE}
       </p>
       {license && <LicensePanel license={license} />}
     </div>

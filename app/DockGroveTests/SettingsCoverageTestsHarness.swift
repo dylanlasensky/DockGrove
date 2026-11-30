@@ -16,17 +16,18 @@ import AppKit
         menuGuard = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
             (note.object as? NSMenu)?.cancelTrackingWithoutAnimation()
         }
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
+        let frame = NSRect(x: -12000, y: -12000, width: width, height: height)
+        window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.alphaValue = 0
         let rooted = view.environment(\.openURL, OpenURLAction { _ in .handled })
         let hosting = NSHostingView(rootView: rooted)
         hosting.sizingOptions = []
         host = hosting
         window.contentView = host
-        window.setFrame(NSRect(x: 0, y: 0, width: width, height: height), display: false)
+        window.setFrame(frame, display: false)
         host.setFrameSize(NSSize(width: width, height: height))
         window.orderFrontRegardless()
+        WidgetHost.enableAccessibility()
         settle(0.2)
     }
     func close() {

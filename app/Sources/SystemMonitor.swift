@@ -29,8 +29,10 @@ struct SystemSample {
         guard elapsed > 0, current >= previous else { return 0 }; return Double(current - previous) / elapsed
     }
     func sample() {
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
         var load = host_cpu_load_info(), count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.size / MemoryLayout<integer_t>.size)
-        let result = withUnsafeMutablePointer(to: &load) { ptr in ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count) } }
+        let result = withUnsafeMutablePointer(to: &load) { ptr in ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics(host, HOST_CPU_LOAD_INFO, $0, &count) } }
         if result == KERN_SUCCESS {
             let ticks = load.cpu_ticks
             let idle = UInt64(ticks.2), total = UInt64(ticks.0) + UInt64(ticks.1) + idle + UInt64(ticks.3)
@@ -41,7 +43,7 @@ struct SystemSample {
             previousCPU = (total, idle)
         }
         var vm = vm_statistics64(), vmCount = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
-        let status = withUnsafeMutablePointer(to: &vm) { ptr in ptr.withMemoryRebound(to: integer_t.self, capacity: Int(vmCount)) { host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &vmCount) } }
+        let status = withUnsafeMutablePointer(to: &vm) { ptr in ptr.withMemoryRebound(to: integer_t.self, capacity: Int(vmCount)) { host_statistics64(host, HOST_VM_INFO64, $0, &vmCount) } }
         if status == KERN_SUCCESS {
             let used = UInt64(vm.active_count) + UInt64(vm.wire_count) + UInt64(vm.compressor_page_count)
             memory = min(100, Double(used) * Double(vm_kernel_page_size) / Double(ProcessInfo.processInfo.physicalMemory) * 100)

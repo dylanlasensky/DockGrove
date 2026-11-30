@@ -38,7 +38,7 @@ Without Docker, from `website/web` with Node 24: `npm ci && npm run lint && npm 
 
 This build-time flag tells the site whether a commerce API exists behind `/api/*`. Only the exact value `true` turns it on, and changing it needs a rebuild.
 
-- **Off (default):** the site reads `/product.json` and never requests `/api/product`, so a static deployment with no Worker logs no 404s. Checkout stays disabled because that file always says `available: false`. Actions that need the server, such as `/recover`, still call the API and show their normal "unavailable" message.
+- **Off (default):** the site reads `/product.json` and never requests `/api/product`, so a static deployment with no Worker logs no 404s. Checkout stays disabled because that file always says `available: false`. The purchase and recovery pages explain availability. They do not collect an email address or call the commerce API.
 - **On:** the site requests `/api/product` first and falls back to `/product.json`, so `available` comes from the Worker.
 
 | Build | How to set it | Default |
@@ -85,7 +85,7 @@ Live network checks are skipped unless you opt in, for example `TEST_RUNNER_DOCK
 **`web.yml` (website)** runs on `v*` tags, manually, and on pushes to `main` or pull requests that change `website/**`, `docker-compose.yml` or the workflow:
 1. `test`: `npm ci`, lint, typecheck, build, website tests and backend tests. Uploads the `web-export` artifact.
 2. `images`: builds `dockgrove-web` and `dockgrove-api`. Outside pull requests it pushes them to `ghcr.io/<owner>/` with `sha-<commit>`, branch, `latest` (default branch) and `X.Y.Z` / `X.Y` (on `v*` tags) tags.
-3. `deploy` (pushes to `main` only): runs `wrangler deploy --config website/wrangler.jsonc` with the built export, through the `production` environment. It skips with a notice when `CLOUDFLARE_API_TOKEN` isn't set.
+3. `deploy` (pushes to `main` and manual runs on `main`): runs `wrangler deploy --config website/wrangler.jsonc` with the built export, through the `production` environment. It fails when the production environment lacks `CLOUDFLARE_API_TOKEN`. After configuring it, rerun the failed deployment or dispatch the Website workflow on main.
 
 ### One-time repository setup
 
@@ -124,4 +124,4 @@ The commerce Worker's own secrets (Stripe, license, entitlement and email keys; 
 - **`xcodebuild` asks for a provisioning profile:** use the Development, Commercial or CommercialQA configuration (ad-hoc signed, no entitlements). Debug and Release use your Apple Development team; WeatherKit needs that provisioned build.
 - **Docker port already in use:** set `WEB_PORT` / `API_PORT` in `.env`.
 - **API container exits at start:** it refuses `SALES_MODE` other than `test` and Stripe keys that don't start with `sk_test_`.
-- **Deploy job skipped:** `CLOUDFLARE_API_TOKEN` is missing from the `production` environment.
+- **Deploy job reports missing credentials:** `CLOUDFLARE_API_TOKEN` is missing from the `production` environment.

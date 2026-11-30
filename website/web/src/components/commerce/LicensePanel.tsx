@@ -47,7 +47,7 @@ export default function LicensePanel({ license }: { license: string }) {
     <section id="license-section">
       <h2 className={h2}>Your license</h2>
       <p className={p}>
-        Keep this license somewhere safe. In DockGrove, open Settings → License,
+        Keep this license somewhere safe. In DockGrove, open Settings → Access,
         paste it, and choose Activate. Never post it in a public support issue.
       </p>
       <div id="license-output" className={licenseOutput}>
