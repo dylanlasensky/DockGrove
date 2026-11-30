@@ -1069,6 +1069,9 @@ private func usageResponse() throws -> UsageResponse {
         let primary = model()
         let second = DockModel(defaults: defaults(), purchasesEnabled: true, launchActivity: primary.launchActivity)
         let app = try makeApp("Starting")
+        let linkedURL = directory.appendingPathComponent("Pinned Shortcut.app")
+        try FileManager.default.createSymbolicLink(at: linkedURL, withDestinationURL: app.url)
+        let shortcut = DockApp(url: linkedURL)
         let target = ModelRunningApplication()
         target.appURL = app.url
         target.fakeActive = true
@@ -1091,7 +1094,7 @@ private func usageResponse() throws -> UsageResponse {
         second.openApplication = { _, _ in XCTFail("A second Dock should share the same outstanding launch") }
 
         primary.activateFromDock(app)
-        second.open(app)
+        second.open(shortcut)
         running = [target, other]
         try XCTUnwrap(callbacks.first)(nil)
         await waitUntil { primary.launchActivity[app.id] == nil }
@@ -1099,7 +1102,7 @@ private func usageResponse() throws -> UsageResponse {
 
         running = []
         primary.open(app)
-        second.activateFromDock(app)
+        second.activateFromDock(shortcut)
         running = [target, other]
         XCTAssertEqual(callbacks.count, 2)
         try XCTUnwrap(callbacks.last)(nil)

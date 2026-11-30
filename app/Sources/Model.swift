@@ -305,7 +305,7 @@ struct DockApp: Identifiable, Equatable {
     func open(_ app: DockApp) { open(app, hidingOthers: false) }
     private func open(_ app: DockApp, hidingOthers: Bool) {
         guard canUseFeatures else { settingsAction?(); return }
-        let id = app.id
+        let id = bundleLocation(app.url)
         let intent: DockAppLaunchActivity.Intent = hidingOthers ? .hideOthers : .open
         let activity = launchActivity
         if activity[id] != nil {

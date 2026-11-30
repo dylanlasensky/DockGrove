@@ -982,6 +982,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
 
     func testFinderDropPinsAppsWithoutOpeningThemAndUndoesTheBatch() throws {
         let model = dockModel(widgets: [])
+        model.widthFraction = 1
         model.apps = []
         model.showApplicationsStack = true
         model.showClock = false
@@ -996,19 +997,28 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         let second = scratch.appendingPathComponent("Pine Notes.app", isDirectory: true)
         try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        let otherApps = try ["Maple", "Birch", "Willow", "Ash", "Elm", "Alder"].map { name in
+            let url = scratch.appendingPathComponent(name + ".app", isDirectory: true)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url
+        }
+        let selectedApps = [first, second] + otherApps
         let document = try file("notes.txt")
         func dropFiles(_ urls: [URL], on id: String) throws {
             let frame = try XCTUnwrap(model.tileFrames[id])
             let target = harness.windowPoint(CGPoint(x: frame.midX, y: frame.midY))
-            _ = drop(filePasteboard(urls), at: target, in: harness)
+            let pasteboard = filePasteboard(urls)
+            XCTAssertEqual(NotchFileIntake.urls(from: pasteboard).map(\.path), urls.map(\.path),
+                           "The native drag must contain the exact selected URLs in order")
+            _ = drop(pasteboard, at: target, in: harness)
         }
         for target in ["add", DockEntry.applicationsID] {
             try dropFiles([document], on: target)
             XCTAssertTrue(model.apps.isEmpty)
             XCTAssertTrue(model.studioHistory.isEmpty)
-            try dropFiles([first, document, second, first], on: target)
-            XCTAssertEqual(model.apps.map(\.id), [first.path, second.path], "Finder application URLs should pin in selection order")
-            XCTAssertEqual(model.defaults.stringArray(forKey: "apps"), [first.path, second.path])
+            try dropFiles([first, document, second, first] + otherApps, on: target)
+            XCTAssertEqual(model.apps.map(\.id), selectedApps.map(\.path), "Finder application URLs should pin in selection order")
+            XCTAssertEqual(model.defaults.stringArray(forKey: "apps"), selectedApps.map(\.path))
             XCTAssertEqual(model.studioHistory.count, 1)
             XCTAssertEqual(launches, 0)
             try dropFiles([second], on: target)
@@ -1018,6 +1028,34 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
             XCTAssertTrue(model.studioHistory.isEmpty)
             harness.spin()
         }
+    }
+
+    func testBatchPinWaitsForSlowerFileProvidersAndRejectsMixedStudioDrops() throws {
+        let first = scratch.appendingPathComponent("First.app", isDirectory: true)
+        let second = scratch.appendingPathComponent("Second.app", isDirectory: true)
+        for app in [first, second] { try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true) }
+        let slow = NSItemProvider()
+        slow.registerDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier, visibility: .all) { done in
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) { done(first.dataRepresentation, nil) }
+            return nil
+        }
+        let fast = NSItemProvider(object: second as NSURL)
+        let model = dockModel(widgets: [])
+        model.apps = []
+        let place: (DockStudioItem) -> Void = { _ in XCTFail("File drops cannot rearrange a Library item") }
+        let pin: ([URL]) -> Void = { _ = model.pinDroppedApplications($0) }
+        let studio = NSItemProvider()
+        studio.registerDataRepresentation(forTypeIdentifier: UTType.dockStudioItem.identifier, visibility: .all) { done in
+            done(Data("invalid".utf8), nil); return nil
+        }
+        XCTAssertFalse(DockPinDrop.receive([slow, studio], place: place, files: pin))
+        XCTAssertTrue(DockPinDrop.receive([studio], place: place, files: pin))
+        XCTAssertTrue(DockPinDrop.receive([slow, fast, fast], place: place, files: pin))
+        wait { model.apps.count == 2 }
+        XCTAssertEqual(model.apps.map(\.id), [first.path, second.path])
+        XCTAssertEqual(model.studioHistory.count, 1)
+        model.undoStudioLayout()
+        XCTAssertTrue(model.apps.isEmpty)
     }
 
     func testLibraryDropBetweenExistingWidgetsKeepsItsExactPosition() throws {
@@ -2021,15 +2059,30 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         var dismissTimer: Timer?
         var escapeTimeout: Timer?
         var escapeTimedOut = false
+        var focusChanges: [String] = []
+        let observations = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                            NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { note in
+                MainActor.assumeIsolated {
+                    let window = note.object as? NSWindow
+                    let sender = window === panel ? "Dock" : window.map { NSStringFromClass(type(of: $0)) } ?? "test app"
+                    focusChanges.append("\(name.rawValue) from \(sender), Dock key=\(panel.isKeyWindow)")
+                }
+            }
+        }
+        defer { observations.forEach(NotificationCenter.default.removeObserver) }
         let watch = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
             MainActor.assumeIsolated {
                 guard trackedMenu == nil, let menu = note.object as? NSMenu else { return }
                 trackedMenu = menu
                 opened.append(menu.items.map(\.title))
-                let dismiss = Timer(timeInterval: 0.08, repeats: false) { _ in
+                // Queue the user's key on AppKit's first tracking turn. Waiting a fixed
+                // number of milliseconds can leave the event behind a later focus change.
+                let dismiss = Timer(timeInterval: 0, repeats: false) { _ in
                     MainActor.assumeIsolated {
                         guard trackedMenu === menu else { return }
                         if sendEscape {
+                            XCTAssertEqual(RunLoop.current.currentMode, .eventTracking)
                             let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
                                 characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
@@ -2041,7 +2094,6 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
                     }
                 }
                 dismissTimer = dismiss
-                RunLoop.main.add(dismiss, forMode: .common)
                 RunLoop.main.add(dismiss, forMode: .eventTracking)
                 if sendEscape {
                     let timeout = Timer(timeInterval: 0.8, repeats: false) { _ in
@@ -2077,7 +2129,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
             panel.contextMenuKeyDown(event)
             escapeTimeout?.invalidate()
             sendEscape = false
-            XCTAssertTrue(sentEscape, "Escape must be sent during the menu's own tracking session")
+            XCTAssertTrue(sentEscape, "Escape must be sent during the menu's own tracking session. \(focusChanges)")
             XCTAssertFalse(escapeTimedOut, "A real Escape event closes AppKit's tracking menu")
             XCTAssertTrue(opened.last?.contains("Replace app…") == true, "The system shortcut or hardware Menu key opens the app menu")
             XCTAssertTrue(model.keyboard.active, "Cancelling the system menu should keep the Dock selection; panel key=\(panel.isKeyWindow)")
