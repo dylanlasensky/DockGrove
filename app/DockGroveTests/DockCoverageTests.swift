@@ -1886,6 +1886,8 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertEqual(model.keyboard.selection, "pet")
         showMenu()
         let widget = try XCTUnwrap(menus.last)
+        let playroom = widget.indexOfItem(withTitle: "Open Companion Playroom")
+        XCTAssertNotEqual(playroom, -1)
         let remove = widget.indexOfItem(withTitle: "Remove from Dock")
         XCTAssertNotEqual(remove, -1, "The focused widget has its own editing commands")
         if remove >= 0 { widget.performActionForItem(at: remove); harness.spin() }
@@ -1893,6 +1895,22 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertNil(model.companionWindow, "Opening the pet menu must not launch its playroom")
         XCTAssertTrue(model.keyboard.active)
         XCTAssertNotEqual(model.keyboard.selection, "pet", "A removed tile cannot keep selection")
+        // Add it back, invoke the same menu from the keyboard, and use the named action.
+        XCTAssertTrue(model.placeStudioItem(DockStudioItem(kind: .widget, value: "pet")))
+        harness.spin()
+        visited.removeAll()
+        while let id = model.keyboard.selection, id != "pet", visited.insert(id).inserted {
+            model.keyboard.move(1); harness.spin()
+        }
+        XCTAssertEqual(model.keyboard.selection, "pet")
+        showMenu()
+        let restoredMenu = try XCTUnwrap(menus.last)
+        let openPlayroom = try XCTUnwrap(restoredMenu.item(withTitle: "Open Companion Playroom"))
+        restoredMenu.performActionForItem(at: restoredMenu.index(of: openPlayroom))
+        harness.spin()
+        let room = try XCTUnwrap(model.companionWindow)
+        XCTAssertEqual(room.title, "Companion Playroom")
+        room.close()
         let count = menus.count
         panel.orderOut(nil)
         showMenu()
@@ -2010,7 +2028,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         opened = []
         _ = petButton.perform(showMenu)
         harness.spin()
-        XCTAssertTrue(opened.last?.contains("Widget Settings…") == true, "The widget’s accessibility action should show its editing commands. Received \(opened)")
+        XCTAssertTrue(opened.last?.contains("Open Companion Playroom") == true, "The widget’s accessibility action should show its editing commands. Received \(opened)")
         XCTAssertNil(model.companionWindow)
     }
 

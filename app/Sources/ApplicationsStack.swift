@@ -288,6 +288,7 @@ private final class AppsChooserMenuAction: NSObject {
     @Published var layout = Layout.icons { didSet { defaults?.set(layout.rawValue, forKey: "appsChooserLayout") } }
     /// Number of visible results, kept current by the view so arrow keys can clamp.
     var count = 0
+    private var choseWithKeyboard = false
     static let maxColumns = 7
     /// Grid columns in this window, which also sets how far Up and Down move.
     var columns = maxColumns
@@ -300,7 +301,7 @@ private final class AppsChooserMenuAction: NSObject {
         self.defaults = nil
         layout = defaults.string(forKey: "appsChooserLayout").flatMap(Layout.init(rawValue:)) ?? .icons
         self.defaults = defaults
-        self.query = query; category = nil; selection = 0
+        self.query = query; category = nil; selection = 0; choseWithKeyboard = false
     }
 
     /// Alphabetical while the search is empty, otherwise the index's ranking; then the category tag.
@@ -334,7 +335,21 @@ private final class AppsChooserMenuAction: NSObject {
         return menu
     }
 
-    func move(_ delta: Int) { if count > 0 { selection = max(0, min(count - 1, selection + delta)) } }
+    func move(_ delta: Int) {
+        guard count > 0 else { return }
+        choseWithKeyboard = true
+        selection = max(0, min(count - 1, selection + delta))
+    }
+
+    func updateSelection(from previous: [DockApp], to results: [DockApp], newSearch: Bool) {
+        count = results.count
+        if newSearch || results.isEmpty { choseWithKeyboard = false }
+        if choseWithKeyboard, previous.indices.contains(selection) {
+            selection = results.firstIndex(of: previous[selection]) ?? min(selection, count - 1)
+        } else {
+            selection = 0
+        }
+    }
 
     /// A typed search uses Up/Down to choose a match. Horizontal and modified arrows remain text editing commands.
     func handleKey(_ event: NSEvent) -> Bool {
@@ -354,6 +369,12 @@ private final class AppsChooserMenuAction: NSObject {
 }
 
 struct AppsLauncherView: View {
+    private struct SearchInputs: Equatable {
+        let query: String
+        let category: AppCategory?
+        let revision: UUID
+        let pins: [DockApp]
+    }
     @ObservedObject var model: DockModel
     @ObservedObject var kit: Toolkit
     @ObservedObject var state: AppsChooserState
@@ -363,6 +384,7 @@ struct AppsLauncherView: View {
     var entered: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
+    @State private var results: [DockApp] = []
     @StateObject private var optionsButton = StackAnchor()
     @FocusState private var searchFocused: Bool
     init(model: DockModel, kit: Toolkit, state: AppsChooserState, mode: AppsLauncher.Mode = .launch, close: @escaping () -> Void, entered: @escaping () -> Void = {}) {
@@ -370,20 +392,24 @@ struct AppsLauncherView: View {
     }
 
     var body: some View {
-        let results = state.results(in: kit.appIndex, pins: model.apps)
+        // A mounted volume can change which external pins are available without changing the catalog.
+        let pins = model.apps.filter { kit.appIndex.app(atPath: $0.id) != nil || $0.isAvailable }
+        let inputs = SearchInputs(query: state.query, category: state.category, revision: kit.appIndex.revision, pins: pins)
         VStack(spacing: AppsLauncher.barGap) {
-            searchBar(results)
+            searchBar
             resultsPanel(results)
         }
         .scaleEffect(Self.entranceScale(shown: shown, reduceMotion: reduceMotion)).opacity(shown ? 1 : 0)
         .onAppear {
-            state.count = results.count
             searchFocused = true
             withAnimation(Self.entrance(reduceMotion: reduceMotion)) { shown = true } completion: { entered() }
         }
-        .onChange(of: state.query) { state.selection = 0; if mode != .launch { model.systemError = nil } }
-        .onChange(of: state.category) { state.selection = 0 }
-        .onChange(of: results.count) { _, count in state.count = count; state.selection = min(state.selection, max(0, count - 1)) }
+        .onChange(of: inputs, initial: true) { old, new in
+            let matches = state.results(in: kit.appIndex, pins: new.pins)
+            state.updateSelection(from: results, to: matches, newSearch: old.query != new.query || old.category != new.category)
+            results = matches
+            if mode != .launch, old.query != new.query { model.systemError = nil }
+        }
         .onExitCommand(perform: close)
     }
 
@@ -391,7 +417,7 @@ struct AppsLauncherView: View {
     static func entranceScale(shown: Bool, reduceMotion: Bool) -> CGFloat { shown || reduceMotion ? 1 : 0.96 }
     static func entrance(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82) }
 
-    private func searchBar(_ results: [DockApp]) -> some View {
+    private var searchBar: some View {
         HStack(spacing: 14) {
             Image(systemName: "square.grid.3x3.fill").font(.system(size: 21, weight: .medium)).foregroundStyle(.secondary).accessibilityHidden(true)
             TextField(mode.title ?? "Search", text: $state.query).textFieldStyle(.plain).font(.system(size: 24)).focused($searchFocused)

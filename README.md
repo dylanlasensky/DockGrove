@@ -150,7 +150,7 @@ See [AI connection instructions](docs/AI-CONNECTIONS.md) for setup, privacy, and
 - **Calculator:** offline arithmetic with parentheses, powers, percentages and explicit invalid-expression/division-by-zero errors.
 - **Currency:** daily reference rates for 15 currencies, swap direction, editable amount and rate date. Refresh sends only the selected currency pair to [Frankfurter](https://frankfurter.dev/); amounts remain local. These are reference rates, not transaction quotes.
 - **Voice memos:** explicit microphone permission, record, pause/resume, stop/save, playback inside DockGrove, export and Finder reveal. Audio stays in `~/Library/Application Support/DockGrove/Voice Memos`; quitting stops recording. Nothing is uploaded.
-- **Audio:** select an output device and adjust system output volume where the device supports it. External devices with fixed volume expose a clear explanation.
+- **Audio** lets you choose headphones or speakers. The output list follows device changes while the controls are open. Use the slider to adjust a supported device’s volume.
 - **App groups:** create named collections of pinned apps, launch from a compact grid, and remove groups without touching installed apps.
 - **Web search:** query DuckDuckGo, Google or Bing in your browser.
 

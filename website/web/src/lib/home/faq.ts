@@ -29,7 +29,7 @@ export const FAQ: readonly FaqItem[] = [
   {
     question: "Can I change the size of the Dock?",
     answer:
-      "Yes. Set Dock length from 35% to 100% of your display, or let it fit its contents, then adjust height and icon size in Studio. Press ⌥⌘D to turn hiding on or off.",
+      "Yes. Set Dock length from 35% to 100% of your display, or let it fit its contents, then adjust height and icon size in Studio. Press ⌥⌘D to turn hiding on or off for your primary Dock.",
   },
   {
     question: "Which Macs get the notch shelf?",

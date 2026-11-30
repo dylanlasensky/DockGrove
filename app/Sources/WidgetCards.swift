@@ -31,7 +31,17 @@ struct RichWidgetCard: View {
     let kind: ToolKind
     @ObservedObject var model: DockModel
     @ObservedObject var kit: Toolkit
-    var open: () -> Void
+    let open: () -> Void
+    let showDetails: () -> Void
+
+    init(kind: ToolKind, model: DockModel, kit: Toolkit, open: @escaping () -> Void, showDetails: (() -> Void)? = nil) {
+        self.kind = kind
+        self.model = model
+        self.kit = kit
+        self.open = open
+        self.showDetails = showDetails ?? open
+    }
+
     var body: some View {
         Group {
             if kind == .pet {
@@ -40,12 +50,12 @@ struct RichWidgetCard: View {
                     Button(action: open) { Color.clear.contentShape(Rectangle()) }
                         .buttonStyle(.plain)
                         .accessibilityLabel("\(kit.pet.displayName), \(kit.pet.state.mood). Open companion care.")
-                        .contextMenu { DockWidgetMenu(kind: kind, model: model) }
+                        .contextMenu { DockWidgetMenu(kind: kind, model: model, showDetails: showDetails) }
                 }
             } else {
                 HStack(spacing: 8) {
                     Button(action: open) { summary.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).contentShape(Rectangle()) }.buttonStyle(.plain)
-                        .contextMenu { DockWidgetMenu(kind: kind, model: model) }
+                        .contextMenu { DockWidgetMenu(kind: kind, model: model, showDetails: showDetails) }
                     controls
                 }
             }

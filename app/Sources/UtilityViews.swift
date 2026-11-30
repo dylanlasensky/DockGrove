@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 
 struct UtilityView: View {
+    @Environment(\.locale) private var locale
     @Environment(\.connectionSetupAllowed) private var setupAllowed
     @Environment(\.widgetEffects) private var effects
     let kind: ToolKind
@@ -107,8 +108,8 @@ struct UtilityView: View {
                 Button { swap(&from, &to) } label: { Image(systemName: "arrow.left.arrow.right") }.accessibilityLabel("Swap units")
                 Picker("To", selection: $to) { ForEach(UnitConversion.units(category), id: \.self) { Text($0).tag($0) } }
             }
-            if let value = Double(amount), let result = UnitConversion.convert(value, from: from, to: to, category: category) {
-                Text(result.formatted(.number.precision(.significantDigits(1...10))) + " " + to).font(.title).textSelection(.enabled)
+            if let value = localizedAmount(amount, locale: locale), let result = UnitConversion.convert(value, from: from, to: to, category: category) {
+                Text(result.formatted(.number.locale(locale).precision(.significantDigits(1...10))) + " " + to).font(.title).textSelection(.enabled)
             } else { Text("Enter a valid number.").foregroundStyle(.secondary) }
             Text("Offline unit conversions. KB uses 1,000 bytes; KiB uses 1,024.").font(.caption).foregroundStyle(.secondary)
         case .capture:

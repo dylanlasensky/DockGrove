@@ -128,6 +128,28 @@ final class WidgetsUntitledReminder: EKReminder {
         XCTAssertTrue(empty.has("Status line"))
     }
 
+    func testUnitConverterUsesTheMacsNumberFormat() {
+        let french = Locale(identifier: "fr_FR")
+        let host = WidgetHost(UtilityView(kind: .converter, utility: utility).environment(\.locale, french))
+        host.type("2,5")
+        XCTAssertTrue(host.contains("8,202099738 ft"), "\(host.labels())")
+        XCTAssertEqual(localizedAmount("١٫٥", locale: Locale(identifier: "ar_EG")), 1.5)
+        XCTAssertEqual(localizedAmount(" 1,234.50 ", locale: Locale(identifier: "en_US")), 1234.5)
+        XCTAssertEqual(localizedAmount("-1.25", locale: french), -1.25)
+        for invalid in ["", "1,2,3", "12 km", "NaN", "1e309"] {
+            XCTAssertNil(localizedAmount(invalid, locale: french), invalid)
+        }
+    }
+
+    func testUnitConversionKeepsRepresentableLargeValues() throws {
+        XCTAssertEqual(UnitConversion.convert(1e308, from: "°F", to: "°F", category: .temperature), 1e308)
+        let celsius = try XCTUnwrap(UnitConversion.convert(1e308, from: "°F", to: "°C", category: .temperature))
+        XCTAssertEqual(celsius / 1e308, 5.0 / 9, accuracy: 1e-12)
+        let miles = try XCTUnwrap(UnitConversion.convert(1e307, from: "km", to: "mi", category: .length))
+        XCTAssertEqual(miles / 1e307, 1000 / 1609.344, accuracy: 1e-12)
+        XCTAssertNil(UnitConversion.convert(Double.greatestFiniteMagnitude, from: "°C", to: "°F", category: .temperature))
+    }
+
     func testConverterCategorySwapAndInvalid() {
         let host = view(.converter)
         XCTAssertTrue(host.has("3.280839895 ft"))

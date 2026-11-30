@@ -182,7 +182,7 @@ struct ToolTile: View {
                     ShapedWidgetFace(kind: kind, style: kit.shape(for: kind), caption: caption, accent: model.color, animal: kit.pet.animal, resting: kit.pet.state.resting, weatherAttribution: kind == .weather && kit.weatherSnapshot != nil)
                 }.buttonStyle(.plain).help(kind.title).accessibilityLabel(kind.title + ": " + caption)
             } else if kit.richWidgets {
-                RichWidgetCard(kind: kind, model: model, kit: kit) { open() }
+                RichWidgetCard(kind: kind, model: model, kit: kit, open: open, showDetails: showDetails)
             } else {
                 Button { open() } label: {
                     VStack(spacing: 5) {
@@ -195,14 +195,14 @@ struct ToolTile: View {
                 }.buttonStyle(.plain).help(kind.title)
             }
         }
-        .contextMenu { DockWidgetMenu(kind: kind, model: model) }
+        .contextMenu { DockWidgetMenu(kind: kind, model: model, showDetails: showDetails) }
         .onReceive(model.keyboard.open) { if $0 == kind.rawValue, kind != .pet { open() } }
         .popover(isPresented: $interaction.expanded, arrowEdge: model.effectiveEdge == "Top" ? .bottom : .top) {
             VStack(alignment: .leading, spacing: 15) {
                 HStack { Label(kind.title, systemImage: kind.icon).font(.headline); Spacer(); BrandIcon().frame(width: 23, height: 23) }
                 Divider()
-                if kind == .system {
-                    PresentedSystemDetails(kit: kit, interaction: interaction)
+                if kind == .system || kind == .audio {
+                    PresentedWidgetDetails(interaction: interaction) { contents }
                 } else {
                     contents
                 }
@@ -215,6 +215,10 @@ struct ToolTile: View {
         else if kind == .pet { model.showCompanionPlayroom() }
         else { interaction.expanded.toggle() }
     }
+    private func showDetails() {
+        if !interaction.expanded { open() }
+    }
+
     var contents: some View {
         ToolTileContents(kind: kind, model: model, kit: kit, interaction: interaction).environment(\.connectionSettingsAction, { model.openConnectionSettings(kind) })
     }
@@ -224,6 +228,7 @@ struct ToolTile: View {
 struct DockWidgetMenu: View {
     let kind: ToolKind
     @ObservedObject var model: DockModel
+    let showDetails: () -> Void
 
     var body: some View {
         Menu("Widget shape") {
@@ -231,8 +236,10 @@ struct DockWidgetMenu: View {
                 Button(shape.title) { model.setWidgetShape(shape, for: kind) }
             }
         }
-        Button("Widget Settings…") {
-            if kind.hasConnectionSettings { model.openConnectionSettings(kind) } else { model.settingsAction?() }
+        if kind.hasConnectionSettings {
+            Button("Connection Settings…") { model.openConnectionSettings(kind) }
+        } else {
+            Button(kind == .pet ? "Open Companion Playroom" : "Open " + kind.title, action: showDetails)
         }
         Divider()
         DockWidgetLayoutCommands(kind: kind, model: model)

@@ -251,6 +251,13 @@ final class IntegrationsAudio: AudioHardware {
     func hasOutput(_ device: AudioDeviceID) -> Bool { outputs.contains(device) }
     func name(_ device: AudioDeviceID) -> String? { names[device] }
     func defaultOutput() -> AudioDeviceID? { current }
+    var routeChanged: (@MainActor () -> Void)?
+    var observationsStarted = 0, observationsEnded = 0
+    func observeOutputChanges(_ changed: @escaping @MainActor () -> Void) -> () -> Void {
+        observationsStarted += 1
+        routeChanged = changed
+        return { self.observationsEnded += 1; self.routeChanged = nil }
+    }
     func volume(_ device: AudioDeviceID) -> (value: Float, settable: Bool) { reading }
     func setVolume(_ value: Float, device: AudioDeviceID) -> Bool { volumes.append(value); return accept }
     func setDefaultOutput(_ device: AudioDeviceID) -> Bool { selections.append(device); if accept { current = device }; return accept }
@@ -485,9 +492,99 @@ final class IntegrationsAudio: AudioHardware {
         audio.select(1); XCTAssertEqual(audio.status, "This output uses its own volume controls.")
         audio.setVolume(0.9); XCTAssertEqual(hardware.volumes.count, 2)
         hardware.current = nil
-        audio.status = ""; audio.refresh(); XCTAssertEqual(audio.status, "")
+        audio.status = ""; audio.refresh(); XCTAssertEqual(audio.status, "Choose an audio output.")
         hardware.ids = nil
         audio.refresh(); XCTAssertEqual(audio.status, "Audio outputs unavailable.")
+    }
+
+    func testUnpluggingAndSwitchingOutputsWhileTheControlsAreOpen() {
+        let hardware = IntegrationsAudio()
+        let audio = AudioControl(hardware: hardware)
+        let dock = UUID(), notch = UUID()
+        audio.beginReading(dock)
+        audio.beginReading(notch)
+        XCTAssertEqual(hardware.observationsStarted, 1)
+        XCTAssertTrue(audio.adjustable)
+
+        hardware.outputs.insert(3)
+        hardware.current = 3
+        audio.setVolume(0.9)
+        XCTAssertTrue(hardware.volumes.isEmpty, "A delayed slider event must not write to the previous device")
+        XCTAssertEqual(audio.selected, 3)
+        audio.setVolume(0.8)
+        XCTAssertEqual(hardware.volumes, [0.8])
+
+        audio.endReading(dock)
+        XCTAssertEqual(hardware.observationsEnded, 0)
+        hardware.current = nil
+        hardware.ids = []
+        hardware.routeChanged?()
+        XCTAssertTrue(audio.outputs.isEmpty)
+        XCTAssertEqual(audio.selected, kAudioObjectUnknown)
+        XCTAssertFalse(audio.adjustable)
+        XCTAssertEqual(audio.volume, 0)
+        XCTAssertEqual(audio.status, "No audio outputs available.")
+        audio.setVolume(0.7)
+        XCTAssertEqual(hardware.volumes, [0.8])
+
+        hardware.ids = [1]
+        hardware.current = 1
+        hardware.routeChanged?()
+        XCTAssertEqual(audio.outputs.map(\.name), ["Speakers"])
+        XCTAssertTrue(audio.adjustable)
+        hardware.ids = nil
+        hardware.routeChanged?()
+        XCTAssertTrue(audio.outputs.isEmpty)
+        XCTAssertFalse(audio.adjustable)
+        XCTAssertEqual(audio.status, "Audio outputs unavailable.")
+
+        let delayedNotice = hardware.routeChanged
+        audio.endReading(notch)
+        XCTAssertEqual(hardware.observationsEnded, 1)
+        hardware.ids = [1]
+        delayedNotice?()
+        XCTAssertTrue(audio.outputs.isEmpty, "Closing the last panel stops live device reads")
+        audio.beginReading(dock)
+        XCTAssertEqual(hardware.observationsStarted, 2)
+        XCTAssertEqual(audio.selected, 1)
+        audio.endReading(dock)
+    }
+
+    func testAudioPopoverObservesRoutesOnlyWhileItsControlsAreShown() {
+        let hardware = IntegrationsAudio()
+        let audio = AudioControl(hardware: hardware)
+        let interaction = TileInteraction()
+        let view = PresentedWidgetDetails(interaction: interaction) { AudioControlView(audio: audio) }
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: CGRect(x: -16000, y: -16000, width: 320, height: 180),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        XCTAssertEqual(hardware.observationsStarted, 0)
+        interaction.expanded = true
+        XCTAssertTrue(widgetsWait { hardware.observationsStarted == 1 })
+        interaction.expanded = false
+        XCTAssertTrue(widgetsWait { hardware.observationsEnded == 1 })
+        interaction.expanded = true
+        XCTAssertTrue(widgetsWait { hardware.observationsStarted == 2 })
+        interaction.expanded = false
+        XCTAssertTrue(widgetsWait { hardware.observationsEnded == 2 })
+    }
+
+    func testCoreAudioRouteObserverRegistersAndDeliversChangesOnTheMainThread() async {
+        let hardware = CoreAudioHardware()
+        let cancel = hardware.observeOutputChanges {}
+        cancel()
+        let delivered = expectation(description: "Audio route callback")
+        let listener = CoreAudioHardware.routeListener {
+            XCTAssertTrue(Thread.isMainThread)
+            delivered.fulfill()
+        }
+        var address = AudioControl.address(kAudioHardwarePropertyDevices)
+        listener(1, &address)
+        await fulfillment(of: [delivered], timeout: 3)
     }
 
     func testCoreAudioAdapterReadsAndRejectsUnknownObjects() {

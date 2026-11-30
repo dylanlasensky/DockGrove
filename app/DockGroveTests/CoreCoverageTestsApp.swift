@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import SwiftUI
 @testable import DockGrove
 
 /// Another DockGrove instance that records activation instead of activating anything.
@@ -243,6 +244,53 @@ private final class CoreOtherInstance: NSRunningApplication {
         XCTAssertTrue(self.delegate(["DockGrove", "--ui-test"]).hotKeys is InertHotKeyRegistrar, "UI-test launches stay inert")
         XCTAssertFalse(InertHotKeyRegistrar().register(.toggleHiding) {}, "inert registrar registers nothing")
         InertHotKeyRegistrar().unregisterAll()
+    }
+
+    func testSecondaryDockHidingMenuAndRecoveryTargetTheNamedDock() throws {
+        let app = delegate(["DockGrove", "--ui-test"], preferences: suite())
+        let hotKeys = FakeHotKeys()
+        app.hotKeys = hotKeys
+        app.windowList = { [] }
+        launch(app)
+        app.visibilityTimer?.invalidate()
+        app.workspace.add()
+        let primary = try XCTUnwrap(app.model)
+        let secondary = try XCTUnwrap(app.workspace.docks.first?.model)
+        secondary.dockName = "Reading"
+        primary.toolkit.autoHide = false
+        secondary.toolkit.autoHide = false
+
+        let bar = DockHarness(Color.clear.frame(width: 180, height: 80).contentShape(Rectangle())
+            .contextMenu { DockBarMenu(model: secondary, kit: secondary.toolkit) }, size: CGSize(width: 180, height: 80))
+        defer { bar.close() }
+        let point = CGPoint(x: 90, y: 40)
+        let local = try XCTUnwrap(bar.menuItem(["Turn Hiding On"], at: point))
+        XCTAssertEqual(local.keyEquivalent, "", "The system-wide shortcut controls the primary Dock")
+        bar.choose("Turn Hiding On", inMenuAt: point)
+        XCTAssertTrue(secondary.toolkit.autoHide)
+        XCTAssertFalse(primary.toolkit.autoHide)
+        let global = try XCTUnwrap(app.status.menu?.item(withTitle: "Turn Hiding On"))
+        XCTAssertEqual(global.keyEquivalent, "d")
+        XCTAssertEqual(global.keyEquivalentModifierMask, [.command, .option])
+
+        let position = WidgetHost(StudioAppearance(model: secondary, pane: .position), width: 780, height: 900)
+        XCTAssertFalse(position.labels().contains { $0.contains("⌥⌘D") })
+        position.close()
+        let behavior = WidgetHost(StudioBehavior(model: secondary), width: 780, height: 1400)
+        XCTAssertFalse(behavior.labels().contains { $0.contains("⌥⌘D") })
+        XCTAssertTrue(behavior.labels().contains { $0.contains("Manage docks") })
+        behavior.press("Show this Dock")
+        behavior.close()
+        XCTAssertFalse(secondary.visible)
+        try XCTUnwrap(hotKeys.handlers.first)()
+        XCTAssertTrue(primary.toolkit.autoHide)
+        XCTAssertFalse(secondary.visible)
+
+        let workspace = WidgetHost(DockWorkspaceView(workspace: app.workspace, primary: primary), width: 560, height: 450)
+        defer { workspace.close() }
+        workspace.press("Show Reading")
+        XCTAssertTrue(secondary.visible)
+        XCTAssertTrue(secondary.toolkit.autoHide, "Showing an extra Dock preserves its own auto-hide setting")
     }
 
     func testFocusDockFromStatusMenuHonorsVisibilityAndSecondaryDock() throws {

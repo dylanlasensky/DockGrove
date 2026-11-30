@@ -30,6 +30,25 @@ function AppIcon({app}: {app: App}) {
   return <Image src={`/assets/apps/${app.artwork}`} alt="" width={56} height={56} unoptimized/>;
 }
 
+function matchingApps(query: string) {
+  const text = query.trim().toLowerCase().replace(/\s+/g, " ");
+  if (!text) return APPS;
+  const compact = text.replaceAll(" ", "");
+  const prefixes = text.split(" ").sort((a, b) => b.length - a.length);
+  return APPS.filter(app => {
+    const name = app.name.toLowerCase();
+    if (name.includes(text) || app.alias?.includes(compact)) return true;
+    if (prefixes.length === 1) return false;
+    const words = name.split(" ");
+    return prefixes.every(prefix => {
+      const index = words.findIndex(word => word.startsWith(prefix));
+      if (index < 0) return false;
+      words.splice(index, 1);
+      return true;
+    });
+  });
+}
+
 export default function LauncherShowcase() {
   const [mode, setMode] = useState<Mode>("add");
   const [menuIndex, setMenuIndex] = useState(0);
@@ -52,11 +71,7 @@ export default function LauncherShowcase() {
       rail.scrollLeft = button.offsetLeft + button.offsetWidth - rail.clientWidth;
     }
   }, [pinned]);
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const compact = q.replaceAll(" ", "");
-    return q ? APPS.filter(app => app.name.toLowerCase().includes(q) || app.alias?.includes(compact)) : APPS;
-  }, [query]);
+  const results = useMemo(() => matchingApps(query), [query]);
   const menu = MENUS[menuIndex];
   function chooseApp(app: App) {
     if (mode === "launch") {

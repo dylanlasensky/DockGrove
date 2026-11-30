@@ -773,7 +773,10 @@ struct StudioAppearance: View {
             }.disabled(model.replacingDock)
             if model.effectiveEdge == "Floating" { StudioNumberControl(title: "Vertical position", value: $model.elevation, range: 0...1, step: 0.01, scale: 100, unit: "%") }
             Toggle("Automatically hide and show the Dock", isOn: Binding(get: { kit.autoHide }, set: { kit.autoHide = $0; model.visibilityAction?() }))
-            Text("Press ⌥⌘D anywhere to turn hiding on or off. While hidden, move the pointer to the screen edge to show the Dock.").font(.caption).foregroundStyle(.secondary)
+            Text(model.isAdditionalDock
+                 ? "When hiding is on, move the pointer to this Dock’s screen edge to show it."
+                 : "Press ⌥⌘D anywhere to turn hiding on or off. While hidden, move the pointer to the screen edge to show the Dock.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -899,6 +902,15 @@ struct StudioColorPacks: View {
 struct StudioBehavior: View {
     @ObservedObject var model: DockModel
     @Environment(\.studioAccess) private var access
+    private var visibilityHelp: String {
+        if model.isAdditionalDock {
+            return "To bring this Dock back, open Settings from the DockGrove menu bar icon. Choose Manage docks… and turn on Show beside its name."
+        }
+        return model.replacingDock
+            ? "While DockGrove is your Dock, turning this off hides it automatically instead, so a Dock is always one pointer move away."
+            : "Turned off, DockGrove stays hidden until you turn this back on or press ⌥⌘D."
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             StudioPanel(title: "At a glance") {
@@ -912,9 +924,8 @@ struct StudioBehavior: View {
                         .disabled(!model.canRestoreAppleDock)
                         .help("Put back your original Dock settings and relaunch Apple’s Dock")
                 }
-                Toggle("Show DockGrove", isOn: Binding(get: { model.visible }, set: { model.setShown($0) }))
-                Text(model.replacingDock ? "While DockGrove is your Dock, turning this off hides it automatically instead, so a Dock is always one pointer move away."
-                     : "Turned off, DockGrove stays hidden until you turn this back on or press ⌥⌘D.").font(.caption).foregroundStyle(.secondary)
+                Toggle(model.isAdditionalDock ? "Show this Dock" : "Show DockGrove", isOn: Binding(get: { model.visible }, set: { model.setShown($0) }))
+                Text(visibilityHelp).font(.caption).foregroundStyle(.secondary)
                 if let error = model.systemError { Text(error).font(.caption).foregroundStyle(.orange) }
             }
             WorkspaceSettings(model: model, kit: model.toolkit).id(BehaviorAnchor.display)
