@@ -486,6 +486,41 @@ import SwiftUI
         XCTAssertEqual(closed, 1)
     }
 
+    func testLauncherHoverHighlightsThePointedAppAndClearsOnExit() throws {
+        let model = model(apps: 3)
+        model.theme = "Graphite"
+        let state = AppsChooserState()
+        state.layout = .list
+        let view = AppsLauncherView(model: model, kit: model.toolkit, state: state, close: {})
+            .transaction { $0.disablesAnimations = true }
+        let harness = DockHarness(view, size: AppsLauncher.panelSize)
+        defer { harness.close() }
+        // AppKit can suspend SwiftUI tracking regions when a window is entirely offscreen.
+        harness.window.center()
+        harness.window.acceptsMouseMovedEvents = true
+        harness.window.orderFrontRegardless()
+        XCTAssertFalse(harness.window.canBecomeKey)
+        harness.spin(0.4)
+        let frame = try XCTUnwrap(harness.frame("Sample 01"))
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        let outside = CGPoint(x: -20, y: -20)
+        func backgroundPixels() throws -> Data {
+            // A blank strip of the app row isolates its highlight from icons and text.
+            let sample = CGRect(x: frame.midX, y: frame.midY - 3, width: 12, height: 6)
+            let rect = harness.host.convert(sample, from: nil)
+            let bitmap = try XCTUnwrap(harness.host.bitmapImageRepForCachingDisplay(in: rect))
+            harness.host.cacheDisplay(in: rect, to: bitmap)
+            return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        }
+        harness.hover(outside, entering: false)
+        let initial = try backgroundPixels()
+        harness.hover(center, entering: true)
+        XCTAssertNotEqual(try backgroundPixels(), initial, "A pointer over the app must visibly highlight its row")
+        harness.hover(outside, entering: false)
+        XCTAssertEqual(try backgroundPixels(), initial, "The row must return to its original appearance")
+        XCTAssertTrue(launched.isEmpty)
+    }
+
     func testChooserSearchesFiltersAndLaunches() {
         let model = model(apps: 40) // 41 with Finder
         let state = AppsChooserState()
@@ -529,10 +564,8 @@ import SwiftUI
         harness.enter("")
         harness.spin(0.3)
 
-        // Icons: hover, click to launch, and their context menu.
+        // Icon clicks and shortcut menus launch and pin the selected app.
         guard let icon = harness.center("Sample 01") else { return XCTFail("icon missing: \(harness.labels())") }
-        harness.hover(icon, entering: true)
-        harness.hover(icon, entering: false)
         harness.press("Sample 01")
         XCTAssertEqual(launched.last?.lastPathComponent, "Sample 01.app")
         XCTAssertEqual(harness.menuTitles(at: icon), ["Open", "Keep in Dock", "Show in Finder"])
