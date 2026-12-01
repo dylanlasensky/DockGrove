@@ -449,17 +449,28 @@ struct StudioSavedLayouts: View {
     @ObservedObject var kit: Toolkit
     @Environment(\.widgetEffects) private var effects
     private enum Change {
-        case removed(DockProfile, Int)
-        case updated(DockProfile)
+        case removed(DockProfile, Int, String)
+        case updated(DockProfile, String)
     }
     @State private var change: Change?
     @State private var resolvingName: String?
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
 
     private func save() {
+        let name = kit.profileName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !model.saveProfile() {
-            let name = DockProfile.nameKey(kit.profileName)
-            resolvingName = name.isEmpty ? nil : name
+            resolvingName = name.isEmpty ? nil : DockProfile.nameKey(name)
+            if !name.isEmpty { query = name }
+        } else if !query.isEmpty {
+            query = name
         }
+    }
+
+    private func applySearchMatch() {
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let matches = DockProfile.rows(for: kit.profiles, matching: query)
+        if matches.count == 1 { model.applyProfile(matches[0].profile) }
     }
 
     var body: some View {
@@ -482,43 +493,18 @@ struct StudioSavedLayouts: View {
                 Text("That name is already in use. Update the matching layout below, save a numbered copy, or enter a different name.")
                     .font(.callout)
             }
-            if kit.profiles.isEmpty {
-                Text("Save your current apps, widgets, and appearance to switch back to them later.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            ForEach(DockProfile.rows(for: kit.profiles)) { row in
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Label(row.title, systemImage: "rectangle.3.group").font(.body.weight(.medium))
-                        Text(row.profile.detail).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if resolvingName == DockProfile.nameKey(row.profile.name) {
-                        Button("Update") {
-                            if let previous = model.updateProfile(row.id) { change = .updated(previous) }
-                        }.accessibilityLabel("Update " + row.title)
-                    }
-                    Button("Apply") { model.applyProfile(row.profile) }.accessibilityLabel("Apply " + row.title)
-                    Button("Remove") {
-                        if let index = kit.profiles.firstIndex(where: { $0.id == row.id }) {
-                            change = .removed(kit.profiles.remove(at: index), index)
-                        }
-                    }.accessibilityLabel("Remove " + row.title)
-                }
-                Divider()
-            }
             switch change {
-            case let .removed(profile, index):
+            case let .removed(profile, index, title):
                 HStack {
-                    Text("Removed “\(profile.name)”").font(.callout)
+                    Text("Removed “\(title)”").font(.callout)
                     Button("Undo removal") {
                         kit.profiles.insert(profile, at: min(index, kit.profiles.count))
                         change = nil
                     }
                 }
-            case let .updated(previous):
+            case let .updated(previous, title):
                 HStack {
-                    Text("Updated “\(previous.name)”").font(.callout)
+                    Text("Updated “\(title)”").font(.callout)
                     Button("Undo update") {
                         if let index = kit.profiles.firstIndex(where: { $0.id == previous.id }) {
                             kit.profiles[index] = previous
@@ -539,6 +525,56 @@ struct StudioSavedLayouts: View {
                 Button("Export layouts…") { effects(.exportProfiles(model)) }.disabled(kit.profiles.isEmpty)
             }
             if let message = model.layoutTransferMessage { Text(message).font(.callout).foregroundStyle(.secondary) }
+            if kit.profiles.isEmpty {
+                Text("Save your current apps, widgets, and appearance to switch back to them later.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if !kit.profiles.isEmpty || !query.isEmpty {
+                let rows = DockProfile.rows(for: kit.profiles, matching: query)
+                HStack {
+                    Button { searchFocused = true } label: { Image(systemName: "magnifyingglass") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .keyboardShortcut("f", modifiers: .command)
+                        .accessibilityLabel("Focus saved layout search").help("Find a saved layout (⌘F)")
+                    TextField("Filter saved layouts", text: $query)
+                        .textFieldStyle(.plain).focused($searchFocused)
+                        .accessibilityHint("Search by name, theme, color, or app count. Press Return to apply a single match.")
+                        .onSubmit(applySearchMatch)
+                        .onExitCommand { query = "" }
+                    if !query.isEmpty {
+                        Button { query = ""; searchFocused = true } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                            .accessibilityLabel("Clear layout search").help("Clear search")
+                    }
+                }
+                .padding(8).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                if rows.isEmpty && !kit.profiles.isEmpty {
+                    Text("No matching layouts").foregroundStyle(.secondary)
+                }
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    ForEach(rows) { row in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Label(row.title, systemImage: "rectangle.3.group").font(.body.weight(.medium))
+                                Text(row.profile.detail).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if resolvingName == DockProfile.nameKey(row.profile.name) {
+                                Button("Update") {
+                                    if let previous = model.updateProfile(row.id) { change = .updated(previous, row.title) }
+                                }.accessibilityLabel("Update " + row.title)
+                            }
+                            Button("Apply") { model.applyProfile(row.profile) }.accessibilityLabel("Apply " + row.title)
+                            Button("Remove") {
+                                if let index = kit.profiles.firstIndex(where: { $0.id == row.id }) {
+                                    change = .removed(kit.profiles.remove(at: index), index, row.title)
+                                }
+                            }.accessibilityLabel("Remove " + row.title)
+                        }
+                        Divider()
+                    }
+                }
+            }
         }
     }
 }
