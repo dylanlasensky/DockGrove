@@ -1359,12 +1359,22 @@ private func winWakeAccessibility() async {
         let manager = WindowManager()
         let intended = try managed(72920, frame: nil), other = try managed(72921, frame: nil)
         manager.windows = [intended, other]
-        let actions = host(WindowShelfActions(manager: manager, window: intended))
-        await winSettle()
+        let actions = WidgetHost(WindowShelfActions(manager: manager, window: intended))
+        defer { actions.close() }
+        func press(_ title: String, then changeSelection: () -> Void = {}) async throws {
+            // SwiftUI may still be displaying a disabled control after the model finishes.
+            var enabledButton: NSObject?
+            await winWait {
+                enabledButton = actions.find(title).first { WidgetHost.axBool($0, "isAccessibilityEnabled") }
+                return enabledButton != nil
+            }
+            let button = try XCTUnwrap(enabledButton, "\(title) did not become available. Status: \(manager.status)")
+            XCTAssertTrue(WidgetHost.axBool(button, "accessibilityPerformPress"), "\(title) must accept the press")
+            changeSelection() // Same main-actor turn as the press, before its queued command starts.
+        }
         fake.put(intended.element, kAXMinimizedAttribute, kCFBooleanFalse)
         fake.put(other.element, kAXMinimizedAttribute, kCFBooleanFalse)
-        XCTAssertEqual(winPress(actions, "Minimize window"), 1)
-        manager.selectedID = other.id // A change on the same main-actor turn, before the queued command starts.
+        try await press("Minimize window") { manager.selectedID = other.id }
         await winWait { manager.status == "Window minimized." }
         XCTAssertEqual(fake.get(intended.element, kAXMinimizedAttribute) as? Bool, true)
         XCTAssertEqual(fake.get(other.element, kAXMinimizedAttribute) as? Bool, false)
@@ -1372,18 +1382,18 @@ private func winWakeAccessibility() async {
 
         fake.put(intended.element, kAXMinimizedAttribute, kCFBooleanTrue)
         fake.put(other.element, kAXMinimizedAttribute, kCFBooleanTrue)
-        XCTAssertEqual(winPress(actions, "Bring forward"), 1)
-        manager.selectedID = other.id
+        try await press("Bring forward") { manager.selectedID = other.id }
         await winWait { manager.status == "Window brought forward." }
         XCTAssertEqual(fake.get(intended.element, kAXMinimizedAttribute) as? Bool, false)
         XCTAssertEqual(fake.get(other.element, kAXMinimizedAttribute) as? Bool, true)
         XCTAssertEqual(manager.selectedID, other.id)
 
         let activations = fake.activations
-        XCTAssertEqual(winPress(actions, "Bring forward"), 1)
-        manager.windows = [other]
-        manager.selectedID = other.id
-        await winSettle()
+        try await press("Bring forward") {
+            manager.windows = [other]
+            manager.selectedID = other.id
+        }
+        await winWait { manager.status.contains("no longer available") }
         XCTAssertEqual(fake.activations, activations, "A replacement selection must never get the closed window’s command")
         XCTAssertEqual(fake.get(other.element, kAXMinimizedAttribute) as? Bool, true)
         XCTAssertEqual(manager.selectedID, other.id)
@@ -1392,8 +1402,9 @@ private func winWakeAccessibility() async {
         // The app may still appear in the last scan after the Window Server invalidates its window.
         manager.windows = [intended, other]
         fake.queue(kAXMinimizedAttribute, [.invalidUIElement])
-        XCTAssertEqual(winPress(actions, "Bring forward"), 1)
-        await winSettle()
+        manager.status = "Checking the unavailable window"
+        try await press("Bring forward")
+        await winWait { manager.status.contains("no longer available") }
         XCTAssertEqual(fake.activations, activations)
         XCTAssertTrue(manager.status.contains("no longer available"))
     }
