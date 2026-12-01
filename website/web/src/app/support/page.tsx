@@ -158,7 +158,8 @@ export default function SupportPage() {
         </p>
         <h3 className={subheading}>Bring back an extra Dock</h3>
         <p>
-          Open <strong>Manage docks…</strong> in the main Dock’s Settings. If the Dock is hidden,
+          Open <strong>Manage docks…</strong> in the main Dock’s Settings, or press ⌘K in
+          Settings, type <strong>restore removed Dock</strong> and press Return. If the Dock is hidden,
           turn on <strong>Show</strong> beside its name. For Docks removed since updating to this version,
           choose <strong>Restore</strong> and the Dock’s name. Its pinned apps, widgets and notes return,
           even after restarting DockGrove.
