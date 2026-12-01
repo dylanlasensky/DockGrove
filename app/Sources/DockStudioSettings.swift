@@ -27,12 +27,47 @@ extension SettingsView where Store == PurchaseManager {
     }
 }
 
+private final class StudioSettingsWindow: NSWindow {
+    private let layoutHistory: UndoManager
+
+    init(layoutHistory: UndoManager) {
+        self.layoutHistory = layoutHistory
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 780),
+                   styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    }
+
+    private var editingHistory: UndoManager? {
+        // AppKit can cache the window's undo manager while a field is acquiring
+        // focus. Keep layout operations out of the text system's manager entirely.
+        if let editor = firstResponder as? NSText { return editor.undoManager }
+        return layoutHistory
+    }
+
+    @objc func undo(_ sender: Any?) {
+        if let history = editingHistory, history.canUndo { history.undo() }
+    }
+    @objc func redo(_ sender: Any?) {
+        if let history = editingHistory, history.canRedo { history.redo() }
+    }
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(undo(_:)):
+            item.title = editingHistory?.undoMenuItemTitle ?? "Undo"
+            return editingHistory?.canUndo == true
+        case #selector(redo(_:)):
+            item.title = editingHistory?.redoMenuItemTitle ?? "Redo"
+            return editingHistory?.canRedo == true
+        default:
+            return super.validateMenuItem(item)
+        }
+    }
+}
+
 @MainActor enum StudioWindow {
     static let minimumContent = NSSize(width: 720, height: 440)
 
     static func make(for model: DockModel, showQuickStart: Bool = false, visibleFrame: NSRect?) -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 780),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = StudioSettingsWindow(layoutHistory: model.layoutUndoManager)
         window.isReleasedWhenClosed = false
         window.title = model.isAdditionalDock ? model.dockName : "DockGrove"
         let host = NSHostingView(rootView: SettingsView(model: model, showQuickStart: showQuickStart))
@@ -267,7 +302,7 @@ struct StudioSettingsTask: Identifiable {
         Self(title: "Size & position", section: .appearance, keywords: "resize dock height width length fit icon size edge floating alignment position", appearance: .position),
         Self(title: "Theme & color", section: .appearance, keywords: "light dark mode appearance automatic accent colours colors glass graphite pearl palette"),
         Self(title: "Choose apps", section: .library, keywords: "add pin unpin remove installed applications bulk favorites favourites manage", library: .apps),
-        Self(title: "Arrange Dock items", section: .library, keywords: "reorder move rearrange drag remove tile order undo layout", arrange: true),
+        Self(title: "Arrange Dock items", section: .library, keywords: "reorder move rearrange drag remove tile order undo redo layout", arrange: true),
         Self(title: "Rename companion", section: .library, keywords: "edit pet name nickname animal playroom cream black white tuxedo orange cat kitten golden retriever dog fox dragon rabbit cow husky", command: .renameCompanion),
         Self(title: "Open and minimized windows", section: .library, keywords: "show all overview switch between restore find minimised running app windows", command: .showWindows),
         Self(title: "Saved layouts", section: .layouts, keywords: "save switch restore undo import export backup layout profiles"),
@@ -962,7 +997,11 @@ struct StudioToolbarSize: View {
                 preset("Spacious", width: 1, height: 140, icon: 56)
             }
             DockLengthSlider(model: model, onBegin: model.rememberStudioLayout)
-            Toggle("Fit length to content", isOn: Binding(get: { model.fitToolbarToContent }, set: { model.rememberStudioLayout(); model.fitToolbarToContent = $0 }))
+            Toggle("Fit length to content", isOn: Binding(get: { model.fitToolbarToContent }, set: { fit in
+                guard fit != model.fitToolbarToContent else { return }
+                model.rememberStudioLayout()
+                model.fitToolbarToContent = fit
+            }))
             if model.fitToolbarToContent {
                 Text("The Dock is only as long as its items need, up to the Dock length. Moving the Dock length slider turns this off.").font(.caption).foregroundStyle(.secondary)
             }
@@ -971,13 +1010,18 @@ struct StudioToolbarSize: View {
             HStack(alignment: .top) {
                 Text("Dock length is a percentage of your display and applies on every edge. The Dock keeps each widget whole and uses pages when needed. Height grows to keep icons comfortable.").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Reset size") { model.rememberStudioLayout(); model.widthFraction = 1; model.toolbarHeight = 92; model.iconSize = 48; model.fitToolbarToContent = true }
+                Button("Reset size") { apply(width: 1, height: 92, icon: 48, fit: true) }
             }
         }
     }
+    private func apply(width: Double, height: Double, icon: Double, fit: Bool) {
+        guard model.widthFraction != width || model.toolbarHeight != height || model.iconSize != icon || model.fitToolbarToContent != fit else { return }
+        model.rememberStudioLayout()
+        model.widthFraction = width; model.toolbarHeight = height; model.iconSize = icon; model.fitToolbarToContent = fit
+    }
     private func preset(_ title: String, width: Double, height: Double, icon: Double) -> some View {
         Button {
-            model.rememberStudioLayout(); model.widthFraction = width; model.toolbarHeight = height; model.iconSize = icon; model.fitToolbarToContent = false
+            apply(width: width, height: height, icon: icon, fit: false)
         } label: {
             VStack(spacing: 7) {
                 RoundedRectangle(cornerRadius: 7).fill(model.color.opacity(0.16))
@@ -997,6 +1041,8 @@ struct StudioToolbarSize: View {
 struct DockLengthSlider: View {
     @ObservedObject var model: DockModel
     var onBegin: () -> Void = {}
+    @State private var editing = false
+    @State private var recordedEdit = false
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -1006,8 +1052,14 @@ struct DockLengthSlider: View {
             }
             HStack(spacing: 8) {
                 Text("Short").font(.caption).foregroundStyle(.secondary)
-                Slider(value: Binding(get: { model.widthFraction }, set: { model.setDockLength($0) }), in: 0.35...1) { editing in
-                    if editing { onBegin() }
+                Slider(value: Binding(get: { model.widthFraction }, set: { fraction in
+                    model.setDockLength(fraction) {
+                        if !editing || !recordedEdit { onBegin() }
+                        recordedEdit = editing
+                    }
+                }), in: 0.35...1) { active in
+                    editing = active
+                    recordedEdit = false
                 }
                 .accessibilityLabel("Dock length")
                 .accessibilityValue("\(Int((model.widthFraction * 100).rounded())) percent of the display")
@@ -1028,16 +1080,23 @@ struct StudioNumberControl: View {
     let unit: String
     var onBegin: () -> Void = {}
     @State private var dragOrigin: Double?
+    @State private var recordedDrag = false
     static func bounded(_ value: Double, range: ClosedRange<Double>, step: Double) -> Double {
         guard value.isFinite else { return range.lowerBound }
         return min(range.upperBound, max(range.lowerBound, range.lowerBound + ((value - range.lowerBound) / step).rounded() * step))
     }
-    private func change(_ proposed: Double) { value = Self.bounded(proposed, range: range, step: step) }
+    private func change(_ proposed: Double, dragging: Bool = false) {
+        let next = Self.bounded(proposed, range: range, step: step)
+        guard next != value else { return }
+        if !dragging || !recordedDrag { onBegin() }
+        recordedDrag = dragging
+        value = next
+    }
     var body: some View {
         HStack(spacing: 10) {
             Text(title)
             Spacer()
-            Button { onBegin(); change(value - step) } label: { Image(systemName: "minus").frame(width: 28, height: 28) }
+            Button { change(value - step) } label: { Image(systemName: "minus").frame(width: 28, height: 28) }
                 .buttonStyle(.plain).disabled(value <= range.lowerBound).accessibilityLabel("Decrease " + title.lowercased())
             HStack(spacing: 8) {
                 Image(systemName: "arrow.left.and.right").font(.caption2).foregroundStyle(.secondary)
@@ -1048,12 +1107,12 @@ struct StudioNumberControl: View {
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 2).onChanged { gesture in
                     let origin = dragOrigin ?? value
-                    if dragOrigin == nil { onBegin(); dragOrigin = origin }
-                    change(origin + Double(gesture.translation.width / 4) * step)
-                }.onEnded { _ in dragOrigin = nil })
+                    if dragOrigin == nil { dragOrigin = origin }
+                    change(origin + Double(gesture.translation.width / 4) * step, dragging: true)
+                }.onEnded { _ in dragOrigin = nil; recordedDrag = false })
                 .help("Drag left or right to adjust " + title.lowercased())
                 .accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityValue("\(Int((value * scale).rounded())) \(unit)")
-            Button { onBegin(); change(value + step) } label: { Image(systemName: "plus").frame(width: 28, height: 28) }
+            Button { change(value + step) } label: { Image(systemName: "plus").frame(width: 28, height: 28) }
                 .buttonStyle(.plain).disabled(value >= range.upperBound).accessibilityLabel("Increase " + title.lowercased())
         }
     }

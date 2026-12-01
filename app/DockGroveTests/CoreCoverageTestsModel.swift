@@ -55,6 +55,42 @@ private func usageResponse() throws -> UsageResponse {
 @MainActor final class CoreCoverageTestsModel: XCTestCase {
     private var directory: URL!
 
+    func testUnchangedTilePlacementsPreserveHistoryAndSavedOrder() throws {
+        let model = model()
+        let first = try makeApp("First"), second = try makeApp("Second")
+        model.apps = [first, second]
+        model.toolkit.enabled = ["tasks", "focus"]
+        model.showClock = false; model.showUsageCard = false
+        let tasks = DockStudioItem(kind: .widget, value: "tasks")
+        let focus = DockStudioItem(kind: .widget, value: "focus")
+        model.entryOrder = []
+
+        XCTAssertTrue(model.placeStudioItem(tasks, before: "focus"))
+        XCTAssertTrue(model.placeStudioItem(focus))
+        XCTAssertFalse(model.placeStudioItem(focus, before: "focus"))
+        XCTAssertTrue(model.placeStudioItem(DockStudioItem(kind: .app, value: first.id), before: "app:" + second.id))
+        model.reorder(first.id, before: second)
+        model.remove(try makeApp("Unpinned"))
+        model.pin(first)
+        XCTAssertTrue(model.studioHistory.isEmpty)
+        XCTAssertTrue(model.entryOrder.isEmpty, "An unchanged drop must not materialize fixed or hidden positions")
+
+        var shaped = tasks
+        shaped.shape = WidgetShapeStyle.circle.rawValue
+        XCTAssertTrue(model.placeStudioItem(shaped, before: "focus"))
+        XCTAssertEqual(model.toolkit.shape(for: .tasks), .circle)
+        XCTAssertEqual(model.studioHistory.count, 1)
+        XCTAssertTrue(model.placeStudioItem(shaped, before: "focus"))
+        XCTAssertEqual(model.studioHistory.count, 1)
+        XCTAssertTrue(model.entryOrder.isEmpty)
+        XCTAssertTrue(model.placeStudioItem(focus, before: "tasks"))
+        XCTAssertEqual(model.studioHistory.count, 2)
+        model.undoStudioLayout()
+        XCTAssertEqual(model.toolkit.enabled, ["tasks", "focus"])
+        model.undoStudioLayout()
+        XCTAssertEqual(model.toolkit.shape(for: .tasks), .rounded)
+    }
+
     override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("CoreModel." + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -479,6 +515,189 @@ private func usageResponse() throws -> UsageResponse {
         let freeDock = model(purchases: true)
         XCTAssertTrue(freeDock.addStarterSet(.downtime).isEmpty)
         XCTAssertTrue(freeDock.studioHistory.isEmpty)
+    }
+
+    func testRedoLayoutPreservesScopeAndBranchesOnlyAfterANewEdit() throws {
+        let dock = model(purchases: false)
+        dock.apps = []
+        dock.toolkit.enabled = []
+        dock.entryOrder = []
+        dock.showApplicationsStack = true
+        dock.redoStudioLayout()
+        let first = try makeApp("Paint")
+        XCTAssertTrue(dock.placeStudioItem(.init(kind: .app, value: first.id)))
+        let pinEdit = dock.studioHistory.last?.id
+        dock.setApplicationsStackShown(false)
+        XCTAssertEqual(dock.addStarterSet(.study), [.focus, .tasks])
+        dock.undoStudioLayout()
+        dock.undoStudioLayout()
+        dock.undoStudioLayout()
+        XCTAssertTrue(dock.apps.isEmpty && dock.toolkit.enabled.isEmpty && dock.showApplicationsStack)
+        XCTAssertFalse(dock.layoutUndoManager.canUndo)
+        dock.theme = "Pearl"
+        dock.setApplicationsStackShown(true)
+        XCTAssertTrue(dock.layoutUndoManager.canRedo, "A no-op keeps the redo branch")
+        dock.redoStudioLayout()
+        XCTAssertEqual(dock.apps, [first])
+        XCTAssertEqual(dock.studioHistory.last?.id, pinEdit)
+        dock.redoStudioLayout()
+        dock.redoStudioLayout()
+        XCTAssertFalse(dock.showApplicationsStack)
+        XCTAssertEqual(dock.toolkit.enabled, ["focus", "tasks"])
+        XCTAssertEqual(dock.theme, "Pearl")
+        XCTAssertFalse(dock.layoutUndoManager.canRedo)
+        dock.undoStudioLayout()
+        XCTAssertEqual(dock.addStarterSet(.projects), [.files, .notes, .calculator])
+        XCTAssertFalse(dock.layoutUndoManager.canRedo, "A different edit starts a new branch")
+        dock.redoStudioLayout()
+        XCTAssertFalse(dock.toolkit.enabled.contains("tasks"))
+        for _ in 0..<35 { dock.setApplicationsStackShown(!dock.showApplicationsStack) }
+        XCTAssertEqual(dock.studioHistory.count, 30)
+        for _ in 0..<30 { dock.undoStudioLayout() }
+        XCTAssertTrue(dock.studioHistory.isEmpty)
+        XCTAssertFalse(dock.layoutUndoManager.canUndo)
+        for _ in 0..<30 { dock.redoStudioLayout() }
+        XCTAssertEqual(dock.studioHistory.count, 30)
+        XCTAssertFalse(dock.layoutUndoManager.canRedo)
+    }
+
+    func testSettingsEditMenuKeepsTypingSeparateFromLayoutHistory() throws {
+        let dock = model(purchases: false)
+        dock.showApplicationsStack = true
+        let window = StudioWindow.make(for: dock, visibleFrame: nil)
+        defer { window.close() }
+        dock.setApplicationsStackShown(false)
+        let undo = Selector(("undo:")), redo = Selector(("redo:"))
+        let undoItem = NSMenuItem(title: "Undo", action: undo, keyEquivalent: "z")
+        let redoItem = NSMenuItem(title: "Redo", action: redo, keyEquivalent: "z")
+        XCTAssertTrue(window.validateMenuItem(undoItem))
+        XCTAssertEqual(undoItem.title, dock.layoutUndoManager.undoMenuItemTitle)
+        XCTAssertTrue(NSApp.sendAction(undo, to: window, from: nil))
+        XCTAssertTrue(dock.showApplicationsStack)
+        XCTAssertTrue(window.validateMenuItem(redoItem))
+        XCTAssertEqual(redoItem.title, dock.layoutUndoManager.redoMenuItemTitle)
+        XCTAssertTrue(NSApp.sendAction(redo, to: window, from: nil))
+        XCTAssertFalse(dock.showApplicationsStack)
+
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 160, height: 24))
+        window.contentView?.addSubview(field)
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.allowsUndo = true
+        XCTAssertFalse(window.undoManager === dock.layoutUndoManager)
+        editor.insertText("Fox", replacementRange: NSRange(location: 0, length: 0))
+        editor.breakUndoCoalescing()
+        XCTAssertTrue(NSApp.sendAction(undo, to: window, from: nil))
+        XCTAssertEqual(editor.string, "")
+        XCTAssertFalse(dock.showApplicationsStack)
+        XCTAssertTrue(NSApp.sendAction(redo, to: window, from: nil))
+        XCTAssertEqual(editor.string, "Fox")
+        let other = NSTextField(frame: NSRect(x: 0, y: 40, width: 160, height: 24))
+        window.contentView?.addSubview(other)
+        XCTAssertTrue(window.makeFirstResponder(other))
+        let nextEditor = try XCTUnwrap(other.currentEditor() as? NSTextView)
+        nextEditor.allowsUndo = true
+        nextEditor.insertText("Cat", replacementRange: nextEditor.selectedRange())
+        nextEditor.breakUndoCoalescing()
+        XCTAssertTrue(window.validateMenuItem(undoItem))
+        XCTAssertTrue(NSApp.sendAction(undo, to: window, from: nil))
+        XCTAssertEqual(nextEditor.string, "")
+        XCTAssertFalse(window.validateMenuItem(undoItem))
+        _ = NSApp.sendAction(undo, to: window, from: nil)
+        XCTAssertEqual(field.stringValue, "Fox")
+        XCTAssertFalse(dock.showApplicationsStack, "Undo in an empty text history must leave the Dock alone")
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertTrue(window.validateMenuItem(undoItem))
+        XCTAssertTrue(NSApp.sendAction(undo, to: window, from: nil))
+        XCTAssertTrue(dock.showApplicationsStack)
+    }
+
+    func testSettingsUsesNativeValidationForOrdinaryWindowCommands() {
+        let window = StudioWindow.make(for: model(purchases: false), visibleFrame: nil)
+        defer { window.close() }
+        let minimize = NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        XCTAssertTrue(window.validateMenuItem(minimize))
+        window.styleMask.remove(.miniaturizable)
+        XCTAssertFalse(window.validateMenuItem(minimize))
+        XCTAssertEqual(minimize.title, "Minimize")
+    }
+
+    func testSettingsDisablesLayoutHistoryInATextViewWithoutUndo() {
+        let dock = model(purchases: false)
+        let window = StudioWindow.make(for: dock, visibleFrame: nil)
+        defer { window.close() }
+        dock.showApplicationsStack = true
+        dock.setApplicationsStackShown(false)
+        XCTAssertTrue(dock.layoutUndoManager.canUndo)
+
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 220, height: 60))
+        text.allowsUndo = false
+        window.contentView = text
+        XCTAssertTrue(window.makeFirstResponder(text))
+        XCTAssertNil(text.undoManager)
+        let undo = NSMenuItem(title: "Undo previous action", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = NSMenuItem(title: "Redo previous action", action: Selector(("redo:")), keyEquivalent: "z")
+        XCTAssertFalse(window.validateMenuItem(undo))
+        XCTAssertEqual(undo.title, "Undo")
+        XCTAssertTrue(NSApp.sendAction(undo.action!, to: window, from: undo))
+        XCTAssertFalse(dock.showApplicationsStack)
+
+        dock.undoStudioLayout()
+        XCTAssertTrue(dock.layoutUndoManager.canRedo)
+        XCTAssertFalse(window.validateMenuItem(redo))
+        XCTAssertEqual(redo.title, "Redo")
+        XCTAssertTrue(NSApp.sendAction(redo.action!, to: window, from: redo))
+        XCTAssertTrue(dock.showApplicationsStack)
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertTrue(window.validateMenuItem(redo))
+    }
+
+    func testApplyingAnEquivalentProfilePreservesRedoAndAutomaticAppearance() throws {
+        let dock = model()
+        dock.theme = "Automatic"
+        dock.accent = "#7A98B6"
+        dock.toolkit.edge = "Floating"
+        dock.replacingDock = true
+        let pin = try makeApp("Portfolio")
+        var legacy = DockProfile(name: "Imported", apps: [pin.id, pin.id], widgets: ["focus", "unknown", "focus"], accent: dock.accent, size: 99)
+        legacy.edge = "Top"
+        legacy.widgetShapes = ["unknown": "square"]
+        legacy.widthFraction = .infinity
+        var appearanceUpdates = 0
+        let token = dock.$theme.dropFirst().sink { _ in appearanceUpdates += 1 }
+        defer { token.cancel() }
+        dock.applyProfile(legacy)
+        XCTAssertEqual(dock.apps, [pin])
+        XCTAssertEqual(dock.toolkit.enabled, ["focus"])
+        XCTAssertEqual(dock.iconSize, 64)
+        XCTAssertEqual(dock.toolbarHeight, 92)
+        XCTAssertTrue(dock.fitToolbarToContent)
+        XCTAssertEqual(dock.toolkit.edge, "Floating")
+        XCTAssertEqual(dock.theme, "Automatic")
+        XCTAssertEqual(appearanceUpdates, 0)
+
+        let another = try makeApp("Studio")
+        XCTAssertTrue(dock.chooseApp(another, replacing: nil))
+        dock.undoStudioLayout()
+        let history = dock.studioHistory.map(\.id)
+        XCTAssertTrue(dock.layoutUndoManager.canRedo)
+        dock.applyProfile(legacy)
+        XCTAssertEqual(dock.studioHistory.map(\.id), history)
+        XCTAssertTrue(dock.layoutUndoManager.canRedo)
+        dock.redoStudioLayout()
+        XCTAssertEqual(dock.apps, [pin, another])
+        dock.undoStudioLayout()
+
+        legacy.theme = "Glass"
+        dock.applyProfile(legacy)
+        XCTAssertEqual(dock.theme, "Glass")
+        XCTAssertEqual(appearanceUpdates, 1)
+        XCTAssertFalse(dock.layoutUndoManager.canRedo)
+        dock.undoStudioLayout()
+        XCTAssertEqual(dock.theme, "Automatic")
+        XCTAssertEqual(dock.lastCustomAccent, "#7A98B6")
+        dock.redoStudioLayout()
+        XCTAssertEqual(dock.theme, "Glass")
     }
 
     func testSwitchingSavedLayoutsRestoresAndUndoesBuiltInsAndStyle() throws {

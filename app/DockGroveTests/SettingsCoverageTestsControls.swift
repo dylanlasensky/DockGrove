@@ -50,6 +50,8 @@ import AppKit
         harness.drag(from: badge, to: CGPoint(x: badge.x + 40, y: badge.y), steps: 6)
         XCTAssertEqual(box.value, 1, accuracy: 0.0001)
         XCTAssertEqual(box.begins, 3)
+        harness.drag(from: badge, to: CGPoint(x: badge.x + 20, y: badge.y), steps: 4)
+        XCTAssertEqual(box.begins, 3, "Scrubbing farther past the limit changes nothing")
     }
 
     func testChoiceControlExpandsSearchesSelectsAndCollapses() {
@@ -86,6 +88,27 @@ import AppKit
         harness.clickAll()
         XCTAssertFalse(model.studioHistory.isEmpty)
         XCTAssertEqual(model.widthFraction, 1)
+    }
+
+    func testRepeatingTheCurrentToolbarSizeKeepsItsUndoStep() {
+        let model = makeSettingsModel(self)
+        let harness = SettingsHarness(StudioToolbarSize(model: model).padding(), width: 760, height: 600)
+        defer { harness.close() }
+        harness.press("Reset size")
+        let resetHistory = model.studioHistory.count
+        harness.press("Reset size")
+        XCTAssertEqual(model.studioHistory.count, resetHistory)
+        harness.press("Balanced toolbar size")
+        let balancedHistory = model.studioHistory.count
+        XCTAssertEqual(balancedHistory, resetHistory + 1)
+        harness.press("Balanced toolbar size")
+        model.setDockLength(0.8501, beforeChange: model.rememberStudioLayout)
+        XCTAssertEqual(model.studioHistory.count, balancedHistory)
+        model.undoStudioLayout()
+        XCTAssertTrue(model.fitToolbarToContent)
+        model.setDockLength(1, beforeChange: model.rememberStudioLayout)
+        XCTAssertFalse(model.fitToolbarToContent, "Choosing an explicit length changes how a fitted Dock sizes")
+        XCTAssertEqual(model.studioHistory.count, resetHistory + 1)
     }
 
     // Host the real reusable slider at a fixed size. SwiftUI no longer exposes sliders
@@ -380,15 +403,19 @@ import AppKit
         if let previous = chevron(64) { harness.click(previous) }
         for _ in 0..<8 { if let next = chevron(40) { harness.click(next) } }
         // Fewer tiles: fewer pages, so the current page is clamped.
+        while !model.studioHistory.isEmpty { model.undoStudioLayout() }
         model.toolkit.enabled = ["focus"]; model.apps = []; model.showClock = false
         harness.settle(0.1)
-        model.studioHistory = []
         model.rememberStudioLayout()
         model.toolkit.enabled = []
         harness.settle()
         let undo = harness.controls().max { $0.maxY < $1.maxY }!
         harness.click(undo)
         XCTAssertTrue(model.studioHistory.isEmpty)
+        XCTAssertEqual(model.toolkit.enabled, ["focus"])
+        harness.press("Redo layout")
+        XCTAssertEqual(model.toolkit.enabled, [])
+        harness.press("Undo layout")
         XCTAssertEqual(model.toolkit.enabled, ["focus"])
         XCTAssertTrue(model.placeStudioItem(widget(.notes)))
         XCTAssertTrue(model.placeStudioItem(widget(.weather)))

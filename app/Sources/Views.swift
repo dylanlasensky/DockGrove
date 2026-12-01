@@ -464,6 +464,9 @@ struct AppTileMenu: View {
         // Only a pinned tile can be swapped; a running-only tile has no slot to replace.
         if pinned { Button("Replace app…") { model.showAppPicker(replacing: app) } }
         Button("Undo layout change") { model.undoStudioLayout() }.disabled(model.studioHistory.isEmpty)
+        if model.layoutUndoManager.canRedo {
+            Button("Redo layout change") { model.redoStudioLayout() }
+        }
         Button("Move left") { model.move(app, by: -1) }.disabled(!model.canMoveStudioEntry("app:" + app.id, by: -1))
         Button("Move right") { model.move(app, by: 1) }.disabled(!model.canMoveStudioEntry("app:" + app.id, by: 1))
     }

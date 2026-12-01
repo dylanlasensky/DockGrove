@@ -530,7 +530,11 @@ struct StudioSavedLayouts: View {
             }
             HStack {
                 Button("Undo layout change") { model.undoStudioLayout() }.disabled(model.studioHistory.isEmpty)
-                Spacer()
+                if model.layoutUndoManager.canRedo {
+                    Button("Redo layout change") { model.redoStudioLayout() }
+                }
+            }
+            HStack {
                 Button("Import layouts…") { effects(.importProfiles(model)) }
                 Button("Export layouts…") { effects(.exportProfiles(model)) }.disabled(kit.profiles.isEmpty)
             }
