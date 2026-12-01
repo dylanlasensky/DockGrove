@@ -1,4 +1,4 @@
-// WebKit smoke test of the static export in website/web/out. Run with `npm run test:smoke`
+// Browser smoke test of the static export in website/web/out. Run with `npm run test:smoke`
 // after `npm run build`. The name is deliberately not *.test.mjs: `npm test` needs no browser.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,7 +7,7 @@ import path from 'node:path';
 import {after,before,test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
-import {webkit} from 'playwright';
+import {chromium, webkit} from 'playwright';
 
 const out=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..','out');
 const routes=['/','/privacy','/terms','/purchase','/recover'];
@@ -163,7 +163,7 @@ test('browser toolbar color follows each page and the current appearance', async
 before(async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  origin=`http://127.0.0.1:${server.address().port}`;
- browser=await webkit.launch();
+ browser=process.env.DOCKGROVE_SMOKE_BROWSER === 'chrome' ? await chromium.launch({channel:'chrome'}) : await webkit.launch();
 });
 
 after(async()=>{
@@ -181,7 +181,7 @@ test('local product API fixture matches the static policy and keeps checkout dis
 });
 
 for(const route of routes){
- test(`WebKit ${route}: clean console and network, no overflow at 390px`,async()=>{
+ test(`${route}: clean console and network, no overflow at 390px`,async()=>{
   const context=await browser.newContext({viewport:{width:390,height:844},reducedMotion:'reduce'});
   const report={consoleErrors:[],failedRequests:[],crossOrigin:[],overflow:[]};
   const sameOrigin=url=>new URL(url).origin===origin;
@@ -374,7 +374,7 @@ async function openNotchSection(viewport,options={}){
  return {context,page,button,shelfOpen,until,point,away};
 }
 
-test('WebKit notch preview: hover opens and closes, a click keeps it open',async()=>{
+test('notch preview: hover opens and closes, a click keeps it open',async()=>{
  const {context,page,button,shelfOpen,until,point,away}=await openNotchSection({width:1280,height:800});
  const {mouse}=page;
 
@@ -433,7 +433,7 @@ test('WebKit notch preview: hover opens and closes, a click keeps it open',async
  await context.close();
 });
 
-test('WebKit notch preview: the buttons work by keyboard and touch, without hover',async()=>{
+test('notch preview: the buttons work by keyboard and touch, without hover',async()=>{
  const keyboard=await openNotchSection({width:1280,height:800});
  await keyboard.button('Files').focus();
  await keyboard.page.keyboard.press('Enter');
@@ -725,6 +725,29 @@ test('the open window shelf stays usable when rotating a phone', async () => {
   });
 });
 
+test('companion choices keep square artwork and usable targets as gallery space changes', async () => {
+  for (const width of [320, 768, 1180]) await withHome({width, height: 800}, async page => {
+    const gallery = page.getByRole('group', {name: 'Choose a companion'});
+    const buttons = gallery.getByRole('button');
+    assert.equal(await buttons.count(), 9);
+    await gallery.scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => [...document.querySelectorAll('#companion-choices img')].every(img => img.naturalWidth > 0));
+    for (const button of await buttons.all()) {
+      const name = await button.getAttribute('aria-label');
+      const image = await button.locator('img').boundingBox();
+      const target = await button.boundingBox();
+      assert.ok(Math.abs(image.width - image.height) < 0.1, `${name} thumbnail is square at ${width}px`);
+      assert.ok(target.width >= 44 && target.height >= 44, `${name} has a 44px target at ${width}px`);
+      assert.ok(target.x >= 0 && target.x + target.width <= width + 1);
+    }
+    const siamese = gallery.getByRole('button', {name: 'Show Siamese cat'});
+    await siamese.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await siamese.getAttribute('aria-current'), 'true');
+    assert.equal(await gallery.locator('[aria-live] b').innerText(), 'Siamese cat');
+  });
+});
+
 test('the real playroom recording loads on request and returns keyboard focus on close', async () => {
   for (const width of [320, 1024]) await withHome({width, height: 800}, async page => {
     await page.emulateMedia({colorScheme: width === 320 ? 'light' : 'dark'});
@@ -756,5 +779,21 @@ test('the real playroom recording loads on request and returns keyboard focus on
     await dialog.waitFor({state: 'hidden'});
     assert.equal(await page.locator('video').count(), 0);
     assert.equal(await trigger.evaluate(el => document.activeElement === el), true);
+    // Reopening in the same turn as a close must create a fresh, paused recording.
+    await trigger.click();
+    const fresh = await dialog.evaluate(async el => {
+      const previous = el.querySelector('video');
+      previous.muted = true;
+      await previous.play();
+      el.querySelector('button').click();
+      document.activeElement.click();
+      await new Promise(requestAnimationFrame);
+      return previous.paused && previous !== el.querySelector('video');
+    });
+    assert.equal(fresh, true);
+    await dialog.waitFor({state: 'visible'});
+    assert.equal(await video.evaluate(v => v.paused && v.currentTime === 0), true);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({state: 'hidden'});
   });
 });

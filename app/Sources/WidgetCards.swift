@@ -47,10 +47,7 @@ struct RichWidgetCard: View {
             if kind == .pet {
                 // Keep the live SpriteKit view outside Button's cached label rendering.
                 summary.accessibilityHidden(true).overlay {
-                    Button(action: open) { Color.clear.contentShape(Rectangle()) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(kit.pet.displayName), \(kit.pet.state.mood). Open companion care.")
-                        .contextMenu { DockWidgetMenu(kind: kind, model: model, showDetails: showDetails) }
+                    CompanionCareButton(pet: kit.pet, model: model, open: open, showDetails: showDetails)
                 }
             } else {
                 HStack(spacing: 8) {

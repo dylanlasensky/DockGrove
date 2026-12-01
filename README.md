@@ -27,7 +27,9 @@ The overlapping-windows button at the side of every Dock page opens **Your windo
 
 If macOS cannot open an app, DockGrove explains how to recover without removing the app or changing your saved layout. Its Window menu also lets you minimize, zoom, and return to DockGrove’s own open controls.
 
-Click a companion to open its **Playroom**. Its cottage has a bed, a food bowl, a water bowl and a ribbon ball. Click a furnishing or use the care buttons below the room. Click open floor to explore. Details opens the name field, species picker and care meters. To rename by keyboard, open Settings, press ⌘K, type “rename my pet” and press Return. Enter the new name and press Return to save. The room supports full screen and preserves an unfinished name edit when reopened.
+Click your companion to open its **Playroom**. Click a bowl to offer food or water, the ribbon ball to play, the bed to rest, or open floor to explore. The buttons below the room offer the same care actions.
+
+To switch animals from the Dock, right-click the companion and open **Choose companion**. Each of the nine animals has a portrait in the menu. In the playroom, **Details** lets you change species, rename your companion and check its care meters. To rename by keyboard, open Settings, press ⌘K, type “rename my pet” and press Return. Enter the new name and press Return to save. The room supports full screen and preserves an unfinished name edit when reopened.
 
 New docks hide when ordinary app windows overlap them, including floating docks. Move to the nearest screen edge to reveal the Dock. Existing saved visibility choices remain yours to control in Behavior. See the [interaction audit](docs/INTERACTION_AUDIT_2026-11-21.md) for fixes, regression cases, and testing boundaries.
 

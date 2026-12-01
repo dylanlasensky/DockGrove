@@ -56,9 +56,9 @@ enum CompanionDrawing {
             guard let context=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else{return nil}
             context.interpolationQuality = .none;context.draw(cell,in:CGRect(x:offsets[i].x,y:-offsets[i].y,width:CGFloat(w),height:CGFloat(h)));return context.makeImage()
         }
-        // Quantize once at decode to a coherent logical pixel grid. Every frame
-        // uses the same resolution; animation rendering allocates no new images.
-        let pixelScale=80/max(bounds.width,bounds.height)
+        // Keep authored pixels one-to-one. Older, larger sheets are reduced once
+        // at decode so every pose shares the same resolution.
+        let pixelScale = min(1, 80 / max(bounds.width, bounds.height))
         let pixelWidth=max(1,Int((bounds.width*pixelScale).rounded())),pixelHeight=max(1,Int((bounds.height*pixelScale).rounded()))
         let frames=registered.compactMap { cell -> CGImage? in
             guard let crop=cell.cropping(to:bounds),let pixels=CGContext(data:nil,width:pixelWidth,height:pixelHeight,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else{return nil}
@@ -72,16 +72,15 @@ enum CompanionDrawing {
     }
     private static func bowlFrame(for animal: String) -> Int {
         switch animal {
-        case "Miso", "Black cat", "Orange cat", "Dragon": return 13
+        case "Miso", "Black cat", "Orange cat", "Dragon", "Cow", "Husky": return 13
         default: return 12
         }
     }
     static func frameIndex(animal:String,motion m:CompanionMotion,reducedMotion:Bool=false,walkCycle:Double?=nil)->Int {
-        let cat = animal == "Miso" || animal == "Black cat" || animal == "Orange cat"
         if reducedMotion {
             switch m.activity {
             case .sleep: return 14
-            case .groom: return cat ? 11 : 12
+            case .groom: return 11
             case .feed, .sip: return bowlFrame(for: animal)
             case .play: return animal == "Dragon" ? 8 : 9
             default: return 8
@@ -101,7 +100,7 @@ enum CompanionDrawing {
             let step = Int((walkCycle ?? m.gait/(2 * .pi))*8)%8
             return m.velocity * m.facing < 0 ? (8 - step) % 8 : step
         }
-        if m.weight(.groom) > 0.48 { return cat ? 11 : 12 }
+        if m.weight(.groom) > 0.48 { return 11 }
         if m.weight(.stretch) > 0.52 { return 12 }
         if m.weight(.play) + m.weight(.jump) > 0.48 {
             return m.jump > 0.29 ? (animal == "Rabbit" ? 6 : 4) : 8

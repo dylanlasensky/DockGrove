@@ -50,7 +50,7 @@ extension ToolKind {
     /// What the widget does, plus words someone might use before they know its name.
     var libraryDetails: (summary: String, aliases: String) {
         switch self {
-        case .pet: return ("Care for a little animal while you work.", "pet black white orange cream cat kitten golden dog husky fox dragon cow rabbit play feed companion")
+        case .pet: return ("Care for a little animal while you work.", "pet black white tuxedo orange tabby cream siamese cat kitten golden retriever dog husky fox dragon cow rabbit play feed companion")
         case .claudeCodeUsage: return ("Check the limits on your Claude Code session.", "anthropic ai quota reset remaining terminal")
         case .geminiUsage: return ("Check usage from your local Gemini CLI.", "google ai quota terminal tokens")
         case .calculator: return ("Work out a calculation without switching apps.", "calculate math maths multiply divide arithmetic")

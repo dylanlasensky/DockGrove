@@ -1,6 +1,54 @@
 import AppKit
 import SpriteKit
+import XCTest
 @testable import DockGrove
+
+extension DockGroveTests {
+    func testCircularCompanionKeepsItsOutlineWhileTurningAndLanding() throws {
+        for (animal, diameter) in [("Husky", CGFloat(48)), ("Husky", 64), ("Orange cat", 156)] {
+            let inset = WidgetShapeStyle.circle.companionInsets(height: diameter)
+            let size = CGSize(width: diameter - inset.leading - inset.trailing, height: diameter - inset.top - inset.bottom)
+            let view = SKView(frame: CGRect(origin: .zero, size: size))
+            view.allowsTransparency = true
+            let scene = CompanionSpriteScene(size: size)
+            scene.animal = animal
+            view.presentScene(scene)
+            view.isPaused = true
+            var minX = CGFloat.infinity, maxX = -CGFloat.infinity, closest = CGFloat.infinity
+            for (destination, activity) in [(0.12, CompanionMotion.Activity.jump), (0.88, .play), (0.12, .sleep)] {
+                scene.receive(.init(destination: destination, arrival: activity))
+                var arrivalFrame: Int?
+                for frame in 0..<1000 {
+                    scene.advance(1.0 / 60)
+                    if arrivalFrame == nil && scene.motion.activity == activity { arrivalFrame = frame }
+                    if let arrivalFrame, frame > arrivalFrame + 130 { break }
+                    guard frame.isMultiple(of: 25) else { continue }
+                    minX = min(minX, scene.sprite.position.x)
+                    maxX = max(maxX, scene.sprite.position.x)
+                    let snapshot = try XCTUnwrap(view.texture(from: scene, crop: view.bounds)?.cgImage())
+                    let w = snapshot.width, h = snapshot.height
+                    let bitmap = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                                         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                    bitmap.draw(snapshot, in: CGRect(x: 0, y: 0, width: w, height: h))
+                    let bytes = try XCTUnwrap(bitmap.data).assumingMemoryBound(to: UInt8.self)
+                    var ink = 0
+                    for y in 0..<h {
+                        let dy = (CGFloat(y) + 0.5) * size.height / CGFloat(h) + inset.top - diameter / 2
+                        for x in 0..<w where bytes[(y * w + x) * 4 + 3] >= 128 {
+                            let dx = (CGFloat(x) + 0.5) * size.width / CGFloat(w) + inset.leading - diameter / 2
+                            closest = min(closest, diameter / 2 - hypot(dx, dy))
+                            ink += 1
+                        }
+                    }
+                    XCTAssertGreaterThan(ink, 0, animal)
+                }
+                XCTAssertNotNil(arrivalFrame, "\(animal) must reach both sides")
+            }
+            XCTAssertGreaterThan(closest, 0.35, "\(animal) crossed the circular outline at \(diameter)pt")
+            XCTAssertGreaterThan(maxX - minX, diameter * 0.1, "\(animal) still needs space to walk")
+        }
+    }
+}
 
 @MainActor func runAssetCatalogTests(output: URL? = nil) throws {
     for name in ["DockGrove-icon", "DockGrove-mark", "DockGrove-wordmark", "DockGrove-brand-sheet"] {
@@ -26,8 +74,21 @@ import SpriteKit
     let view = SKView(frame: CGRect(x: 0, y: 0, width: 250, height: 180))
     view.allowsTransparency = true
     for animal in Companion.animals {
-        precondition(CompanionArtwork.frames(animal).count == 6, "Missing legacy sheet")
         let atlas = CompanionDrawing.rig(animal)!
+        let openEye = NSBitmapImageRep(cgImage: atlas.frames[8])
+        let closedEye = NSBitmapImageRep(cgImage: atlas.frames[10])
+        var eyelid = CGRect.null
+        for y in 0..<openEye.pixelsHigh {
+            for x in 0..<openEye.pixelsWide {
+                let awake = openEye.colorAt(x: x, y: y)!
+                let blink = closedEye.colorAt(x: x, y: y)!
+                precondition(awake.alphaComponent == blink.alphaComponent, "A blink moved the silhouette of \(animal)")
+                if awake != blink {
+                    eyelid = eyelid.union(CGRect(x: x, y: y, width: 1, height: 1))
+                }
+            }
+        }
+        precondition(!eyelid.isNull && eyelid.width <= 12 && eyelid.height <= 12, "Blink must change only the eye of \(animal)")
         let bounds = atlas.frames.prefix(12).map { frame -> CGRect in
             let bitmap = NSBitmapImageRep(cgImage: frame)
             var minX = frame.width, maxX = -1, maxY = -1
