@@ -100,6 +100,10 @@ export default function SupportPage() {
           <a href="https://support.apple.com/en-us/102445">About Mac app security alerts</a>.
         </p>
         <p>
+          To check which copy opened, click DockGrove’s menu bar icon and open <strong>Help</strong>.
+          Choose <strong>About DockGrove</strong> to see its version or <strong>Show Running Copy in Finder</strong> to locate the app you opened.
+        </p>
+        <p>
           The <strong>Development</strong> review build opens with full access and needs no license key.
           If you received a <strong>commercial test build</strong> and a private test key, choose <strong>Activate DockGrove</strong> on the locked Dock.
           In <strong>Access</strong>, paste the key into <strong>License key</strong> and choose <strong>Activate</strong>.

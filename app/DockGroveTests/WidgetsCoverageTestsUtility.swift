@@ -50,9 +50,12 @@ final class WidgetsUntitledReminder: EKReminder {
         XCTAssertTrue(utility.bookmarks.isEmpty)
     }
 
-    func testFoldersNavigateOpenRevealAndChoose() throws {
+    func testFoldersNavigateOpenRevealAndChoose() async throws {
         let host = view(.folders)
-        XCTAssertEqual(Set(utility.folderItems.map(\.lastPathComponent)), ["Nested", "Tool.app", "note.txt"])
+        let ready = await IntegrationsUI.settle { !self.utility.folderLoading && !self.utility.sortedFolderItems.isEmpty }
+        XCTAssertTrue(ready)
+        host.pump()
+        XCTAssertEqual(Set(utility.sortedFolderItems.map(\.lastPathComponent)), ["Nested", "Tool.app", "note.txt"])
         host.press("note.txt")
         XCTAssertEqual(log.names.last, "open:" + folder.appendingPathComponent("note.txt").absoluteString)
         host.press("Tool.app")
@@ -68,6 +71,40 @@ final class WidgetsUntitledReminder: EKReminder {
         host.press("Choose…"); host.press("Downloads"); host.press("Refresh")
         XCTAssertTrue(log.names.contains("chooseFolder"))
         XCTAssertTrue(log.names.contains { $0.hasPrefix("browse:") && $0.hasSuffix("/Downloads") })
+    }
+
+    func testFolderSearchStaysResponsiveDuringAnInitialScan() async throws {
+        let started = expectation(description: "The private folder is being read")
+        let release = DispatchSemaphore(value: 0)
+        let read = utility.readFolder
+        utility.readFolder = { directory in
+            started.fulfill()
+            _ = release.wait(timeout: .now() + 5)
+            return try read(directory)
+        }
+        let panel = view(.folders)
+        await fulfillment(of: [started], timeout: 3)
+        XCTAssertTrue(utility.folderLoading)
+        XCTAssertTrue(panel.has("Loading folder"))
+        panel.type("note")
+        XCTAssertEqual(utility.folderQuery, "note")
+        panel.press("Refresh")
+        panel.press("Refresh")
+        XCTAssertTrue(utility.folderLoading)
+        XCTAssertEqual(utility.folderQuery, "note")
+        release.signal()
+        let loaded = await IntegrationsUI.settle { !self.utility.folderLoading }
+        XCTAssertTrue(loaded)
+        panel.pump()
+        XCTAssertEqual(utility.sortedFolderItems.map(\.lastPathComponent), ["note.txt"])
+        panel.press("note.txt")
+        XCTAssertEqual(log.names.last, "open:" + folder.appendingPathComponent("note.txt").absoluteString)
+
+        utility.readFolder = read
+        await utility.loadFolder(folder.appendingPathComponent("Unavailable")).value
+        panel.pump()
+        XCTAssertTrue(panel.has(try XCTUnwrap(utility.folderError)))
+        XCTAssertFalse(panel.has("Loading folder"))
     }
 
     func testStopwatchKeepsTenthsWithinTheCurrentMinute() {

@@ -28,7 +28,7 @@ struct UtilityView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             content
-            if let status = utility.status { Text(status).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if let status = kind == .folders ? utility.folderError : utility.status { Text(status).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         }
     }
     @ViewBuilder private var content: some View {
@@ -45,7 +45,11 @@ struct UtilityView: View {
                 }.padding(.vertical, 4)
             } }}.frame(maxHeight: 250)
         case .folders:
-            HStack { Button("Up") { utility.loadFolder(utility.folder.deletingLastPathComponent()) }; Text(utility.folder.path).lineLimit(2).font(.caption).textSelection(.enabled) }
+            HStack {
+                Button("Up") { utility.loadFolder(utility.folder.deletingLastPathComponent()) }
+                Text(utility.folder.path).lineLimit(2).font(.caption).textSelection(.enabled)
+                if utility.folderLoading { ProgressView().controlSize(.small).accessibilityLabel("Loading folder") }
+            }
             TextField("Search this folder", text: $utility.folderQuery)
             Picker("Sort", selection: $utility.folderSort) { Text("Name").tag("Name"); Text("Newest").tag("Newest") }.pickerStyle(.segmented)
             ScrollView { LazyVStack(alignment: .leading) { ForEach(utility.sortedFolderItems, id: \.path) { url in

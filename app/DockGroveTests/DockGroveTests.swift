@@ -23,8 +23,8 @@ enum Fixtures {
         return url
     }
 
-    func testLayoutBehaviorStudioLicensingAndUsage() throws {
-        runSelfTests(codexFixture: try Fixtures.path("CodexFixture"))
+    func testLayoutBehaviorStudioLicensingAndUsage() async throws {
+        await runSelfTests(codexFixture: try Fixtures.path("CodexFixture"))
     }
 
     func testWeatherLocalAIWorkspaceAndCompanions() async throws {

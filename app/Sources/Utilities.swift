@@ -62,6 +62,33 @@ struct UnitConversion {
     }
 }
 
+/// A directory snapshot. Filename comparisons and filesystem metadata reads happen once per load.
+struct FolderContents: Sendable {
+    private struct Entry: Sendable {
+        let url: URL
+        let name: String
+        let modified: Date
+    }
+    private let byName: [Entry]
+    private let byDate: [Entry]
+
+    init(_ urls: [URL]) {
+        let entries = urls.map { url in
+            Entry(url: url, name: url.lastPathComponent,
+                  modified: (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
+        }
+        byName = entries.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        // Stable sorting keeps equally dated items in the Finder-style name order above.
+        byDate = byName.sorted { $0.modified > $1.modified }
+    }
+
+    func items(sort: String, query: String) -> [URL] {
+        let entries = sort == "Newest" ? byDate : byName
+        if query.isEmpty { return entries.map(\.url) }
+        return entries.compactMap { $0.name.localizedCaseInsensitiveContains(query) ? $0.url : nil }
+    }
+}
+
 @MainActor final class Utilities: ObservableObject {
     let store: UserDefaults
     @Published var bookmarks: [Bookmark] { didSet { save(bookmarks, "bookmarks") } }
@@ -75,9 +102,17 @@ struct UnitConversion {
     @Published var stopwatchElapsed: TimeInterval = 0
     @Published var laps: [TimeInterval] = []
     @Published var folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
-    @Published var folderItems: [URL] = []
-    @Published var folderQuery = ""
-    @Published var folderSort = "Name"
+    @Published private(set) var sortedFolderItems: [URL] = []
+    @Published private(set) var folderLoading = false
+    @Published private(set) var folderError: String?
+    @Published var folderQuery = "" { didSet { if oldValue != folderQuery { updateFolderItems() } } }
+    @Published var folderSort = "Name" { didSet { if oldValue != folderSort { updateFolderItems() } } }
+    private var folderContents = FolderContents([])
+    private var folderRequest = 0
+    private var folderLoad: (directory: URL, task: Task<Void, Never>)?
+    var readFolder: @Sendable (URL) throws -> [URL] = { folder in
+        try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey], options: [.skipsHiddenFiles])
+    }
     @Published var status: String?
     @Published var colorHex = "#FFFFFF"
     @Published var reminders: [EKReminder] = []
@@ -113,7 +148,7 @@ struct UnitConversion {
             }
         } }
     }
-    deinit { timer?.invalidate() }
+    deinit { timer?.invalidate(); folderLoad?.task.cancel() }
     private static func read<T: Decodable>(_ t: T.Type, _ store: UserDefaults, _ key: String) -> T? { store.data(forKey: key).flatMap { try? JSONDecoder().decode(t, from: $0) } }
     private func save<T: Encodable>(_ value: T, _ key: String) { if let data = try? JSONEncoder().encode(value) { store.set(data, forKey: key) } }
     func refreshDay(now: Date = Date()) {
@@ -135,22 +170,42 @@ struct UnitConversion {
         guard let url = Bookmark.url(address) else { status = "Enter an http or https website address."; return false }
         bookmarks.append(Bookmark(title: title.isEmpty ? url.host! : title, address: url.absoluteString)); status = nil; return true
     }
-    func loadFolder(_ url: URL? = nil) {
-        if let url { folder = url; folderQuery = "" }
-        do {
-            folderItems = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey], options: [.skipsHiddenFiles])
-            status = nil
-        } catch { folderItems = []; status = "This folder cannot be read. Choose another folder or grant access in System Settings." }
-    }
-    var sortedFolderItems: [URL] {
-        folderItems.filter { folderQuery.isEmpty || $0.lastPathComponent.localizedCaseInsensitiveContains(folderQuery) }.sorted {
-            if folderSort == "Newest" {
-                let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                return a > b
+    @discardableResult func loadFolder(_ url: URL? = nil) -> Task<Void, Never> {
+        if let url {
+            if url != folder {
+                folderContents = FolderContents([])
+                sortedFolderItems = []
             }
-            return $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+            folder = url
+            folderQuery = ""
         }
+        if let active = folderLoad, active.directory == folder { return active.task }
+        folderLoad?.task.cancel()
+        folderRequest += 1
+        folderLoading = true
+        folderError = nil
+        let directory = folder, request = folderRequest, read = readFolder
+        let task = Task.detached(priority: .userInitiated) { [weak self] in
+            let urls = try? read(directory)
+            guard !Task.isCancelled else { return }
+            let contents = urls.map(FolderContents.init)
+            await self?.finishLoadingFolder(contents, request: request)
+        }
+        folderLoad = (directory, task)
+        return task
+    }
+
+    private func finishLoadingFolder(_ contents: FolderContents?, request: Int) {
+        guard request == folderRequest else { return }
+        folderLoading = false
+        folderLoad = nil
+        folderContents = contents ?? FolderContents([])
+        if contents == nil { folderError = "This folder cannot be read. Choose another folder or grant access in System Settings." }
+        updateFolderItems()
+    }
+
+    private func updateFolderItems() {
+        sortedFolderItems = folderContents.items(sort: folderSort, query: folderQuery)
     }
     static func playChime() { NSSound(named: "Glass")?.play() }
     nonisolated static func interactiveCapture() -> Int32? { (try? SystemDock.run("/usr/sbin/screencapture", ["-i", "-c"]))?.0 }
