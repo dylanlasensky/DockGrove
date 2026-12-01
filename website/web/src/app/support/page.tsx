@@ -102,6 +102,7 @@ export default function SupportPage() {
         <p>
           To check which copy opened, click DockGrove’s menu bar icon and open <strong>Help</strong>.
           Choose <strong>About DockGrove</strong> to see its version or <strong>Show Running Copy in Finder</strong> to locate the app you opened.
+          If About shows a <strong>Review revision</strong>, include it when reporting a problem.
         </p>
         <p>
           The <strong>Development</strong> review build opens with full access and needs no license key.
