@@ -157,6 +157,58 @@ import XCTest
         XCTAssertTrue(restarted.appIndex.search("mailroom").isEmpty)
     }
 
+    func testLearningMatchesFreshRankingAcrossAliasesTiesEvictionsAndPins() throws {
+        let link = DockApp(url: URL(fileURLWithPath: "/Apps/Linked Studio.app"))
+        let external = DockApp(url: URL(fileURLWithPath: "/Volumes/Offline/Résumé External.app"))
+        var fullHistory = ["resume": 2, "discard": 1]
+        for i in 0..<38 { fullHistory["history \(i)"] = 7 }
+        let a = AppSearchIndex.Record(path: "/Apps/Alpha.app", name: "Alpha", aliases: ["résumé"], lookups: ["resume": 1])
+        let b = AppSearchIndex.Record(path: "/Apps/Beta.app", name: "Beta Studio", lookups: fullHistory, linkedPaths: [link.id])
+        let c = AppSearchIndex.Record(path: "/Apps/Gamma.app", name: "Gamma", lookups: ["resume": 1, "discard": 2])
+        let d = AppSearchIndex.Record(path: "/Apps/Paper.app", name: "Résumé", aliases: ["résumé"])
+        let original = AppSearchIndex([a, b, c, d])
+        let pins = [link, external]
+        func results(_ index: AppSearchIndex, _ query: String) -> [String] {
+            index.search(query, includePaths: true, includingPins: pins, availableOnly: false).map(\.id)
+        }
+        var current = original
+        for (app, query) in [(original.apps[0], " RÉSUMÉ "), (link, "Fresh"), (original.apps[2], "resume"), (link, "resume")] {
+            let next = try XCTUnwrap(current.recordingLaunch(of: app, query: query))
+            XCTAssertNotEqual(next.revision, current.revision)
+            let rebuilt = AppSearchIndex(next.records)
+            for term in ["résumé", "fresh", "discard", "linked studio", "history 0", "studio be", "offline", ""] {
+                XCTAssertEqual(results(next, term), results(rebuilt, term), term)
+            }
+            if query == " RÉSUMÉ " {
+                XCTAssertEqual(results(next, "resume"), [a.path, link.id, c.path, d.path, external.id], "Earlier catalog entry wins a tie")
+            }
+            current = next
+        }
+        XCTAssertEqual(results(original, "resume"), [link.id, a.path, c.path, d.path, external.id])
+        XCTAssertEqual(results(current, "resume"), [link.id, a.path, c.path, d.path, external.id])
+        XCTAssertEqual(results(current, "discard"), [c.path], "Evict only the chosen app from the old term")
+        XCTAssertEqual(results(current, "fresh"), [link.id])
+        let replaced = try XCTUnwrap(current.recordingLaunch(of: link, query: "new term"))
+        XCTAssertTrue(results(replaced, "fresh").isEmpty, "Remove a learned query when its last app evicts it")
+        XCTAssertEqual(results(replaced, "new term"), [link.id])
+        XCTAssertEqual(current.record(atPath: link.id)?.lookups.count, AppSearchIndex.maxLookupsPerApp)
+        XCTAssertEqual(original.record(atPath: link.id)?.lookups["discard"], 1)
+        XCTAssertEqual(current.apps(named: "RÉSUMÉ").map(\.id), [a.path, d.path])
+        XCTAssertNil(current.recordingLaunch(of: external, query: "fresh"))
+        XCTAssertNil(current.recordingLaunch(of: link, query: " "))
+
+        // Imported spellings can fold to the same key. Preserve the greatest effective score.
+        var variant = a
+        variant.lookups = ["résumé": 8, "resume": 1, "limit": .max]
+        let variants = AppSearchIndex([b, variant])
+        let learned = try XCTUnwrap(variants.recordingLaunch(of: variants.apps[1], query: "résumé"))
+        XCTAssertEqual(results(learned, "resume"), results(AppSearchIndex(learned.records), "resume"))
+        XCTAssertEqual(results(learned, "resume").first, a.path)
+        let saturated = try XCTUnwrap(learned.recordingLaunch(of: variants.apps[1], query: "limit"))
+        XCTAssertEqual(saturated.records, learned.records)
+        XCTAssertNotEqual(saturated.revision, learned.revision)
+    }
+
     func testScanReconcilesWithLatestLearningAndKeepsDistinctAppPaths() throws {
         let store = AppIndexStore(url: nil, seedURL: nil)
         let upper = AppSearchIndex.Record(path: "/Apps/Tool.app", name: "Studio", aliases: ["design"])

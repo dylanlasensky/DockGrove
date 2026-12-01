@@ -105,7 +105,7 @@ export default function PrivacyPage() {
     <>
       <SkipLink />
       <PreviewBanner />
-      <main className="section document" id="main">
+      <main className="section document" id="main" tabIndex={-1}>
         <Brand />
         <h1>
           Your Mac.

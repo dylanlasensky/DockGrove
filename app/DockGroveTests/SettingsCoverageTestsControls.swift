@@ -121,6 +121,48 @@ import AppKit
         XCTAssertLessThan(model.widthFraction, 0.45)
     }
 
+    func testPositionPickerPublishesOnlyDeliberateChangesToTheCompanionEdge() throws {
+        let model = makeSettingsModel(self)
+        model.toolkit.edge = "Left"
+        var writes: [String] = []
+        let observation = model.toolkit.$edge.dropFirst().sink { writes.append($0) }
+        defer { observation.cancel() }
+        let host = SettingsHarness(StudioAppearance(model: model, pane: .position), width: 800, height: 850)
+        defer { host.close() }
+        func edge() throws -> NSSegmentedControl {
+            try XCTUnwrap(host.segments().first { $0.label(forSegment: 0) == "Bottom" })
+        }
+
+        let control = try edge()
+        XCTAssertEqual(control.selectedSegment, -1, "An unrecognized saved edge has no matching segment")
+        XCTAssertEqual(model.toolkit.edge, "Left", "Opening Appearance should preserve an unrecognized preference")
+        XCTAssertEqual(writes, [])
+        control.selectedSegment = 1
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(control.action), to: control.target, from: control))
+        host.settle()
+        XCTAssertEqual(try edge().selectedSegment, 1)
+        XCTAssertEqual(writes, ["Top"], "Choosing an available edge repairs the preference")
+        writes.removeAll()
+        control.selectedSegment = 2
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(control.action), to: control.target, from: control))
+        XCTAssertEqual(writes, ["Floating"], "A deliberate choice should be persisted by the native action")
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(control.action), to: control.target, from: control))
+        XCTAssertEqual(writes, ["Floating"], "Re-selecting the current edge should leave the saved preference alone")
+        host.settle()
+        model.replacingDock = true
+        host.settle()
+        XCTAssertEqual(try edge().selectedSegment, 0)
+        model.replacingDock = false
+        host.settle()
+        XCTAssertEqual(try edge().selectedSegment, 2)
+        XCTAssertEqual(writes, ["Floating"], "Reflecting replacement and restoration should only read the preference")
+        let top = try edge()
+        XCTAssertEqual(top.accessibilityLabel(), "Edge")
+        let middleSegment = CGPoint(x: top.bounds.midX, y: top.bounds.midY)
+        host.click(top.convert(middleSegment, to: nil))
+        XCTAssertEqual(writes, ["Floating", "Top"])
+    }
+
     func testAppearanceEveryControl() throws {
         let model = makeSettingsModel(self)
         model.isAdditionalDock = true

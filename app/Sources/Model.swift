@@ -42,6 +42,17 @@ struct DockApp: Identifiable, Equatable {
     var isRunning: Bool { NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.standardizedFileURL.path == id } }
 }
 
+/// All docks in a workspace share the outstanding launches requested from their tiles or chooser.
+@MainActor final class DockAppLaunchActivity: ObservableObject {
+    enum Intent: Equatable { case open, hideOthers }
+    @Published private var requests: [String: Intent] = [:]
+
+    subscript(path: String) -> Intent? {
+        get { requests[path] }
+        set { if requests[path] != newValue { requests[path] = newValue } }
+    }
+}
+
 @MainActor final class DockModel: ObservableObject {
     @Published var apps: [DockApp] = []
     @Published var entryOrder: [String] = [] { didSet { defaults.set(entryOrder, forKey:"entryOrder") } }
@@ -154,6 +165,7 @@ struct DockApp: Identifiable, Equatable {
     /// Asks for confirmation, then stops replacing the Dock and puts back the user's original settings.
     var restoreAppleDockAction: (() -> Void)?
     var visibilityAction: (() -> Void)?
+    let launchActivity: DockAppLaunchActivity
     /// System side effects, replaceable so tests never launch apps, show panels or run the Codex CLI.
     var openApplication: (URL, @escaping (Error?) -> Void) -> Void = DockModel.launch
     var reportApplicationError: (String) -> Void = DockModel.showApplicationError
@@ -191,7 +203,8 @@ struct DockApp: Identifiable, Equatable {
     private(set) var timer: Timer?
     private var observations: [NSObjectProtocol] = []
 
-    init(defaults: UserDefaults = .standard, purchasesEnabled: Bool = PurchaseConfiguration.enabled) {
+    init(defaults: UserDefaults = .standard, purchasesEnabled: Bool = PurchaseConfiguration.enabled, launchActivity: DockAppLaunchActivity? = nil) {
+        self.launchActivity = launchActivity ?? DockAppLaunchActivity()
         self.defaults = defaults
         self.purchasesEnabled = purchasesEnabled
         entryOrder = defaults.stringArray(forKey:"entryOrder") ?? []
@@ -281,19 +294,35 @@ struct DockApp: Identifiable, Equatable {
     func open(_ app: DockApp) { open(app, hidingOthers: false) }
     private func open(_ app: DockApp, hidingOthers: Bool) {
         guard canUseFeatures else { settingsAction?(); return }
+        let id = app.id
+        let intent: DockAppLaunchActivity.Intent = hidingOthers ? .hideOthers : .open
+        let activity = launchActivity
+        if activity[id] != nil {
+            activity[id] = intent
+            return
+        }
+        let starting = runningApplication(app) == nil
+        if starting { activity[id] = intent }
         let name = app.name
-        openApplication(app.url) { [weak self] error in
-            guard error != nil || hidingOthers else { return }
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if error != nil {
-                    reportApplicationError("“\(name)” couldn’t be opened. Try opening it in Finder. If it moved or was removed, use DockGrove’s app chooser to select an installed application.")
-                } else if canUseFeatures, let running = runningApplication(app), running.isActive, !running.isHidden {
-                    // A failed or delayed launch must never hide the app the person is still using.
-                    for other in DockSystemEffect.runningApplications() where other.processIdentifier != running.processIdentifier && other.activationPolicy == .regular && !other.isHidden {
-                        DockSystemEffect.handler(.setHidden(other, true))
-                    }
+        let finish: @MainActor (Error?) -> Void = { [weak self] error in
+            guard starting || error != nil || hidingOthers else { return }
+            let requested = starting ? activity[id] : intent
+            if starting { activity[id] = nil }
+            guard let self else { return }
+            if error != nil {
+                reportApplicationError("“\(name)” couldn’t be opened. Try opening it in Finder. If it moved or was removed, use DockGrove’s app chooser to select an installed application.")
+            } else if requested == .hideOthers, canUseFeatures, let running = runningApplication(app), running.isActive, !running.isHidden {
+                // A failed or delayed launch must never hide the app the person is still using.
+                for other in DockSystemEffect.runningApplications() where other.processIdentifier != running.processIdentifier && other.activationPolicy == .regular && !other.isHidden {
+                    DockSystemEffect.handler(.setHidden(other, true))
                 }
+            }
+        }
+        openApplication(app.url) { error in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { finish(error) }
+            } else {
+                Task { @MainActor in finish(error) }
             }
         }
     }

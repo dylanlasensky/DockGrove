@@ -23,6 +23,7 @@ enum DockContextMenu {
 final class DockPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    weak var pageScrollSurface: DockPageScrollView?
     private var holdTimer: Timer?
     private var holdStart: NSEvent?
     /// The button whose press opened a menu; its drags and release never reach SwiftUI.
@@ -45,6 +46,7 @@ final class DockPanel: NSPanel {
     }
 
     override func orderOut(_ sender: Any?) {
+        pageScrollSurface?.cancelGesture()
         stopKeyboardNavigation()
         super.orderOut(sender)
     }
@@ -129,6 +131,9 @@ final class DockPanel: NSPanel {
     override func sendEvent(_ event: NSEvent) {
         guard let dock else { return super.sendEvent(event) }
         switch event.type {
+        case .scrollWheel:
+            if let surface = pageScrollSurface, surface.window === self, surface.handle(event) { stopKeyboardNavigation() }
+            else { super.sendEvent(event) }
         case .keyDown:
             if !handleDockKey(event, dock: dock) { super.sendEvent(event) }
         case .rightMouseDown, .leftMouseDown:
@@ -275,7 +280,7 @@ final class DockPanel: NSPanel {
         model = DockModel(defaults: preferences)
         do { if !testing { try SystemDock.restore() } } catch { model.systemError = "Could not restore the original Dock setting. Use Restore Apple Dock to retry." }
         refreshAppleDockState()
-        workspace = DockWorkspace(defaults: model.defaults, testing: testing)
+        workspace = DockWorkspace(defaults: model.defaults, testing: testing, launchActivity: model.launchActivity)
         workspace.configure = { [weak self] dock in self?.configureExtra(dock) }
         model.manageDocksAction = { [weak self] in self?.showDocks() }
         model.toolkit.windows.usableFrameProvider = { [weak self] screen in self?.usableFrame(screen) ?? WindowManager.usableFrame(screen:screen,dockHeight:0) }

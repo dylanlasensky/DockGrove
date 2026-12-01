@@ -67,6 +67,14 @@ import SwiftUI
         return model
     }
 
+    private func waitForScan(in kit: Toolkit) async {
+        let finished = expectation(description: "Application discovery has published the reconciled catalog")
+        let observation = kit.$scanningApps.first(where: { !$0 }).sink { _ in finished.fulfill() }
+        await fulfillment(of: [finished], timeout: 30)
+        observation.cancel()
+        XCTAssertFalse(kit.scanningApps)
+    }
+
     private func key(_ code: UInt16, flags: NSEvent.ModifierFlags = []) -> NSEvent {
         NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil, characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: code)!
     }
@@ -486,6 +494,51 @@ import SwiftUI
         XCTAssertEqual(closed, 1)
     }
 
+    func testLauncherHoverHighlightsThePointedAppAndClearsOnExit() throws {
+        let model = model(apps: 3)
+        model.theme = "Graphite"
+        let state = AppsChooserState()
+        state.layout = .list
+        let view = AppsLauncherView(model: model, kit: model.toolkit, state: state, close: {})
+            .transformEnvironment(\.self) { $0._accessibilityReduceMotion = true }
+            .environment(\.colorScheme, .light)
+        let harness = DockHarness(view, size: AppsLauncher.panelSize)
+        defer { harness.close() }
+        // Match the launcher's real window level so another ordinary window cannot occlude
+        // the tracking regions. Keep the hardware cursor clear of the row being sampled.
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        let x = NSEvent.mouseLocation.x < screen.midX ? screen.maxX - harness.window.frame.width : screen.minX
+        harness.window.setFrameOrigin(CGPoint(x: x, y: screen.minY + 16))
+        harness.window.level = .popUpMenu
+        harness.window.appearance = NSAppearance(named: .aqua)
+        harness.window.acceptsMouseMovedEvents = true
+        harness.window.orderFrontRegardless()
+        XCTAssertFalse(harness.window.canBecomeKey)
+        XCTAssertTrue(widgetsWait { harness.window.occlusionState.contains(.visible) })
+        let frame = try XCTUnwrap(harness.frame("Sample 01"))
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        let outside = CGPoint(x: center.x, y: 8)
+        XCTAssertFalse(frame.contains(outside))
+        let rect = harness.host.convert(CGRect(x: center.x, y: center.y, width: 3, height: 3), from: nil)
+        XCTAssertTrue(harness.host.bounds.contains(rect))
+        func rowBrightness() -> CGFloat? {
+            harness.host.displayIfNeeded()
+            guard let bitmap = harness.host.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
+            harness.host.cacheDisplay(in: rect, to: bitmap)
+            return bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?
+                .usingColorSpace(.deviceRGB)?.brightnessComponent
+        }
+        harness.hover(outside, entering: false)
+        let initial = try XCTUnwrap(rowBrightness())
+        harness.hover(center, entering: true)
+        XCTAssertTrue(widgetsWait { rowBrightness().map { $0 < initial - 0.02 } == true },
+                      "A pointer must darken the light row background (before \(initial), after \(String(describing: rowBrightness())))")
+        harness.hover(outside, entering: false)
+        XCTAssertTrue(widgetsWait { rowBrightness().map { abs($0 - initial) < 0.005 } == true },
+                      "The row must return to its original brightness after the pointer leaves")
+        XCTAssertTrue(launched.isEmpty)
+    }
+
     func testChooserSearchesFiltersAndLaunches() {
         let model = model(apps: 40) // 41 with Finder
         let state = AppsChooserState()
@@ -529,10 +582,8 @@ import SwiftUI
         harness.enter("")
         harness.spin(0.3)
 
-        // Icons: hover, click to launch, and their context menu.
+        // Icon clicks and shortcut menus launch and pin the selected app.
         guard let icon = harness.center("Sample 01") else { return XCTFail("icon missing: \(harness.labels())") }
-        harness.hover(icon, entering: true)
-        harness.hover(icon, entering: false)
         harness.press("Sample 01")
         XCTAssertEqual(launched.last?.lastPathComponent, "Sample 01.app")
         XCTAssertEqual(harness.menuTitles(at: icon), ["Open", "Keep in Dock", "Show in Finder"])
@@ -1036,19 +1087,12 @@ import SwiftUI
         let stack = AppsStackPopover.shared
         var presentations = 0
         stack.present = { _ in presentations += 1 }
-        func waitForScan() async {
-            let finished = expectation(description: "Application discovery has published the reconciled catalog")
-            let observation = kit.$scanningApps.first(where: { !$0 }).sink { _ in finished.fulfill() }
-            await fulfillment(of: [finished], timeout: 30)
-            observation.cancel()
-            XCTAssertFalse(kit.scanningApps)
-        }
 
         XCTAssertTrue(kit.appIndex.records.isEmpty)
         stack.show(model: model, anchor: bottomTile, visible: visible)
         let panel = try XCTUnwrap(stack.panel)
         let host = try XCTUnwrap(panel.contentView)
-        await waitForScan()
+        await waitForScan(in: kit)
         XCTAssertTrue(stack.panel === panel)
         XCTAssertTrue(panel.contentView === host)
         XCTAssertEqual(presentations, 1)
@@ -1064,8 +1108,11 @@ import SwiftUI
         let root = URL(fileURLWithPath: try XCTUnwrap(kit.applicationRoots.first))
         let newApp = root.appendingPathComponent("Aardvark.app")
         try FileManager.default.createDirectory(at: newApp.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        sendClickToAnotherWindow()
+        XCTAssertTrue(stack.panel === panel, "An unpresented fixture should not observe other windows' clicks")
         kit.scanApplications(force: true)
-        await waitForScan()
+        await waitForScan(in: kit)
+        XCTAssertNotNil(kit.appIndex.record(atPath: newApp.path), "The second scan must discover the new bundle")
         XCTAssertEqual(stack.apps.first, DockApp(url: newApp))
         let movedIndex = try XCTUnwrap(stack.navigator.selection)
         XCTAssertGreaterThan(movedIndex, originalIndex)
@@ -1143,6 +1190,43 @@ import SwiftUI
         }
     }
 
+    func testGridUsesOnlyFullColumnsAtNarrowWidthsAndNavigatesToTheRowBelow() async throws {
+        let count = 55
+        let model = model(apps: count, scan: false)
+        let kit = model.toolkit
+        kit.scanApplications(force: true)
+        await waitForScan(in: kit)
+        let names = kit.appIndex.records.map(\.name).filter { $0.hasPrefix("Sample ") }
+        XCTAssertEqual(names, (0..<count).map { String(format: "Sample %02d", $0) })
+        model.applicationsStackStyle = .grid
+        let stack = AppsStackPopover.shared
+        for (width, expectedColumns) in [(640.0, 6), (735.0, 7)] {
+            let display = CGRect(x: 0, y: 0, width: width, height: 500)
+            stack.show(model: model, anchor: CGRect(x: 250, y: 12, width: 64, height: 64), visible: display)
+            let panel = try XCTUnwrap(stack.panel as? AppsStackPopover.Panel)
+            let host = try XCTUnwrap(panel.contentView)
+            panel.setFrameOrigin(CGPoint(x: -20000, y: -20000))
+            let harness = DockHarness(view: host, size: panel.frame.size, window: panel)
+            defer { stack.close(); harness.close() }
+
+            XCTAssertEqual(stack.navigator.columns, expectedColumns)
+            let names = stack.navigator.names
+            let first = try XCTUnwrap(harness.frame(names[0]))
+            let last = try XCTUnwrap(harness.frame(names[expectedColumns - 1]))
+            let below = try XCTUnwrap(harness.frame(names[expectedColumns]))
+            XCTAssertGreaterThanOrEqual(first.minX, 0)
+            XCTAssertLessThanOrEqual(last.maxX, panel.frame.width)
+            XCTAssertEqual(below.midX, first.midX, accuracy: 1)
+            XCTAssertLessThan(below.midY, first.midY)
+            panel.keyDown(with: key(125))
+            panel.keyDown(with: key(125))
+            XCTAssertEqual(stack.navigator.selection, expectedColumns)
+            let target = stack.apps[expectedColumns]
+            panel.keyDown(with: key(36))
+            XCTAssertEqual(launched.last, target.url)
+        }
+    }
+
     func testShortDisplayFanKeepsTheFinderButtonAndKeyboardTargetsInsideThePanel() throws {
         let model = model(apps: 20)
         model.applicationsStackStyle = .fan
@@ -1204,6 +1288,10 @@ import SwiftUI
     func testStackClosesOnEscapeClickOutsideAndResign() {
         let model = model(apps: 2)
         let stack = AppsStackPopover.shared
+        stack.present = { panel in
+            panel.setFrameOrigin(CGPoint(x: -20000, y: -20000))
+            panel.orderFrontRegardless()
+        }
         stack.close() // no-op when closed
         stack.dismiss()
         stack.show(model: model, anchor: bottomTile, visible: visible)
@@ -1221,20 +1309,57 @@ import SwiftUI
         XCTAssertNotNil(stack.panel)
 
         // A click in another of DockGrove's windows dismisses it through the local monitor.
-        let other = DockHarness(Color.clear, size: CGSize(width: 50, height: 50))
-        defer { other.close() }
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { // through NSApp so local monitors see it
-            NSApp.sendEvent(NSEvent.mouseEvent(with: type, location: CGPoint(x: 10, y: 10), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                               windowNumber: other.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
-        }
+        sendClickToAnotherWindow()
         XCTAssertNil(stack.panel, "clicking outside closes the stack")
         let deadline = Date().addingTimeInterval(5)
         while first?.contentView != nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         XCTAssertNil(first?.contentView)
     }
 
+    private func sendClickToAnotherWindow() {
+        let other = DockHarness(Color.clear, size: CGSize(width: 50, height: 50))
+        defer { other.close() }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { // through NSApp so local monitors see it
+            NSApp.sendEvent(NSEvent.mouseEvent(with: type, location: CGPoint(x: 10, y: 10), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: other.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        }
+    }
+
     private func typed(_ text: String, code: UInt16, at timestamp: TimeInterval = 0) -> NSEvent {
         NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: timestamp, windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+    }
+
+    func testKeyboardSelectionReachesAccessibilityInEachStackStyle() throws {
+        let model = model(apps: 3)
+        let stack = AppsStackPopover.shared
+        for style in [StackViewStyle.fan, .grid, .list] {
+            model.applicationsStackStyle = style
+            stack.show(model: model, anchor: bottomTile, visible: visible)
+            let panel = try XCTUnwrap(stack.panel as? AppsStackPopover.Panel)
+            let host = try XCTUnwrap(panel.contentView)
+            panel.setFrameOrigin(CGPoint(x: -20000, y: -20000))
+            let harness = DockHarness(view: host, size: panel.frame.size, window: panel)
+            defer { stack.close(); harness.close() }
+            func selected(_ index: Int) throws -> Bool {
+                let node = try XCTUnwrap(harness.node(stack.navigator.names[index]))
+                let value = node.responds(to: NSSelectorFromString("isAccessibilitySelected"))
+                    ? node.value(forKey: "accessibilitySelected") as? NSNumber : nil
+                return try XCTUnwrap(value).boolValue
+            }
+
+            XCTAssertFalse(try selected(0))
+            panel.keyDown(with: key(124))
+            harness.spin()
+            XCTAssertTrue(try selected(0), style.title)
+            XCTAssertFalse(try selected(1))
+            panel.keyDown(with: key(124))
+            harness.spin()
+            XCTAssertFalse(try selected(0))
+            XCTAssertTrue(try selected(1), style.title)
+            let target = stack.apps[1]
+            panel.keyDown(with: key(36))
+            XCTAssertEqual(launched.last, target.url)
+        }
     }
 
     func testStackSelectsTypedNameAndStartsFreshAfterNavigationOrPause() {

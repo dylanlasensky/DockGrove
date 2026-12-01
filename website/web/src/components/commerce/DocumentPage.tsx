@@ -12,7 +12,7 @@ export default function DocumentPage({ children }: { children: ReactNode }) {
     <>
       <SkipLink />
       {API_ENABLED && <PreviewBanner />}
-      <main className={document} id="main">
+      <main className={document} id="main" tabIndex={-1}>
         <Brand />
         {children}
         <p className={p}>

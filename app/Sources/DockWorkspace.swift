@@ -29,14 +29,14 @@ enum DockGeometry {
     let settings: NSWindow
     var visibility = DockVisibility()
     var subscriptions = Set<AnyCancellable>()
-    init(id: String, defaults: UserDefaults, index: Int) {
+    init(id: String, defaults: UserDefaults, index: Int, launchActivity: DockAppLaunchActivity? = nil) {
         self.id = id
         if defaults.object(forKey:"dockName") == nil {
             defaults.set("Dock \(index+2)",forKey:"dockName"); defaults.set(index == 0 ? "Top" : "Floating",forKey:"edge")
             defaults.set(["spotify","pet"],forKey:"widgets"); defaults.set([],forKey:"apps"); defaults.set(false,forKey:"showRunning"); defaults.set(false,forKey:"showUsageCard")
             defaults.set(0.35 + Double(index)*0.2,forKey:"elevation")
         }
-        model = DockModel(defaults:defaults); model.isAdditionalDock = true
+        model = DockModel(defaults: defaults, launchActivity: launchActivity); model.isAdditionalDock = true
         panel = DockPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         panel.isFloatingPanel = true; panel.level = .floating; panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false; panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenNone,.stationary,.ignoresCycle]
@@ -52,7 +52,9 @@ enum DockGeometry {
     let defaults: UserDefaults
     let prefix: String
     var configure: ((ExtraDock)->Void)?
-    init(defaults:UserDefaults, testing:Bool) {
+    private let launchActivity: DockAppLaunchActivity
+    init(defaults: UserDefaults, testing: Bool, launchActivity: DockAppLaunchActivity? = nil) {
+        self.launchActivity = launchActivity ?? DockAppLaunchActivity()
         self.defaults = defaults; prefix = testing ? "DockGroveUITests.dock." : (LicenseConfiguration.commercial ? "com.wavedock.extra." : "com.wavedock.development.extra.")
     }
     func restore() {
@@ -61,7 +63,7 @@ enum DockGeometry {
         for id in ids.prefix(3) where UUID(uuidString:id) != nil && seen.insert(id).inserted { append(id) }
     }
     func add() { guard docks.count < 3 else { return }; append(UUID().uuidString); persist() }
-    private func append(_ id:String) { let dock = ExtraDock(id:id,defaults:UserDefaults(suiteName:prefix+id)!,index:docks.count); configure?(dock); docks.append(dock) }
+    private func append(_ id:String) { let dock = ExtraDock(id:id,defaults:UserDefaults(suiteName:prefix+id)!,index: docks.count, launchActivity: launchActivity); configure?(dock); docks.append(dock) }
     func remove(_ id:String) {
         guard let dock = docks.first(where:{$0.id == id}) else { return }
         dock.panel.orderOut(nil); dock.settings.orderOut(nil); dock.model.companionWindow?.close(); dock.model.toolkit.windows.overviewWindow?.close(); dock.model.toolkit.voiceMemo.stop()
@@ -99,7 +101,43 @@ struct DockWorkspaceRow: View {
 }
 extension DockModel {
     var edgeSelection: Binding<String> {
-        Binding(get: { self.effectiveEdge }, set: { if !self.replacingDock { self.toolkit.edge = $0 } })
+        Binding(get: { self.effectiveEdge }, set: { edge in
+            guard !self.replacingDock, self.toolkit.edge != edge else { return }
+            self.toolkit.edge = edge
+        })
+    }
+}
+
+/// Only a control action writes the preference. Reflecting replacement mode just selects a segment.
+struct DockEdgeSegments: NSViewRepresentable {
+    static let edges = ["Bottom", "Top", "Floating"]
+    @Binding var selection: String
+    @Environment(\.isEnabled) private var isEnabled
+
+    final class Coordinator: NSObject {
+        var selection: Binding<String>
+        init(_ selection: Binding<String>) { self.selection = selection }
+
+        @objc func choose(_ control: NSSegmentedControl) {
+            guard control.isEnabled, DockEdgeSegments.edges.indices.contains(control.selectedSegment) else { return }
+            selection.wrappedValue = DockEdgeSegments.edges[control.selectedSegment]
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator($selection) }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(labels: Self.edges, trackingMode: .selectOne,
+                                         target: context.coordinator, action: #selector(Coordinator.choose(_:)))
+        control.segmentDistribution = .fillEqually
+        control.setAccessibilityLabel("Edge")
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.selection = $selection
+        control.isEnabled = isEnabled
+        control.selectedSegment = Self.edges.firstIndex(of: selection) ?? -1
     }
 }
 

@@ -6,6 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import {after,before,test} from 'node:test';
 import {fileURLToPath} from 'node:url';
+import {createRequire} from 'node:module';
 import {webkit} from 'playwright';
 
 const out=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..','out');
@@ -99,6 +100,39 @@ async function scrollThrough(){
 }
 
 let browser,origin;
+
+test('every public page has a working keyboard bypass and passes automated accessibility checks', async () => {
+  const audit = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
+  const pages = ['/', '/support', '/accessibility', '/privacy', '/terms', '/purchase', '/recover', '/not-a-real-page'];
+  for (const [colorScheme, width] of [['light', 390], ['dark', 1280]]) {
+    const context = await browser.newContext({viewport: {width, height: 844}, colorScheme, reducedMotion: 'reduce'});
+    try {
+      const page = await context.newPage();
+      for (const route of pages) {
+        await page.goto(origin + route);
+        await page.keyboard.press(process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
+        assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Skip to content', route);
+        const linkVisible = await page.getByRole('link', {name: 'Skip to content', exact: true}).evaluate(link => {
+          const box = link.getBoundingClientRect();
+          return link.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        });
+        assert.ok(linkVisible, route + ' should show the focused skip link');
+        await page.keyboard.press('Enter');
+        assert.ok(await page.locator('main').evaluate(el => el === document.activeElement), route + ' should move focus into the document');
+        await page.addScriptTag({path: audit});
+        const violations = await page.evaluate(async () => {
+          const result = await window.axe.run(document, {
+            runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']},
+          });
+          return result.violations.map(rule => ({rule: rule.id, selectors: rule.nodes.map(node => node.target)}));
+        });
+        assert.deepEqual(violations, [], colorScheme + ' ' + route);
+      }
+    } finally {
+      await context.close();
+    }
+  }
+});
 
 test('browser toolbar color follows each page and the current appearance', async () => {
   const context = await browser.newContext({viewport: {width: 390, height: 844}});
@@ -481,6 +515,35 @@ test('launcher search can pin and replace apps without duplicate pins', async ()
     await demo.getByRole('button', {name:'+ Add', exact:true}).click();
     assert.equal(await demo.getByRole('button', {name:'Maps, already pinned'}).count(), 1);
     assert.equal(await demo.getByRole('button', {name:'Pin Safari',exact:true}).count(), 1);
+  });
+});
+
+test('larger text keeps the launcher search and pin choices readable', async () => {
+  await withHome({width: 320, height: 640}, async page => {
+    const launcher = page.getByRole('group', {name: 'App launcher preview with sample apps'});
+    const search = launcher.getByRole('searchbox');
+    const name = launcher.getByText('Visual Studio Code', {exact: true});
+    const options = launcher.getByRole('group', {name: 'Launcher modes'}).getByRole('button');
+    const status = launcher.getByRole('status');
+    const fontSizes = () => Promise.all([search, name, options.first(), status].map(
+      locator => locator.evaluate(el => parseFloat(getComputedStyle(el).fontSize))));
+    const standard = await fontSizes();
+    await page.addStyleTag({content: 'html { font-size: 200% !important; }'});
+    assert.deepEqual(await fontSizes(), standard.map(size => size * 2));
+    assert.equal(await name.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+    assert.equal(await options.evaluateAll(buttons => buttons.every(button => {
+      const rect = button.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && rect.height >= 44;
+    })), true);
+    await search.fill('VS Code');
+    await search.press('Enter');
+    assert.match(await status.innerText(), /Visual Studio Code added/);
+    await launcher.getByRole('button', {name: 'Replace Visual Studio Code', exact: true}).focus();
+    await page.keyboard.press('Enter');
+    await search.fill('Discord');
+    await search.press('Enter');
+    assert.match(await status.innerText(), /Discord replaced Visual Studio Code/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   });
 });
 

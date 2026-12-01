@@ -156,6 +156,10 @@ import AppKit
     }
 
     func element(_ label: String) -> NSObject? {
+        Self.element(label, in: host)
+    }
+
+    static func element(_ label: String, in root: NSView) -> NSObject? {
         var match: NSObject?
         func walk(_ value: Any, _ depth: Int) {
             guard match == nil, depth < 40, let node = value as? NSObject else { return }
@@ -164,7 +168,7 @@ import AppKit
             }) { match = node; return }
             for child in (DockHarness.get(node, "accessibilityChildren") as? [Any]) ?? [] { walk(child, depth + 1) }
         }
-        walk(host, 0)
+        walk(root, 0)
         return match
     }
     func press(_ label: String, file: StaticString = #filePath, line: UInt = #line) {

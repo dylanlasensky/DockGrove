@@ -81,7 +81,11 @@ enum StackPopoverLayout {
     static let fanWidth: CGFloat = 340, fanRow: CGFloat = 56
     static let footer: CGFloat = 44
 
-    static func gridColumns(count: Int) -> Int { min(gridMaxColumns, max(3, Int(Double(max(count, 1)).squareRoot().rounded(.up)))) }
+    static func gridColumns(count: Int, fitting width: CGFloat = .infinity) -> Int {
+        let ideal = min(gridMaxColumns, max(3, Int(Double(max(count, 1)).squareRoot().rounded(.up))))
+        let available = (width - 2 * gridPadding) / gridCell.width
+        return Int(max(1, min(CGFloat(ideal), available)))
+    }
 
     static func visibleFanCount(in panelHeight: CGFloat) -> Int {
         // Leave one full row for Open in Finder above the applications.
@@ -90,14 +94,14 @@ enum StackPopoverLayout {
     }
 
     /// The popover's content size (without the arrow) for a resolved style and item count.
-    static func contentSize(style: StackViewStyle, count: Int) -> CGSize {
+    static func contentSize(style: StackViewStyle, count: Int, fitting width: CGFloat = .infinity) -> CGSize {
         switch style {
         case .list:
             return CGSize(width: listWidth, height: CGFloat(min(max(count, 1), listMaxRows)) * listRow + 12 + footer)
         case .fan:
             return CGSize(width: fanWidth, height: CGFloat(min(count, fanLimit) + 1) * fanRow + 8)
         case .grid, .automatic:
-            let columns = gridColumns(count: count)
+            let columns = gridColumns(count: count, fitting: width)
             let rows = min(gridMaxRows, max(1, (count + columns - 1) / columns))
             return CGSize(width: CGFloat(columns) * gridCell.width + gridPadding * 2, height: CGFloat(rows) * gridCell.height + gridPadding * 2 + footer)
         }
@@ -275,6 +279,8 @@ struct StackCalloutShape: Shape {
             self?.updateContents(index, model: model, panel: panel, visible: visible)
         }
         panel.showAppChoices(duration: 0.14, present: present)
+        // Only a presented stack can lose focus or be dismissed by clicking elsewhere.
+        guard panel.isVisible else { return }
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         monitors.append(NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
             if let self, event.window !== self.panel { self.dismiss() }
@@ -292,9 +298,10 @@ struct StackCalloutShape: Shape {
         let items = Self.contents(of: index, sort: model.stackSort)
         let newApps = items.map(\.app)
         let edge = model.effectiveEdge
-        let probe = StackPopoverLayout.place(content: StackPopoverLayout.contentSize(style: .grid, count: items.count), anchor: anchor, visible: visible, edge: edge)
+        let availableWidth = visible.width - 2 * StackPopoverLayout.margin
+        let probe = StackPopoverLayout.place(content: StackPopoverLayout.contentSize(style: .grid, count: items.count, fitting: availableWidth), anchor: anchor, visible: visible, edge: edge)
         let newStyle = items.isEmpty ? .list : model.applicationsStackStyle.resolved(itemCount: items.count, opensUpward: probe.opensUpward)
-        let layout = StackPopoverLayout.place(content: StackPopoverLayout.contentSize(style: newStyle, count: items.count), anchor: anchor, visible: visible, edge: edge)
+        let layout = StackPopoverLayout.place(content: StackPopoverLayout.contentSize(style: newStyle, count: items.count, fitting: availableWidth), anchor: anchor, visible: visible, edge: edge)
         let visibleCount = newStyle == .fan ? StackPopoverLayout.visibleFanCount(in: layout.frame.height) : items.count
         let displayed = items.prefix(visibleCount)
         let names = displayed.map(\.name)
@@ -305,7 +312,7 @@ struct StackCalloutShape: Shape {
         let selected = navigator.selection.flatMap { apps.indices.contains($0) ? apps[$0] : nil }
         let columns: Int
         switch newStyle {
-        case .grid, .automatic: columns = StackPopoverLayout.gridColumns(count: items.count)
+        case .grid, .automatic: columns = StackPopoverLayout.gridColumns(count: items.count, fitting: layout.frame.width)
         case .list: columns = 1
         case .fan: columns = -1
         }
@@ -419,7 +426,8 @@ struct AppsStackView: View {
     }
 
     private var grid: some View {
-        let columns = Array(repeating: GridItem(.fixed(StackPopoverLayout.gridCell.width), spacing: 0), count: StackPopoverLayout.gridColumns(count: items.count))
+        let columns = Array(repeating: GridItem(.fixed(StackPopoverLayout.gridCell.width), spacing: 0),
+                            count: StackPopoverLayout.gridColumns(count: items.count, fitting: placement.frame.width))
         return ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 LazyVGrid(columns: columns, spacing: 0) {
@@ -537,6 +545,7 @@ private struct StackItemButton: View {
         Button(action: action) { label.contentShape(Rectangle()) }
             .buttonStyle(.plain)
             .accessibilityLabel(name)
+            .accessibilityAddTraits(selected ? .isSelected : [])
             .help(name)
             .onHover { hovered = $0 }
             .contextMenu {
