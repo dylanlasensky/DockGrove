@@ -813,6 +813,14 @@ private func usageResponse() throws -> UsageResponse {
         let start = Date()
         let kit = Toolkit(store: defaults(), purchasesEnabled: true, uptime: { elapsed }, focusClock: { start.addingTimeInterval(elapsed) })
         let timer = try XCTUnwrap(kit.tick)
+        XCTAssertNil(kit.github.timer)
+        XCTAssertNil(kit.openaiUsage.timer)
+        XCTAssertNil(kit.anthropicUsage.timer)
+        XCTAssertNil(kit.cursorUsage.timer)
+        var drinkReminders = 0
+        kit.utilities.chime = { drinkReminders += 1 }
+        kit.utilities.waterReminder = true
+        kit.utilities.nextDrink = .distantPast
         var events = 0, careUpdates = 0
         let observation = kit.pet.$state.dropFirst().sink { _ in careUpdates += 1 }
         defer { observation.cancel(); timer.invalidate() }
@@ -823,6 +831,8 @@ private func usageResponse() throws -> UsageResponse {
             await settle(0.002)
         }
         XCTAssertEqual(careUpdates, 4, "Companion care still advances every 15 seconds")
+        XCTAssertEqual(drinkReminders, 1)
+        XCTAssertTrue(kit.utilities.waterDue)
         XCTAssertEqual(timer.timeInterval, 15)
         XCTAssertEqual(events, 4)
         XCTAssertGreaterThanOrEqual(timer.tolerance, 1)
