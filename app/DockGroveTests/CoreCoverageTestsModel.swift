@@ -113,7 +113,7 @@ private func usageResponse() throws -> UsageResponse {
         let model = DockModel(defaults: store ?? defaults(), purchasesEnabled: purchases)
         model.fetchUsage = { _ in throw ModelTestError() }
         model.openApplication = { _, _ in XCTFail("Unexpected app launch") }
-        model.chooseExportURL = { nil }
+        model.chooseExportURL = { _ in nil }
         model.chooseImportURL = { nil }
         return model
     }
@@ -378,11 +378,11 @@ private func usageResponse() throws -> UsageResponse {
         // Export: success, then a destination that cannot be written.
         let export = directory.appendingPathComponent("layouts.json")
         model.exportProfiles() // Cancelled chooser.
-        model.chooseExportURL = { export }
+        model.chooseExportURL = { _ in export }
         model.exportProfiles()
         XCTAssertTrue(FileManager.default.fileExists(atPath: export.path))
         XCTAssertEqual(model.layoutTransferMessage, "Exported to layouts.json.")
-        model.chooseExportURL = { self.directory.appendingPathComponent("missing/layouts.json") }
+        model.chooseExportURL = { _ in self.directory.appendingPathComponent("missing/layouts.json") }
         model.exportProfiles()
         XCTAssertEqual(model.layoutTransferMessage, "Could not export layouts. Choose a writable folder and try again.")
 
@@ -405,7 +405,7 @@ private func usageResponse() throws -> UsageResponse {
     func testLayoutBackupsRoundTripLargeAndNumerousLayouts() throws {
         let dock = model(purchases: false)
         let backup = directory.appendingPathComponent("many-layouts.json")
-        dock.chooseExportURL = { backup }
+        dock.chooseExportURL = { _ in backup }
         dock.chooseImportURL = { backup }
         let apps = (0..<120).map { "/Applications/Creative Tools/Studio Collection/Developer and Design Utilities/Project Utility \($0).app" }
         let layouts = (1...101).map { DockProfile(name: "Layout \($0)", apps: apps, widgets: ["focus"], accent: "#EC4A63", size: 48) }
@@ -426,7 +426,7 @@ private func usageResponse() throws -> UsageResponse {
     func testRejectedLayoutTransfersPreserveCurrentLayoutsAndExistingBackup() throws {
         let dock = model(purchases: false)
         let url = directory.appendingPathComponent("layouts.json")
-        dock.chooseExportURL = { url }
+        dock.chooseExportURL = { _ in url }
         dock.chooseImportURL = { url }
         let original = DockProfile(name: "Original", apps: [], widgets: ["focus"], accent: "Mint", size: 48)
         let oversized = DockProfile(name: "Large", apps: [String(repeating: "x", count: DockProfile.maximumBackupBytes)], widgets: [], accent: "Blue", size: 48)
@@ -452,6 +452,13 @@ private func usageResponse() throws -> UsageResponse {
         dock.importProfiles()
         XCTAssertEqual(dock.layoutTransferMessage, "Could not read this backup. Choose an accessible DockGrove layout file.")
         XCTAssertEqual(dock.toolkit.profiles.map(\.id), [original.id])
+
+        let travel = DockProfile(name: "Travel", apps: [], widgets: ["calendar"], accent: "White", size: 48)
+        dock.toolkit.profiles = tooMany + [travel]
+        dock.exportProfiles(matching: "travel")
+        let selected = try JSONDecoder().decode([DockProfile].self, from: Data(contentsOf: url))
+        XCTAssertEqual(selected.map(\.id), [travel.id])
+        XCTAssertEqual(dock.toolkit.profiles.count, tooMany.count + 1)
     }
 
     func testCustomAccentSurvivesNamedSwatchesAndRestart() {
@@ -1621,7 +1628,7 @@ private func usageResponse() throws -> UsageResponse {
         func cancelNextModal() {
             RunLoop.main.perform(inModes: [.modalPanel]) { NSApp.abortModal() }
         }
-        cancelNextModal(); XCTAssertNil(DockModel.runSavePanel())
+        cancelNextModal(); XCTAssertNil(DockModel.runSavePanel(suggestedName: "DockGrove-layouts.json"))
         cancelNextModal(); XCTAssertNil(DockModel.runOpenPanel())
         cancelNextModal(); XCTAssertEqual(Toolkit.runFilePanel(), [])
     }

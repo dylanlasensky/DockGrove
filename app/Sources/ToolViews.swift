@@ -14,7 +14,7 @@ extension ToolKind {
 /// Views send these through `\.widgetEffects` so tests can observe them without touching the Mac.
 enum WidgetEffect {
     case open(URL), reveal([URL]), copy(String), characterPalette
-    case launch(DockModel, DockApp), searchApps(DockModel, String), exportProfiles(DockModel), importProfiles(DockModel)
+    case launch(DockModel, DockApp), searchApps(DockModel, String), exportProfiles(DockModel, matching: String? = nil), importProfiles(DockModel)
     case setLogin(Utilities, Bool), browse(Utilities, URL), chooseFolder(Utilities), screenshot(Utilities), pickColor(Utilities), loadReminders(Utilities), completeReminder(Utilities, EKReminder)
     case addFiles(Toolkit), fetchWeather(Toolkit), refreshGitHub(GitHubWidget), music(MusicPlayer, MusicCommand)
     @MainActor static func perform(_ effect: WidgetEffect) -> Bool {
@@ -25,7 +25,7 @@ enum WidgetEffect {
         case .characterPalette: NSApp.orderFrontCharacterPalette(nil)
         case .launch(let model, let app): model.open(app)
         case .searchApps(let model, let query): model.showAppLauncher(query: query)
-        case .exportProfiles(let model): model.exportProfiles()
+        case .exportProfiles(let model, let query): model.exportProfiles(matching: query)
         case .importProfiles(let model): model.importProfiles()
         case .setLogin(let utility, let enabled): utility.setLogin(enabled)
         case .browse(let utility, let folder): utility.loadFolder(folder)
@@ -550,6 +550,11 @@ struct StudioSavedLayouts: View {
                 .padding(8).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
                 if rows.isEmpty && !kit.profiles.isEmpty {
                     Text("No matching layouts").foregroundStyle(.secondary)
+                }
+                if !rows.isEmpty && rows.count < kit.profiles.count {
+                    Button(rows.count == 1 ? "Export 1 matching layout…" : "Export \(rows.count) matching layouts…") {
+                        effects(.exportProfiles(model, matching: query))
+                    }.buttonStyle(.link)
                 }
                 LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(rows) { row in

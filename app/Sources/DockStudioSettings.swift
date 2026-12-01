@@ -328,7 +328,7 @@ struct StudioSettingsTask: Identifiable {
     static let all = [
         Self(title: "Size & position", section: .appearance, keywords: "resize dock height width length fit icon size edge floating alignment position", appearance: .position),
         Self(title: "Theme & color", section: .appearance, keywords: "light dark mode appearance automatic accent colours colors glass graphite pearl palette"),
-        Self(title: "Manage docks", section: .behavior, keywords: "create add new another extra additional multiple second third fourth independent hide show remove rename", command: .manageDocks),
+        Self(title: "Manage docks", section: .behavior, keywords: "create add new another extra additional multiple second third fourth independent hide show remove rename restore recover removed deleted", command: .manageDocks),
         Self(title: "Choose apps", section: .library, keywords: "add pin unpin remove installed applications bulk favorites favourites manage", library: .apps),
         Self(title: "Arrange Dock items", section: .library, keywords: "reorder move rearrange drag remove tile order undo redo layout", arrange: true),
         Self(title: "Rename companion", section: .library, keywords: "edit name nickname animal playroom " + ToolKind.pet.libraryDetails.aliases, command: .renameCompanion),
@@ -351,9 +351,9 @@ struct StudioSettingsTask: Identifiable {
         let arranging = terms.contains { ["move", "reorder", "rearrange", "arrange", "sort", "order", "drag"].contains($0) }
         let windows = terms.contains { ["window", "windows"].contains($0) }
         let overview = terms.contains { ["open", "show", "overview", "switch", "restore", "minimized", "minimised", "find"].contains($0) }
-        let extraDock = terms.contains { ["new", "another", "extra", "additional", "second", "third", "fourth"].contains($0) }
-        let dockAction = terms.count == 1 && terms.contains { ["manage", "add", "create", "rename", "remove"].contains($0) }
-        let multipleDocks = words.contains("docks") || (words.contains("dock") && (extraDock || dockAction))
+        let dockQualifier = terms.contains { ["new", "another", "extra", "additional", "second", "third", "fourth", "removed", "deleted"].contains($0) }
+        let dockAction = terms.count == 1 && terms.contains { ["manage", "add", "create", "rename", "remove", "recover"].contains($0) }
+        let multipleDocks = words.contains("docks") || (words.contains("dock") && (dockQualifier || dockAction))
         return all.filter { task in
             guard (primary || !task.primaryOnly) && (activated || task.section == .purchases) else { return false }
             if task.command == .renameCompanion && (!companionAccess || (!terms.isEmpty && !naming)) { return false }

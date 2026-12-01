@@ -307,6 +307,50 @@ final class WidgetsUntitledReminder: EKReminder {
         XCTAssertEqual(model.accent, untouchedAccent, "A layout removed before Return cannot be applied")
     }
 
+    func testExportingMatchingLayoutsKeepsOtherLayoutsOutOfTheBackup() throws {
+        let model = DockModel(defaults: defaults)
+        widgetsIsolate(model)
+        let first = DockProfile(name: "Study", apps: ["/Volumes/Lab/Notes.app"], widgets: ["note"], accent: "Blue", size: 48)
+        let second = DockProfile(name: "study", apps: [], widgets: ["focus"], accent: "Mint", size: 48)
+        let other = DockProfile(name: "Personal", apps: ["/Volumes/Personal/Diary.app"], widgets: [], accent: "White", size: 48)
+        model.toolkit.profiles = [first, other, second]
+        let backup = folder.appendingPathComponent("selected.json")
+        var suggestedNames: [String] = []
+        model.chooseExportURL = { suggestedNames.append($0); return backup }
+        let exportOnly = WidgetEffects { effect in
+            guard case let .exportProfiles(target, query) = effect else {
+                XCTFail("The backup control requested an unexpected system action")
+                return false
+            }
+            XCTAssertTrue(target === model)
+            target.exportProfiles(matching: query)
+            return true
+        }
+        let view = WidgetHost(StudioSavedLayouts(model: model, kit: model.toolkit)
+            .environment(\.widgetEffects, exportOnly), width: 450, height: 740)
+        defer { view.close() }
+        XCTAssertFalse(view.has("Export 2 matching layouts…"))
+        view.type("study", field: 1)
+        view.press("Export 2 matching layouts…")
+        func saved() throws -> [DockProfile] { try JSONDecoder().decode([DockProfile].self, from: Data(contentsOf: backup)) }
+        XCTAssertEqual(try saved().map(\.id), [first.id, second.id])
+        XCTAssertEqual(model.layoutTransferMessage, "Exported 2 matching layouts to selected.json.")
+        XCTAssertEqual(try saved().first?.apps, first.apps)
+        view.type("mint", field: 1)
+        view.press("Export 1 matching layout…")
+        XCTAssertEqual(try saved().map(\.id), [second.id])
+        XCTAssertEqual(model.layoutTransferMessage, "Exported 1 matching layout to selected.json.")
+        view.press("Export layouts…")
+        XCTAssertEqual(try saved().map(\.id), [first.id, other.id, second.id])
+        view.type("missing", field: 1)
+        XCTAssertTrue(view.has("No matching layouts"))
+        XCTAssertFalse(view.has("Export 1 matching layout…"))
+        model.exportProfiles(matching: "missing")
+        model.exportProfiles(matching: "  ")
+        XCTAssertEqual(suggestedNames, ["DockGrove-matching-layouts.json", "DockGrove-matching-layouts.json", "DockGrove-layouts.json"])
+        XCTAssertEqual(try saved().map(\.id), model.toolkit.profiles.map(\.id))
+    }
+
     func testSavedLayoutFiltersKeepDuplicateOrdinalsAndSaveUndoActionsReachable() {
         let model = DockModel(defaults: defaults)
         widgetsIsolate(model)

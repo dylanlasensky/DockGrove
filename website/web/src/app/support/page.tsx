@@ -152,11 +152,14 @@ export default function SupportPage() {
           <strong>Save layout</strong>. To find a layout you’ve saved, press ⌘F or click{" "}
           <strong>Filter saved layouts</strong> and type a name, theme or color. If one layout
           matches, press Return to apply it. If several match, choose <strong>Apply</strong>{" "}
-          beside the one you want.
+          beside the one you want. To back up just part of your collection, filter the list
+          and choose the export link showing the number of matching layouts.
+          <strong> Export layouts…</strong> saves the whole collection.
         </p>
         <h3 className={subheading}>Bring back an extra Dock</h3>
         <p>
-          Open <strong>Manage docks…</strong> in the main Dock’s Settings. If the Dock is hidden,
+          Open <strong>Manage docks…</strong> in the main Dock’s Settings, or press ⌘K in
+          Settings, type <strong>restore removed Dock</strong> and press Return. If the Dock is hidden,
           turn on <strong>Show</strong> beside its name. For Docks removed since updating to this version,
           choose <strong>Restore</strong> and the Dock’s name. Its pinned apps, widgets and notes return,
           even after restarting DockGrove.
