@@ -83,7 +83,18 @@ export default function NotchShowcase() {
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => () => clearTimeout(timer.current), []);
+  // Escape also cancels the hover delay. Listen before the shelf opens so its
+  // first visible frame and its pending timer are both dismissible.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) setManually(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      clearTimeout(timer.current);
+    };
+  }, [setManually]);
 
   // "Outside" stops at this section: the shelf starts open, and a click elsewhere on the page says
   // nothing about the preview. Click rather than pointerdown, because a swipe to scroll starts with one.
@@ -94,15 +105,8 @@ export default function NotchShowcase() {
       const target = event.target as Node;
       if (![shelf, housing, controls].some(inside => inside.current?.contains(target))) setManually(false);
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setManually(false);
-    };
     element.addEventListener("click", onClick);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      element.removeEventListener("click", onClick);
-      document.removeEventListener("keydown", onKeyDown);
-    };
+    return () => element.removeEventListener("click", onClick);
   }, [open, setManually]);
 
   const choose = (name: Tab | "Closed") => {

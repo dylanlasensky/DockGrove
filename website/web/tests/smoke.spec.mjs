@@ -365,8 +365,9 @@ async function openNotchSection(viewport,options={}){
  const button=name=>page.locator('#notch').getByRole('button',{name,exact:true});
  await button('Home').scrollIntoViewIfNeeded();
  await page.locator('#notch-desktop-preview').scrollIntoViewIfNeeded();
- const shelfOpen=()=>page.locator('#notch [class*="shelfHeader"]').count().then(Boolean);
- const until=async expected=>{for(let i=0;i<60&&await shelfOpen()!==expected;i++)await page.waitForTimeout(50);assert.equal(await shelfOpen(),expected,`shelf open is ${expected}`);};
+ const shelf=page.locator('#notch [class*="shelfHeader"]');
+ const shelfOpen=()=>shelf.count().then(Boolean);
+ const until=expected=>shelf.waitFor({state:expected?'attached':'detached',timeout:3000});
  const box=await page.locator('#notch [class*="cameraHousing"]').boundingBox();
  const point={x:box.x+box.width/2,y:box.y+box.height/2};
  const desktop=await page.locator('#notch-desktop-preview').boundingBox();
@@ -406,7 +407,7 @@ test('notch preview: hover opens and closes, a click keeps it open',async()=>{
  await mouse.move(point.x,point.y);
  await until(true);
  await page.keyboard.press('Escape');
- assert.equal(await shelfOpen(),false);
+ await until(false);
  await page.waitForTimeout(400);
  assert.equal(await shelfOpen(),false,'no reopen while the pointer rests on the notch');
  await mouse.move(away.x,away.y);
@@ -429,8 +430,44 @@ test('notch preview: hover opens and closes, a click keeps it open',async()=>{
  await mouse.click(point.x,point.y);
  await mouse.move(away.x,away.y);
  await page.keyboard.press('Escape');
- assert.equal(await shelfOpen(),false,'Esc closes');
+ await until(false);
  await context.close();
+});
+
+test('Escape cancels the notch hover delay and the first visible shelf', async () => {
+ const {context, page, button, shelfOpen, until, point, away} = await openNotchSection({width:1280, height:800});
+ try {
+  await button('Closed').click();
+  await until(false);
+  await page.mouse.move(point.x, point.y);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400); // The 180ms hover timer would have opened the shelf.
+  assert.equal(await shelfOpen(), false, 'Escape cancels the pending hover while the pointer stays put');
+
+  await page.mouse.move(away.x, away.y);
+  // Deliver Escape on the first DOM turn with an open shelf. Waiting for a locator
+  // here can let React install a late listener and mask a missed first keypress.
+  await page.evaluate(() => {
+   const desktop = document.getElementById('notch-desktop-preview');
+   const observer = new MutationObserver(() => {
+    if (!desktop.querySelector('[class*="shelfHeader"]')) return;
+    observer.disconnect();
+    document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}));
+    desktop.dataset.testEscapeDelivered = 'true';
+   });
+   observer.observe(desktop, {childList:true, subtree:true});
+  });
+  await page.mouse.move(point.x, point.y);
+  await page.waitForFunction(() => document.getElementById('notch-desktop-preview').dataset.testEscapeDelivered === 'true');
+  await until(false);
+  await page.waitForTimeout(400);
+  assert.equal(await shelfOpen(), false, 'closing on the first visible turn stays closed');
+  await page.mouse.move(away.x, away.y);
+  await page.mouse.move(point.x, point.y);
+  await until(true);
+ } finally {
+  await context.close();
+ }
 });
 
 test('notch preview: the buttons work by keyboard and touch, without hover',async()=>{
@@ -652,6 +689,8 @@ test('window preview accepts a keyboard choice while search keeps focus', async 
     assert.ok(await dialog.getByText('No matching windows.').isVisible());
     await field.press('Escape');
     assert.ok(await trigger.evaluate(button => button === document.activeElement));
+    assert.equal(await page.locator('#preview-notch-Home').getAttribute('aria-pressed'), 'true',
+      'the window picker owns its Escape; the separate notch preview should stay open');
   });
 });
 

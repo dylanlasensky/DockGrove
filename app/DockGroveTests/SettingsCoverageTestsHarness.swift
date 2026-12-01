@@ -35,7 +35,7 @@ import AppKit
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
             characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
     }
-    func submitSettingsSearch(_ phrase: String, expecting title: String) async throws {
+    func beginSettingsSearch() async throws -> NSTextView {
         window.makeKeyAndOrderFront(nil)
         // Match the live Settings presentation when a test host starts in the background.
         NSApp.activate(ignoringOtherApps: true)
@@ -46,8 +46,12 @@ import AppKit
         settle()
         let search = try XCTUnwrap(textFields().first { $0.placeholderString == "Search settings" })
         while search.currentEditor() == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        let editor = try XCTUnwrap(search.currentEditor() as? NSTextView,
-            "Search should accept \(phrase) after Command-K. Key window: \(window.isKeyWindow), responder: \(String(describing: window.firstResponder))")
+        return try XCTUnwrap(search.currentEditor() as? NSTextView,
+            "Search should accept typing after Command-K. Key window: \(window.isKeyWindow), responder: \(String(describing: window.firstResponder))")
+    }
+
+    func submitSettingsSearch(_ phrase: String, expecting title: String) async throws {
+        let editor = try await beginSettingsSearch()
         editor.insertText(phrase, replacementRange: editor.selectedRange())
         settle()
         XCTAssertNotNil(element(title))

@@ -126,7 +126,9 @@ export default function SupportPage() {
             In <strong>Appearance</strong>, choose <strong>Theme &amp; Color</strong>,{" "}
             <strong>Size &amp; Position</strong> or <strong>Widgets</strong> for the part you
             want to change. <strong>Saved layouts</strong> in the sidebar lets you keep and
-            switch between arrangements. If you’re unsure where a control lives, choose <strong>Find a setting</strong> and type a term like “dock width.”
+            switch between arrangements. Choose <strong>Find a setting</strong> or press ⌘K
+            and type “dock width,” “pin Safari,” or “add a second dock.” Use the up and down arrows
+            to choose a result and press Return to open it. Escape takes you back.
           </li>
           <li>
             In <strong>Behavior</strong>, choose a display, automatic hiding and window snapping.
