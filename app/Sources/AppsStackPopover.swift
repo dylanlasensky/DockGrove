@@ -342,16 +342,21 @@ struct StackCalloutShape: Shape {
         dismissedAt = Date()
     }
 
-    func close(restorePrevious: Bool = false) {
+    func close(ownedBy owner: DockModel) {
+        if model === owner { close(immediately: true) }
+    }
+
+    func close(restorePrevious: Bool = false, immediately: Bool = false) {
         guard let panel else { return }
         self.panel = nil
+        model = nil
         catalogObserver = nil
         if restorePrevious, let previousApplication, previousApplication.processIdentifier != ProcessInfo.processInfo.processIdentifier { previousApplication.activate() }
         previousApplication = nil
         monitors.forEach(NSEvent.removeMonitor); monitors = []
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         resignObserver = nil
-        panel.dismissAppChoices(duration: 0.1)
+        panel.dismissAppChoices(duration: 0.1, reduceMotion: immediately || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 
     func launch(_ app: DockApp) {

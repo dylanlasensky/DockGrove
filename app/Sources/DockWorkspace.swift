@@ -29,13 +29,14 @@ enum DockGeometry {
     let settings: NSWindow
     var visibility = DockVisibility()
     var subscriptions = Set<AnyCancellable>()
-    init(id: String, defaults: UserDefaults, index: Int, launchActivity: DockAppLaunchActivity? = nil) {
+    init(id: String, defaults: UserDefaults, index: Int, defaultName: String, newStore: Bool, launchActivity: DockAppLaunchActivity? = nil) {
         self.id = id
-        if defaults.object(forKey:"dockName") == nil {
-            defaults.set("Dock \(index+2)",forKey:"dockName"); defaults.set(index == 0 ? "Top" : "Floating",forKey:"edge")
+        if newStore {
+            defaults.set(index == 0 ? "Top" : "Floating",forKey:"edge")
             defaults.set(["spotify","pet"],forKey:"widgets"); defaults.set([],forKey:"apps"); defaults.set(false,forKey:"showRunning"); defaults.set(false,forKey:"showUsageCard")
             defaults.set(0.35 + Double(index)*0.2,forKey:"elevation")
         }
+        if defaults.string(forKey: "dockName") == nil { defaults.set(defaultName, forKey: "dockName") }
         model = DockModel(defaults: defaults, launchActivity: launchActivity); model.isAdditionalDock = true
         panel = DockPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         panel.isFloatingPanel = true; panel.level = .floating; panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false; panel.hidesOnDeactivate = false
@@ -48,7 +49,16 @@ enum DockGeometry {
     func showSettings() { settings.title = model.dockName; DockSystemEffect.handler(.present(settings)) }
 }
 @MainActor final class DockWorkspace: ObservableObject {
-    @Published var docks: [ExtraDock] = []
+    struct RemovedDock: Identifiable {
+        let id: String
+        let name: String
+        let detail: String
+    }
+
+    @Published private(set) var docks: [ExtraDock] = []
+    @Published private(set) var removedDocks: [RemovedDock] = []
+    private var dockOrder: [String] = []
+    var hasRoom: Bool { docks.count < 3 }
     let defaults: UserDefaults
     let prefix: String
     var configure: ((ExtraDock)->Void)?
@@ -58,14 +68,47 @@ enum DockGeometry {
         self.defaults = defaults; prefix = testing ? "DockGroveUITests.dock." : (LicenseConfiguration.commercial ? "com.wavedock.extra." : "com.wavedock.development.extra.")
     }
     func restore() {
-        let ids = defaults.stringArray(forKey:"additionalDocks") ?? []
+        let active = defaults.stringArray(forKey: "additionalDocks") ?? []
         var seen = Set<String>()
-        for id in ids.prefix(3) where UUID(uuidString:id) != nil && seen.insert(id).inserted { append(id) }
+        dockOrder = ((defaults.stringArray(forKey: "additionalDockOrder") ?? []) + active).filter {
+            UUID(uuidString: $0) != nil && seen.insert($0).inserted
+        }
+        for id in active where hasRoom && dockOrder.contains(id) && !docks.contains(where: { $0.id == id }) {
+            insert(id, at: docks.count)
+        }
+        readRemovedDocks()
     }
-    func add() { guard docks.count < 3 else { return }; append(UUID().uuidString); persist() }
-    private func append(_ id:String) { let dock = ExtraDock(id:id,defaults:UserDefaults(suiteName:prefix+id)!,index: docks.count, launchActivity: launchActivity); configure?(dock); docks.append(dock) }
+    func add() {
+        guard hasRoom else { return }
+        let id = UUID().uuidString
+        dockOrder.append(id)
+        insert(id, at: docks.count)
+        persist()
+    }
+    func restoreRemovedDock(_ id: String) {
+        guard hasRoom, removedDocks.contains(where: { $0.id == id }), let position = dockOrder.firstIndex(of: id) else { return }
+        let preceding = Set(dockOrder[..<position])
+        insert(id, at: docks.filter { preceding.contains($0.id) }.count)
+        persist()
+    }
+    private func insert(_ id: String, at index: Int) {
+        let existingNames = docks.map { $0.model.dockName } + removedDocks.map(\.name) + [defaults.string(forKey: "dockName") ?? ""]
+        let names = Set(existingNames.map(DockProfile.nameKey))
+        var number = index + 2
+        while names.contains(DockProfile.nameKey("Dock \(number)")) { number += 1 }
+        let domain = prefix + id
+        let store = UserDefaults(suiteName: domain)!
+        let defaultName = removedDocks.first { $0.id == id }?.name ?? "Dock \(number)"
+        let saved = store.persistentDomain(forName: domain) ?? [:]
+        let dock = ExtraDock(id: id, defaults: store, index: index, defaultName: defaultName,
+                             newStore: saved.isEmpty, launchActivity: launchActivity)
+        configure?(dock)
+        docks.insert(dock, at: index)
+    }
     func remove(_ id:String) {
         guard let dock = docks.first(where:{$0.id == id}) else { return }
+        AppsLauncher.shared.close(ownedBy: dock.model)
+        AppsStackPopover.shared.close(ownedBy: dock.model)
         dock.panel.orderOut(nil); dock.settings.orderOut(nil); dock.model.companionWindow?.close(); dock.model.toolkit.windows.overviewWindow?.close(); dock.model.toolkit.voiceMemo.stop()
         // Full widget controls retain their model through the hosting view. Dismantle
         // that view as well as closing its window so a removed dock cannot keep polling.
@@ -74,22 +117,85 @@ enum DockGeometry {
         dock.model.appPickerWindow?.contentView = nil
         dock.model.appPickerWindow = nil
         docks.removeAll { $0.id == id }; persist()
-        // Retain scoped data so an accidental removal never deletes notes or recordings.
     }
-    private func persist() { defaults.set(docks.map(\.id),forKey:"additionalDocks") }
+    private func readRemovedDocks() {
+        let active = Set(docks.map(\.id))
+        removedDocks = dockOrder.enumerated().compactMap { index, id in
+            guard !active.contains(id), let saved = defaults.persistentDomain(forName: prefix + id), !saved.isEmpty else { return nil }
+            let name = (saved["dockName"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let edge = saved["edge"] as? String ?? "Bottom"
+            return RemovedDock(id: id, name: name.isEmpty ? "Untitled Dock" : name, detail: "\(edge), #\(index + 1)")
+        }
+    }
+    func restoreLabel(for dock: RemovedDock) -> String {
+        let duplicate = removedDocks.contains { $0.id != dock.id && $0.name.localizedCaseInsensitiveCompare(dock.name) == .orderedSame }
+        return duplicate ? "\(dock.name) (\(dock.detail))" : dock.name
+    }
+    private func persist() {
+        // Keep the existing active IDs authoritative, including for older versions.
+        defaults.set(dockOrder, forKey: "additionalDockOrder")
+        defaults.set(docks.map(\.id), forKey: "additionalDocks")
+        readRemovedDocks()
+    }
 }
 struct DockWorkspaceView: View {
     @ObservedObject var workspace: DockWorkspace
     @ObservedObject var primary: DockModel
     var body: some View {
-        VStack(alignment:.leading,spacing:18) {
-            Text("A place for every part of your day.").font(.title2.bold())
-            Text("Up to four independent docks. Each keeps its own apps, widgets, colors, display, position and page.").foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            HStack { Label(primary.dockName,systemImage:"dock.rectangle"); Spacer(); Button("Customize") { primary.settingsAction?() } }
-            ForEach(workspace.docks) { dock in DockWorkspaceRow(dock:dock,remove:{workspace.remove(dock.id)}) }
-            Button("Add a Dock",action:workspace.add).disabled(workspace.docks.count >= 3)
-            Text("Only the primary Dock can replace Apple’s Dock. Extra docks also hide in full screen and when your Mac sleeps. Removing a dock keeps its local data.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-        }.padding(24).frame(width:540)
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Each Dock keeps its own apps, widgets, appearance and display.").foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label(primary.dockName, systemImage: "dock.rectangle")
+                        Spacer()
+                        Button("Customize") { primary.settingsAction?() }
+                    }.padding(12)
+                    ForEach(workspace.docks) { dock in DockWorkspaceRow(dock: dock, remove: { workspace.remove(dock.id) }) }
+                }
+            }
+            HStack {
+                Button("Add a Dock", action: workspace.add).disabled(!workspace.hasRoom)
+                if workspace.removedDocks.count == 1, let dock = workspace.removedDocks.first {
+                    Button("Restore \(dock.name)") { workspace.restoreRemovedDock(dock.id) }
+                        .lineLimit(1).disabled(!workspace.hasRoom)
+                } else if !workspace.removedDocks.isEmpty {
+                    RestoreDockMenu(workspace: workspace).fixedSize()
+                }
+            }
+            Text(workspace.hasRoom ? "Removing a Dock saves its layout and widget data here for later."
+                 : "All four Docks are in use. Remove one to make room.")
+                .font(.caption).foregroundStyle(.secondary)
+        }.padding(20)
+    }
+}
+private struct RestoreDockMenu: NSViewRepresentable {
+    @ObservedObject var workspace: DockWorkspace
+
+    final class Coordinator: NSObject {
+        weak var workspace: DockWorkspace?
+        @MainActor @objc func restore(_ item: NSMenuItem) {
+            if let id = item.representedObject as? String { workspace?.restoreRemovedDock(id) }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: true)
+        button.setAccessibilityLabel("Restore a Dock")
+        return button
+    }
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.workspace = workspace
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Restore a Dock", action: nil, keyEquivalent: "")
+        for dock in workspace.removedDocks {
+            let item = menu.addItem(withTitle: workspace.restoreLabel(for: dock), action: #selector(Coordinator.restore(_:)), keyEquivalent: "")
+            item.target = context.coordinator
+            item.representedObject = dock.id
+        }
+        button.menu = menu
+        button.isEnabled = workspace.hasRoom
     }
 }
 struct DockWorkspaceRow: View {
@@ -97,7 +203,22 @@ struct DockWorkspaceRow: View {
     @ObservedObject var model: DockModel
     let remove: ()->Void
     init(dock:ExtraDock,remove:@escaping ()->Void) { self.dock=dock; self.model=dock.model; self.remove=remove }
-    var body: some View { HStack { TextField("Dock name",text:$model.dockName); Toggle("Show",isOn:Binding(get:{ model.visible },set:{ model.setShown($0) })).toggleStyle(.switch).accessibilityLabel(model.dockName.isEmpty ? "Show this Dock" : "Show " + model.dockName); Button("Customize",action:dock.showSettings); Button("Remove",action:remove) }.padding(12).background(.quaternary,in:RoundedRectangle(cornerRadius:12)) }
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                TextField("Dock name", text: $model.dockName)
+                Text([model.effectiveEdge, model.selectedScreen?.localizedName].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Toggle("Show", isOn: Binding(get: { model.visible }, set: { model.setShown($0) }))
+                .toggleStyle(.switch).fixedSize()
+                .accessibilityLabel(model.dockName.isEmpty ? "Show this Dock" : "Show " + model.dockName)
+            Button("Customize", action: dock.showSettings)
+            Button("Remove", action: remove)
+        }
+        .controlSize(.small).padding(10)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+    }
 }
 extension DockModel {
     var edgeSelection: Binding<String> {

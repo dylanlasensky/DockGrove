@@ -20,7 +20,20 @@ enum DockContextMenu {
 /// instead of showing its menu, and the bar's rim (the glass background) offered no menu at all.
 /// A Dock window therefore opens its menus here, from right-click, control-click or a held
 /// press on an app tile, and keeps the rest of that press away from SwiftUI.
-final class DockPanel: NSPanel {
+class DockPanel: NSPanel {
+    private var lastPlacement: (requested: NSRect, applied: NSRect, screen: NSScreen, scale: CGFloat)?
+
+    func applyDockFrame(_ requested: NSRect, on screen: NSScreen) {
+        let scale = screen.backingScaleFactor
+        // AppKit can round a fractional window frame. Retain the actual result so
+        // identical layout passes are cheap, and still correct a window moved by macOS.
+        if let lastPlacement, lastPlacement.requested == requested, lastPlacement.applied == frame,
+           lastPlacement.screen === screen, lastPlacement.scale == scale { return }
+
+        setFrame(requested, display: true)
+        lastPlacement = (requested, frame, screen, scale)
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     weak var pageScrollSurface: DockPageScrollView?
@@ -319,7 +332,6 @@ final class DockPanel: NSPanel {
         model.toolkit.github.objectWillChange.debounce(for: .milliseconds(60), scheduler: RunLoop.main).sink { [weak self] _ in
             self?.model.objectWillChange.send()
         }.store(in: &subscriptions)
-        visibilityTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in Task { @MainActor [weak self] in self?.checkAutoHide() } }
         NotificationCenter.default.addObserver(self, selector: #selector(layoutDock), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
@@ -336,6 +348,9 @@ final class DockPanel: NSPanel {
             for dock in self.workspace.docks { dock.model.appPickerWindow?.close(); dock.model.companionWindow?.close(); dock.model.toolkit.windows.overviewWindow?.close() }
         }.store(in: &subscriptions)
         self.workspace.restore()
+        self.workspace.$docks.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in
+            self?.checkAutoHide()
+        }.store(in: &subscriptions)
         model.toolkit.startEnabledUsage()
         snapper = WindowSnapper(model: model)
         if !arguments.contains("--native-test") { snapper?.start() }
@@ -362,8 +377,9 @@ final class DockPanel: NSPanel {
     func showDocks() {
         guard featuresAllowed(model) else { showSettings(); return }
         if workspaceWindow == nil {
-            workspaceWindow = NSWindow(contentRect:NSRect(x:0,y:0,width:540,height:350),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+            workspaceWindow = NSWindow(contentRect:NSRect(x:0,y:0,width:540,height:350),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
             workspaceWindow?.isReleasedWhenClosed=false; workspaceWindow?.title="Your Docks"
+            workspaceWindow?.contentMinSize = NSSize(width: 440, height: 250)
             workspaceWindow?.contentView=NSHostingView(rootView:DockWorkspaceView(workspace:workspace,primary:model)); workspaceWindow?.center()
         }
         workspaceWindow?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true)
@@ -377,7 +393,10 @@ final class DockPanel: NSPanel {
     func layout(_ panel: DockPanel, model: DockModel) {
         guard let screen=model.selectedScreen, let view=panel.contentView else { return }
         view.invalidateIntrinsicContentSize()
-        panel.setFrame(DockGeometry.frame(size:view.fittingSize,screen:screen.frame,visible:screen.visibleFrame,edge:model.effectiveEdge,alignment:model.alignment,elevation:model.elevation,replacing:model.replacingDock),display:true)
+        let requested = DockGeometry.frame(size: view.fittingSize, screen: screen.frame, visible: screen.visibleFrame,
+                                           edge: model.effectiveEdge, alignment: model.alignment,
+                                           elevation: model.elevation, replacing: model.replacingDock)
+        panel.applyDockFrame(requested, on: screen)
     }
     func usableFrame(_ screen:NSScreen) -> CGRect {
         var rects:[CGRect]=[]
@@ -388,17 +407,31 @@ final class DockPanel: NSPanel {
     }
     @objc func spaceChanged() { notch?.hide(); settlingUntil = Date().addingTimeInterval(0.5); panel.orderOut(nil); visibility = DockVisibility(); snapper?.cancel(); for dock in orEmpty(workspace?.docks) { dock.panel.orderOut(nil); dock.visibility=DockVisibility() } }
     @objc func sessionResigned() { sessionActive = false; checkAutoHide() }
-    @objc func sessionBecameActive() { sessionActive = true; spaceChanged(); layoutDock() }
+    @objc func sessionBecameActive() { sessionActive = true; spaceChanged(); layoutDock(); checkAutoHide() }
     @objc func screenSlept() { screenAwake = false; checkAutoHide() }
-    @objc func screenWoke() { screenAwake = true; spaceChanged(); layoutDock() }
+    @objc func screenWoke() { screenAwake = true; spaceChanged(); layoutDock(); checkAutoHide() }
     private var visibilityWindowSnapshot: [[String: Any]]?
     func checkAutoHide() {
         guard let panel, let model else { return }
-        // Suppressed sessions need no window-server inspection; keep lock/sleep idle.
-        visibilityWindowSnapshot = sessionActive && screenAwake ? windowList() : []
+        let secondaryDocks = orEmpty(workspace?.docks)
+        // The notch follows the primary Dock's visibility. A manually hidden
+        // workspace has no surface that needs overlap or full-screen detection.
+        let anyDockEnabled = model.visible || secondaryDocks.contains { $0.model.visible }
+        let polling = sessionActive && screenAwake && anyDockEnabled
+        if polling && visibilityTimer == nil {
+            let timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.checkAutoHide() }
+            }
+            timer.tolerance = 0.02
+            visibilityTimer = timer
+        } else if !polling {
+            visibilityTimer?.invalidate()
+            visibilityTimer = nil
+        }
+        visibilityWindowSnapshot = polling ? windowList() : []
         defer { visibilityWindowSnapshot = nil }
         check(panel,model:model,visibility:&visibility)
-        for dock in orEmpty(workspace?.docks) { check(dock.panel,model:dock.model,visibility:&dock.visibility) }
+        for dock in secondaryDocks { check(dock.panel,model:dock.model,visibility:&dock.visibility) }
         notch?.update(suppressed: !sessionActive || !screenAwake || Date() < settlingUntil, windows: visibilityWindowSnapshot)
         if !sessionActive || !screenAwake { snapper?.cancel() }
     }
@@ -438,9 +471,9 @@ final class DockPanel: NSPanel {
         else if panel.isVisible || model.keyboard.active { panel.orderOut(nil) }
     }
     @objc func showSettings() { DockSystemEffect.handler(.present(settings)) }
-    @objc func toggleVisibility() { model.setShown(!model.visible); updateVisibility() }
+    @objc func toggleVisibility() { model.setShown(!model.visible) }
     /// ⌥⌘D and the status menu's "Turn Hiding On/Off".
-    @objc func toggleHiding() { model.toggleHiding(); updateVisibility() }
+    @objc func toggleHiding() { model.toggleHiding() }
     func updateVisibility() { checkAutoHide() }
     @objc func refresh() { model.refreshUsage() }
     /// Status-menu item: works whether or not DockGrove is replacing the Dock right now.
@@ -472,6 +505,8 @@ final class DockPanel: NSPanel {
         refreshAppleDockState()
     }
     func applicationWillTerminate(_ notification: Notification) {
+        visibilityTimer?.invalidate()
+        visibilityTimer = nil
         hotKeys.unregisterAll()
         model?.codexSignIn.cancel()
         model?.toolkit.claudeCodeUsage.signIn.cancel()

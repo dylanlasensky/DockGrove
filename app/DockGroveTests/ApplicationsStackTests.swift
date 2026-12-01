@@ -962,6 +962,61 @@ import SwiftUI
         XCTAssertNil(launcher.panel, "Normal focus loss still dismisses the launcher")
     }
 
+    func testRemovingAnExtraDockClosesOnlyItsOwnAppChoices() throws {
+        let suite = "ApplicationsStackTests." + UUID().uuidString
+        suites.append(suite)
+        let workspace = DockWorkspace(defaults: UserDefaults(suiteName: suite)!, testing: true)
+        workspace.configure = { dock in
+            dock.model.toolkit.applicationRoots = []
+            dock.model.toolkit.appIndexStore = AppIndexStore(url: nil, seedURL: nil)
+        }
+        for _ in 0..<3 { workspace.add() }
+        suites.append(contentsOf: workspace.docks.map { workspace.prefix + $0.id })
+        let launcherDock = workspace.docks[0], stackDock = workspace.docks[1], other = workspace.docks[2]
+        let launcher = AppsLauncher.shared, stack = AppsStackPopover.shared
+        let frame = CGRect(x: -4000, y: 0, width: 1100, height: 740)
+        var presentations = 0
+        launcher.present = { _ in presentations += 1 }
+        launcher.show(model: launcherDock.model, mode: .add, query: "Studio", visibleFrame: frame)
+        stack.show(model: stackDock.model, anchor: CGRect(origin: frame.origin, size: .zero), visible: frame)
+        let launcherPanel = try XCTUnwrap(launcher.panel), stackPanel = try XCTUnwrap(stack.panel)
+
+        workspace.remove(other.id)
+        XCTAssertTrue(launcher.panel === launcherPanel)
+        XCTAssertEqual(launcher.chooser.query, "Studio")
+        XCTAssertTrue(stack.panel === stackPanel)
+        XCTAssertNotNil(launcherPanel.contentView)
+        XCTAssertNotNil(stackPanel.contentView)
+
+        // Finder can finish after the Dock which opened Add App has gone away.
+        let savedApps = launcherDock.model.apps
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        folders.append(directory)
+        let choice = directory.appendingPathComponent("Example.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: choice, withIntermediateDirectories: true)
+        launcherDock.model.chooseApplicationFile = { _ in
+            workspace.remove(launcherDock.id)
+            return choice
+        }
+        launcher.browseForApplication(model: launcherDock.model) { app in
+            XCTFail("A removed Dock must ignore the outstanding Finder selection")
+            launcherDock.model.pin(app)
+        }
+        XCTAssertEqual(launcherDock.model.apps, savedApps)
+        XCTAssertNil(launcher.panel)
+        XCTAssertNil(launcherPanel.contentView)
+        XCTAssertEqual(presentations, 1)
+        XCTAssertTrue(stack.panel === stackPanel)
+        let replacement = model(apps: 0, scan: false)
+        launcher.show(model: replacement, visibleFrame: frame)
+        let replacementPanel = try XCTUnwrap(launcher.panel)
+        workspace.remove(stackDock.id)
+        XCTAssertNil(stack.panel)
+        XCTAssertNil(stackPanel.contentView)
+        XCTAssertTrue(launcher.panel === replacementPanel)
+        XCTAssertNotNil(replacementPanel.contentView)
+    }
+
     func testExistingLayoutDoesNotGainApplicationsStack() {
         let model = model(apps: 0)
         model.defaults.set([], forKey: "apps")

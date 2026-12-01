@@ -289,6 +289,36 @@ import ServiceManagement
         XCTAssertEqual(fullscreenRequests, 1)
     }
 
+    func testPlayroomNeedsHaveNamedLiveAccessibilityValues() throws {
+        let pet = Companion(defaults: IntegrationsUI.defaults(self))
+        let harness = DockHarness(CompanionPlayroomView(pet: pet, accent: .blue), size: CGSize(width: 760, height: 520))
+        defer { harness.close() }
+        func readNeeds() throws -> [String: Double] {
+            let indicators = harness.nodes().filter { DockHarness.get($0, "accessibilityRole") as? String == "AXProgressIndicator" }
+            var readings: [String: Double] = [:]
+            for indicator in indicators {
+                let names = ["accessibilityLabel", "accessibilityTitle"].compactMap { DockHarness.get(indicator, $0) as? String }
+                let name = try XCTUnwrap(names.first { !$0.isEmpty }, "Every care indicator must identify the need it measures")
+                let amount = try XCTUnwrap(DockHarness.get(indicator, "accessibilityValue") as? NSNumber)
+                XCTAssertNil(readings.updateValue(amount.doubleValue, forKey: name), "Each need has one indicator")
+            }
+            return readings
+        }
+        XCTAssertTrue(try readNeeds().isEmpty)
+        harness.press("Details")
+        XCTAssertEqual(try readNeeds(), ["Fullness": 0.75, "Energy": 0.80, "Joy": 0.70])
+        let separateText = harness.nodes().filter { DockHarness.get($0, "accessibilityRole") as? String == "AXStaticText" }
+            .compactMap { DockHarness.get($0, "accessibilityValue") as? String }
+        XCTAssertTrue(Set(separateText).isDisjoint(with: ["Fullness", "Energy", "Joy", "75", "80", "70"]))
+        harness.press("Feed")
+        XCTAssertEqual(try readNeeds(), ["Fullness": 0.95, "Energy": 0.80, "Joy": 0.75])
+        harness.press("Water")
+        harness.press("Play")
+        XCTAssertEqual(try readNeeds(), ["Fullness": 0.95, "Energy": 0.78, "Joy": 0.87])
+        harness.press("Details")
+        XCTAssertTrue(try readNeeds().isEmpty)
+    }
+
     func testRibbonBallArcStartsAndLandsAtItsVisibleStations() {
         let lane = CompanionSceneGeometry(spriteSize: CGSize(width: 130, height: 90), travel: 560, floor: 45, muzzleReach: 0)
         let toss = CompanionBallToss(from: 0.88)

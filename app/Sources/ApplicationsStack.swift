@@ -123,6 +123,7 @@ struct ApplicationsStackMenu: View {
         }
     }
     private(set) var panel: NSPanel?
+    private weak var owner: DockModel?
     /// The open launcher's mode; add and replace edit the Dock, so they close when the licence lapses.
     private(set) var mode: Mode = .launch
     /// Brings the chooser on screen through the system-effect seam, so tests never show a real window.
@@ -188,8 +189,8 @@ struct ApplicationsStackMenu: View {
             .preferredColorScheme(model.scheme)
         panel.contentView = NSHostingView(rootView: root)
         panel.setFrame(frame, display: false)
-        panel.showAppChoices(duration: 0.16, present: present)
         self.panel = panel
+        owner = model
         // Arrow keys move the selection even while the search field is editing.
         monitors.append(NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.panel, self.chooser.handleKey(event) else { return event }
@@ -203,6 +204,7 @@ struct ApplicationsStackMenu: View {
             MainActor.assumeIsolated { AppsLauncher.shared.dismissForFocusChange() }
         }
         model.toolkit.scanApplications()
+        panel.showAppChoices(duration: 0.16, present: present)
     }
 
     /// Finder's open panel takes focus. Preserve the query and selection if it is cancelled.
@@ -225,9 +227,14 @@ struct ApplicationsStackMenu: View {
     /// Closes an add or replace launcher, which needs an active licence; a plain launch launcher stays open.
     func closeEditing() { if mode != .launch { close() } }
 
-    func close(restorePrevious: Bool = false) {
+    func close(ownedBy model: DockModel) {
+        if owner === model { close(immediately: true) }
+    }
+
+    func close(restorePrevious: Bool = false, immediately: Bool = false) {
         guard let panel else { return }
         self.panel = nil; mode = .launch
+        owner = nil
         // End editing first: the search field's system completion list otherwise stays attached to
         // this panel and asserts when the next window comes on screen.
         panel.makeFirstResponder(nil)
@@ -236,7 +243,7 @@ struct ApplicationsStackMenu: View {
         monitors.forEach(NSEvent.removeMonitor); monitors = []
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         resignObserver = nil
-        panel.dismissAppChoices(duration: 0.12)
+        panel.dismissAppChoices(duration: 0.12, reduceMotion: immediately || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 }
 

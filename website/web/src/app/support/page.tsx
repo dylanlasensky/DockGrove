@@ -144,6 +144,14 @@ export default function SupportPage() {
           Changes save automatically. Open <strong>Quick start guide</strong> in Settings to try
           a set of widgets. Each set shows what it includes and adds only the widgets you’re missing.
         </p>
+        <h3 className={subheading}>Bring back an extra Dock</h3>
+        <p>
+          Open <strong>Manage docks…</strong> in the main Dock’s Settings. If the Dock is hidden,
+          turn on <strong>Show</strong> beside its name. For Docks removed since updating to this version,
+          choose <strong>Restore</strong> and the Dock’s name. Its pinned apps, widgets and notes return,
+          even after restarting DockGrove.
+          You can have three extra Docks open at once.
+        </p>
 
         <h2 id="permissions">Permissions</h2>
         <p>

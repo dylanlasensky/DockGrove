@@ -446,8 +446,14 @@ struct CompanionDetailsView: View {
     private func rename() { pet.rename(name); name = pet.displayName; editingName = false }
     private func meter(_ title: String, _ value: Double) -> some View {
         VStack(spacing: 6) {
-            HStack { Text(title); Spacer(); Text("\(Int(value))").monospacedDigit().foregroundStyle(.secondary) }.font(.caption)
-            ProgressView(value: value, total: 100).tint(accent)
+            HStack {
+                Text(title)
+                Spacer()
+                Text("\(Int(value))").monospacedDigit().foregroundStyle(.secondary)
+            }.font(.caption).accessibilityHidden(true)
+            ProgressView(value: value, total: 100)
+                .tint(accent)
+                .accessibilityLabel(Text(title))
         }
     }
 }
