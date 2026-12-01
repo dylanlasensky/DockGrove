@@ -186,6 +186,9 @@ test('the release guide takes keyboard visitors from availability to first setup
       const setup = page.locator('#release-and-setup ~ ol').first();
       assert.match(await setup.innerText(), /Quit DockGrove/);
       assert.match(await setup.innerText(), /Move DockGrove\.app into Applications or that folder, then open it from its new location/);
+      const alertNote = setup.locator('xpath=following-sibling::*[1]');
+      assert.match(await alertNote.innerText(), /Development review builds are unnotarized\. If macOS says it cannot verify DockGrove, close the alert and ask the person who sent the ZIP for a notarized copy\./);
+      assert.equal(await alertNote.getByRole('link', {name: 'About Mac app security alerts'}).getAttribute('href'), 'https://support.apple.com/en-us/102445');
       const runningCopy = page.getByText('To check which copy opened', {exact: false});
       assert.match(await runningCopy.innerText(), /menu bar icon and open Help\. Choose About DockGrove to see its version or Show Running Copy in Finder to locate the app you opened\./);
       const access = page.getByText('The Development review build opens', {exact: false});
@@ -196,6 +199,7 @@ test('the release guide takes keyboard visitors from availability to first setup
       await firstSetup.focus();
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => document.activeElement?.id === 'getting-started');
+      await page.getByText(/Calendar offer Set up… for connections, and Voice memo asks for microphone access the first time you choose Record new memo/).waitFor();
     } finally {
       await context.close();
     }

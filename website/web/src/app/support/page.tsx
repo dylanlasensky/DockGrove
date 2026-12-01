@@ -95,6 +95,11 @@ export default function SupportPage() {
           <li>Move <strong>DockGrove.app</strong> into Applications or that folder, then open it from its new location.</li>
         </ol>
         <p>
+          Development review builds are unnotarized. If macOS says it cannot verify DockGrove,
+          close the alert and ask the person who sent the ZIP for a notarized copy.{" "}
+          <a href="https://support.apple.com/en-us/102445">About Mac app security alerts</a>.
+        </p>
+        <p>
           To check which copy opened, click DockGrove’s menu bar icon and open <strong>Help</strong>.
           Choose <strong>About DockGrove</strong> to see its version or <strong>Show Running Copy in Finder</strong> to locate the app you opened.
         </p>
@@ -134,7 +139,7 @@ export default function SupportPage() {
             Search for something you want to do, like “set a timer” or “check memory.” Read the
             widget description and select <strong>Add to Dock</strong>. Turn on{" "}
             <strong>In my Dock</strong> to see what you’ve already added.
-            A pinned widget that uses an account or Mac permission has a <strong>Set up…</strong> link.
+            Pinned cards such as Calendar offer <strong>Set up…</strong> for connections, and Voice memo asks for microphone access the first time you choose <strong>Record new memo</strong>.
             On the Music card, select <strong>Spotify</strong> or <strong>Apple Music</strong>.
           </li>
           <li>
