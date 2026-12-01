@@ -612,6 +612,36 @@ private func usageResponse() throws -> UsageResponse {
         XCTAssertTrue(dock.showApplicationsStack)
     }
 
+    func testSettingsDisablesLayoutHistoryInATextViewWithoutUndo() {
+        let dock = model(purchases: false)
+        let window = StudioWindow.make(for: dock, visibleFrame: nil)
+        defer { window.close() }
+        dock.showApplicationsStack = true
+        dock.setApplicationsStackShown(false)
+        XCTAssertTrue(dock.layoutUndoManager.canUndo)
+
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 220, height: 60))
+        text.allowsUndo = false
+        window.contentView = text
+        XCTAssertTrue(window.makeFirstResponder(text))
+        XCTAssertNil(text.undoManager)
+        let undo = NSMenuItem(title: "Undo previous action", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = NSMenuItem(title: "Redo previous action", action: Selector(("redo:")), keyEquivalent: "z")
+        XCTAssertFalse(window.validateMenuItem(undo))
+        XCTAssertEqual(undo.title, "Undo")
+        XCTAssertTrue(NSApp.sendAction(undo.action!, to: window, from: undo))
+        XCTAssertFalse(dock.showApplicationsStack)
+
+        dock.undoStudioLayout()
+        XCTAssertTrue(dock.layoutUndoManager.canRedo)
+        XCTAssertFalse(window.validateMenuItem(redo))
+        XCTAssertEqual(redo.title, "Redo")
+        XCTAssertTrue(NSApp.sendAction(redo.action!, to: window, from: redo))
+        XCTAssertTrue(dock.showApplicationsStack)
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertTrue(window.validateMenuItem(redo))
+    }
+
     func testApplyingAnEquivalentProfilePreservesRedoAndAutomaticAppearance() throws {
         let dock = model()
         dock.theme = "Automatic"
