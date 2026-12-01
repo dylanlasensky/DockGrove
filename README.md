@@ -62,6 +62,8 @@ The 1.0 candidate is not yet a public commercial release. Development CI artifac
 
 Do not replace an installed working Dock during review. The development build uses a separate bundle identity. Legacy public downloads remain historical artifacts with their original license.
 
+To identify the copy you have open, click the DockGrove menu bar icon and choose **Help → About DockGrove** for its edition, version and build number. **Help → Show Running Copy in Finder** selects the application on disk. **Help → DockGrove Help** opens the setup guide.
+
 Builds are ad-hoc signed for local testing, **not Developer ID signed or notarized by Apple**. If macOS blocks a build you trust, use its **System Settings → Privacy & Security → Open Anyway** flow. Do not disable Gatekeeper globally.
 
 ### Build from source

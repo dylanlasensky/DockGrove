@@ -103,7 +103,7 @@ import AppKit
     }
 }
 
-@MainActor func runBehaviorTests() throws {
+@MainActor func runBehaviorTests() async throws {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     var policy = DockVisibility()
     func check(_ expected: Bool, _ time: Double = 0, enabled: Bool = true, suppressed: Bool = false,
@@ -232,8 +232,8 @@ import AppKit
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
     try Data().write(to: dir.appendingPathComponent("Beta.txt")); try Data().write(to: dir.appendingPathComponent("Alpha.txt"))
-    utility.loadFolder(dir); precondition(utility.sortedFolderItems.map(\.lastPathComponent) == ["Alpha.txt", "Beta.txt"])
+    await utility.loadFolder(dir).value; precondition(utility.sortedFolderItems.map(\.lastPathComponent) == ["Alpha.txt", "Beta.txt"])
     utility.folderQuery = "beta"; precondition(utility.sortedFolderItems.count == 1)
-    utility.loadFolder(dir.appendingPathComponent("missing")); precondition(utility.folderItems.isEmpty && utility.status != nil)
+    await utility.loadFolder(dir.appendingPathComponent("missing")).value; precondition(utility.sortedFolderItems.isEmpty && utility.folderError != nil)
     print("PASS: bookmarks, habit toggles, day rollover, stopwatch pause/resume, unit conversions, folder search/error state, world zones")
 }

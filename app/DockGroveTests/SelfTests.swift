@@ -1,10 +1,10 @@
 import Foundation
 @testable import DockGrove
 
-@MainActor func runSelfTests(codexFixture: String? = nil) {
+@MainActor func runSelfTests(codexFixture: String? = nil) async {
     let modern = #"{"rateLimits":{"limitId":"codex","primary":{"usedPercent":70,"windowDurationMins":300,"resetsAt":2000000000}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":30.5,"windowDurationMins":300,"resetsAt":2000000000},"secondary":{"usedPercent":10,"windowDurationMins":10080}},"other":{"limitId":"other","limitName":"Other model","primary":{"usedPercent":100,"windowDurationMins":60}}}}"#
     do {
-        try runBehaviorTests()
+        try await runBehaviorTests()
         try runAppManagementTests()
         try runAppIndexTests()
         try runDockStudioTests()

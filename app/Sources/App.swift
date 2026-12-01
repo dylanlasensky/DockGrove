@@ -269,6 +269,8 @@ class DockPanel: NSPanel {
         }
         NSApp.setActivationPolicy(.accessory)
         let mainMenu = NSMenu(), appItem = NSMenuItem(), appMenu = NSMenu()
+        appMenu.addItem(withTitle: "About DockGrove", action: #selector(showAbout), keyEquivalent: "").target = self
+        appMenu.addItem(.separator())
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
         settingsItem.target = self; appMenu.addItem(settingsItem)
         appMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -288,7 +290,9 @@ class DockPanel: NSPanel {
         windowMenu.addItem(.separator())
         windowMenu.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         windowItem.submenu = windowMenu; mainMenu.addItem(windowItem)
-        NSApp.mainMenu = mainMenu; NSApp.windowsMenu = windowMenu
+        let appHelp = helpMenuItem(forStatusBar: false)
+        mainMenu.addItem(appHelp)
+        NSApp.mainMenu = mainMenu; NSApp.windowsMenu = windowMenu; NSApp.helpMenu = appHelp.submenu
         if purchasesEnabled { Task { await PurchaseManager.shared.load() } }
         model = DockModel(defaults: preferences)
         do { if !testing { try SystemDock.restore() } } catch { model.systemError = "Could not restore the original Dock setting. Use Restore Apple Dock to retry." }
@@ -316,10 +320,13 @@ class DockPanel: NSPanel {
         let menu = NSMenu()
         menu.delegate = self
         menu.addItem(focusItem(title: "Focus DockGrove", dock: nil))
-        for (title, action, key) in [("Settings…", #selector(showSettings), ","), (model.hidingMenuTitle, #selector(toggleHiding), "d"), (model.visibilityMenuTitle, #selector(toggleVisibility), "d"), ("Refresh usage", #selector(refresh), "r"), ("Restore Apple Dock", #selector(restore), ""), ("Quit DockGrove", #selector(quit), "q")] {
+        for (title, action, key) in [("Settings…", #selector(showSettings), ","), (model.hidingMenuTitle, #selector(toggleHiding), "d"), (model.visibilityMenuTitle, #selector(toggleVisibility), "d"), ("Refresh usage", #selector(refresh), "r"), ("Restore Apple Dock", #selector(restore), "")] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: key); item.target = self; menu.addItem(item)
             if action == #selector(toggleHiding) { item.keyEquivalentModifierMask = [.option, .command] }
         }
+        menu.addItem(helpMenuItem(forStatusBar: true))
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit DockGrove", action: #selector(quit), keyEquivalent: "q").target = self
         status.menu = menu
         hotKeys.register(.toggleHiding) { [weak self] in self?.toggleHiding() }
         model.objectWillChange.debounce(for: .milliseconds(60), scheduler: RunLoop.main).sink { [weak self] _ in self?.layoutDock() }.store(in: &subscriptions)
@@ -492,6 +499,29 @@ class DockPanel: NSPanel {
     }
     /// Re-reads whether anything is left to restore; test modes never look at the Dock.
     func refreshAppleDockState() { model?.appleDockModified = !testing && SystemDock.needsRestore() }
+    private func helpMenuItem(forStatusBar: Bool) -> NSMenuItem {
+        let item = NSMenuItem(title: "Help", action: nil, keyEquivalent: "")
+        let help = NSMenu(title: "Help")
+        help.addItem(withTitle: "DockGrove Help", action: #selector(openSupport), keyEquivalent: forStatusBar ? "" : "?").target = self
+        help.addItem(withTitle: "Show Running Copy in Finder", action: #selector(revealRunningCopy), keyEquivalent: "").target = self
+        if forStatusBar {
+            help.addItem(withTitle: "About DockGrove", action: #selector(showAbout), keyEquivalent: "").target = self
+        }
+        item.submenu = help
+        return item
+    }
+    @objc func openSupport() {
+        DockSystemEffect.handler(.open(URL(string: "https://dockgrove.com/support")!))
+    }
+    @objc func revealRunningCopy() {
+        DockSystemEffect.handler(.reveal([Bundle.main.bundleURL]))
+    }
+    @objc func showAbout() {
+        var options: [NSApplication.AboutPanelOptionKey: Any] = [:]
+        options[.applicationName] = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName")
+        NSApp.activate()
+        NSApp.orderFrontStandardAboutPanel(options: options)
+    }
     @objc func quit() { terminate(nil) }
     func setReplacement(_ enabled: Bool) {
         guard !enabled || featuresAllowed(model) else { model.systemError = "Activate DockGrove before using Dock replacement."; return }

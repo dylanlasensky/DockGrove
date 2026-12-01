@@ -7,6 +7,7 @@ import WeatherKit
 import MapKit
 import Contacts
 import ServiceManagement
+import os
 @testable import DockGrove
 
 // MARK: - Utilities
@@ -51,13 +52,101 @@ import ServiceManagement
         let old = folder.appendingPathComponent("old.txt"), new = folder.appendingPathComponent("new.txt")
         try Data().write(to: old); try Data().write(to: new)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: old.path)
-        let (utility, _) = utilities()
-        utility.folderItems = [old, folder.appendingPathComponent("gone-a"), new, folder.appendingPathComponent("gone-b")]
-        utility.folderSort = "Newest"
-        XCTAssertEqual(utility.sortedFolderItems.prefix(2).map(\.lastPathComponent), ["new.txt", "old.txt"])
+        let snapshot = FolderContents([old, folder.appendingPathComponent("gone-b"), new, folder.appendingPathComponent("gone-a")])
+        XCTAssertEqual(snapshot.items(sort: "Newest", query: "").map(\.lastPathComponent), ["new.txt", "old.txt", "gone-a", "gone-b"])
     }
 
-    func testFolderColorScreenshotAndLoginActions() throws {
+    func testFolderLoadKeepsCurrentSearchAndIgnoresAnOlderDirectoryFailure() async throws {
+        let root = try IntegrationsUI.temporaryDirectory(self)
+        let missing = root.appendingPathComponent("Missing", isDirectory: true)
+        for name in ["Report 10.txt", "Report 2.txt", "Notes.txt", ".hidden"] {
+            try Data().write(to: root.appendingPathComponent(name))
+        }
+        let (utility, _) = utilities()
+        let read = utility.readFolder
+        let started = expectation(description: "Directory scan started off the main thread")
+        let release = DispatchSemaphore(value: 0)
+        utility.readFolder = { directory in
+            XCTAssertFalse(Thread.isMainThread)
+            if directory == missing {
+                started.fulfill()
+                _ = release.wait(timeout: .now() + 5)
+            }
+            return try read(directory)
+        }
+        let slow = utility.loadFolder(missing)
+        await fulfillment(of: [started], timeout: 3)
+        XCTAssertTrue(utility.folderLoading)
+        let current = utility.loadFolder(root)
+        utility.folderQuery = "rEpOrT"
+        await current.value
+        release.signal()
+        await slow.value
+        XCTAssertEqual(utility.folder, root)
+        XCTAssertNil(utility.folderError)
+        XCTAssertFalse(utility.folderLoading)
+        XCTAssertEqual(utility.sortedFolderItems.map(\.lastPathComponent), ["Report 2.txt", "Report 10.txt"])
+
+        let added = root.appendingPathComponent("Report 20.txt")
+        try Data().write(to: added)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(3600)], ofItemAtPath: added.path)
+        utility.folderSort = "Newest"
+        XCTAssertFalse(utility.sortedFolderItems.contains(added), "Sorting only reads the loaded snapshot")
+        await utility.loadFolder().value
+        XCTAssertEqual(utility.folderQuery, "rEpOrT")
+        XCTAssertEqual(utility.sortedFolderItems.first?.lastPathComponent, "Report 20.txt")
+        utility.folderQuery = ""
+        XCTAssertEqual(utility.sortedFolderItems.count, 4)
+        utility.status = "An unrelated utility message"
+        utility.readFolder = read
+        await utility.loadFolder(missing).value
+        XCTAssertTrue(utility.sortedFolderItems.isEmpty)
+        XCTAssertNotNil(utility.folderError)
+        XCTAssertEqual(utility.status, "An unrelated utility message")
+        await utility.loadFolder(root).value
+        XCTAssertNil(utility.folderError)
+        XCTAssertEqual(utility.sortedFolderItems.count, 4)
+    }
+
+    func testRepeatedRefreshSharesThePendingDirectoryReadButRefreshesAgainAfterward() async throws {
+        let folder = try IntegrationsUI.temporaryDirectory(self)
+        let file = folder.appendingPathComponent("Notebook.txt")
+        try Data().write(to: file)
+        let (utility, _) = utilities()
+        let read = utility.readFolder
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        let started = expectation(description: "The first directory read is in progress")
+        let release = DispatchSemaphore(value: 0)
+        utility.readFolder = { directory in
+            let first = count.withLock { reads in reads += 1; return reads == 1 }
+            if first {
+                started.fulfill()
+                _ = release.wait(timeout: .now() + 5)
+            }
+            return try read(directory)
+        }
+        let first = utility.loadFolder(folder)
+        await fulfillment(of: [started], timeout: 3)
+        utility.folderQuery = "note"
+        for _ in 0..<9 { XCTAssertEqual(utility.loadFolder(), first) }
+        XCTAssertEqual(utility.folderQuery, "note")
+        release.signal()
+        await first.value
+        XCTAssertEqual(count.withLock { $0 }, 1)
+        XCTAssertEqual(utility.sortedFolderItems.map { $0.resolvingSymlinksInPath() }, [file.resolvingSymlinksInPath()])
+
+        let added = folder.appendingPathComponent("Notes.txt")
+        try Data().write(to: added)
+        let next = utility.loadFolder()
+        XCTAssertNotEqual(first, next)
+        await next.value
+        XCTAssertEqual(count.withLock { $0 }, 2)
+        XCTAssertEqual(utility.folderQuery, "note")
+        XCTAssertEqual(utility.sortedFolderItems.map { $0.resolvingSymlinksInPath() },
+                       [file, added].map { $0.resolvingSymlinksInPath() })
+    }
+
+    func testFolderColorScreenshotAndLoginActions() async throws {
         let folder = try IntegrationsUI.temporaryDirectory(self)
         try Data().write(to: folder.appendingPathComponent("item.txt"))
         let (utility, _) = utilities()
@@ -67,18 +156,22 @@ import ServiceManagement
         XCTAssertEqual(asked, 1)
         utility.chooseDirectory = { folder }
         utility.chooseFolder()
-        XCTAssertEqual(utility.folder, folder); XCTAssertEqual(utility.folderItems.map(\.lastPathComponent), ["item.txt"])
+        let loaded = await IntegrationsUI.settle { !utility.folderLoading }
+        XCTAssertTrue(loaded)
+        XCTAssertEqual(utility.folder, folder); XCTAssertEqual(utility.sortedFolderItems.map(\.lastPathComponent), ["item.txt"])
 
         utility.sampleColor = { handler in handler(nil); handler(NSColor(srgbRed: 1, green: 0.5, blue: 0, alpha: 1)) }
         utility.pickColor()
-        XCTAssertTrue(IntegrationsUI.wait { utility.colorHex == "#FF8000" })
+        let colored = await IntegrationsUI.settle { utility.colorHex == "#FF8000" }
+        XCTAssertTrue(colored)
 
         for (code, prefix) in [(Int32(0), "Capture finished"), (nil, "Capture cancelled")] {
             utility.capture = { code }
             utility.screenshot()
             XCTAssertTrue(utility.busy)
             utility.screenshot() // Ignored while a capture is running.
-            XCTAssertTrue(IntegrationsUI.wait { !utility.busy })
+            let captured = await IntegrationsUI.settle { !utility.busy }
+            XCTAssertTrue(captured)
             XCTAssertTrue(utility.status?.hasPrefix(prefix) == true)
         }
 

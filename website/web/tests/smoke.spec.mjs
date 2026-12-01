@@ -186,6 +186,8 @@ test('the release guide takes keyboard visitors from availability to first setup
       const setup = page.locator('#release-and-setup ~ ol').first();
       assert.match(await setup.innerText(), /Quit DockGrove/);
       assert.match(await setup.innerText(), /Move DockGrove\.app into Applications or that folder, then open it from its new location/);
+      const runningCopy = page.getByText('To check which copy opened', {exact: false});
+      assert.match(await runningCopy.innerText(), /menu bar icon and open Help\. Choose About DockGrove to see its version or Show Running Copy in Finder to locate the app you opened\./);
       const access = page.getByText('The Development review build opens', {exact: false});
       assert.match(await access.innerText(), /needs no license key/);
       assert.match(await access.innerText(), /Activate DockGrove.*In Access, paste the key into License key and choose Activate\./s);

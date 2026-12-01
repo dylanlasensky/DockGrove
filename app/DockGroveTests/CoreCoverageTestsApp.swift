@@ -679,6 +679,55 @@ private final class CoreLayoutScreen: NSScreen {
         XCTAssertFalse(delegate.model.defaults.bool(forKey: "hasLaunched02"), "native tests don't record first launch")
     }
 
+    func testHelpMenuFindsTheRunningCopyAndShowsNativeAbout() async throws {
+        let app = delegate()
+        launch(app)
+        let menu = try XCTUnwrap(app.status.menu?.item(withTitle: "Help")?.submenu)
+        let appMenu = try XCTUnwrap(NSApp.mainMenu?.items.first?.submenu)
+        XCTAssertEqual(appMenu.items.first?.action, #selector(AppDelegate.showAbout))
+        XCTAssertEqual(NSApp.helpMenu?.item(withTitle: "DockGrove Help")?.keyEquivalent, "?")
+
+        let previous = DockSystemEffect.handler
+        var support: URL?
+        var revealed: [URL] = []
+        DockSystemEffect.handler = { effect in
+            switch effect {
+            case let .open(url): support = url
+            case let .reveal(urls): revealed = urls
+            default: XCTFail("Unexpected help action")
+            }
+        }
+        defer { DockSystemEffect.handler = previous }
+        func choose(_ title: String) throws {
+            let item = try XCTUnwrap(menu.item(withTitle: title))
+            menu.performActionForItem(at: menu.index(of: item))
+        }
+        try choose("DockGrove Help")
+        XCTAssertEqual(support?.absoluteString, "https://dockgrove.com/support")
+        try choose("Show Running Copy in Finder")
+        XCTAssertEqual(revealed, [Bundle.main.bundleURL])
+
+        let visible = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
+        func newlyOpened() -> NSWindow? {
+            NSApp.windows.first { $0.isVisible && !visible.contains($0.windowNumber) }
+        }
+        try choose("About DockGrove")
+        _ = await coreAppWait(2) { newlyOpened() != nil }
+        let panel = try XCTUnwrap(newlyOpened(), "The status menu should open the system About window")
+        defer { panel.orderOut(nil) }
+        func text(in view: NSView) -> [String] {
+            let value = (view as? NSTextField)?.stringValue ?? (view as? NSTextView)?.string
+            return [value].compactMap { $0 } + view.subviews.flatMap(text(in:))
+        }
+        let content = text(in: try XCTUnwrap(panel.contentView)).joined(separator: " ")
+        for key in ["CFBundleDisplayName", "CFBundleShortVersionString", "CFBundleVersion"] {
+            let value = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: key) as? String)
+            XCTAssertTrue(content.contains(value), "About should show \(key) from this copy. Saw \(content)")
+        }
+        try choose("About DockGrove")
+        XCTAssertTrue(newlyOpened() === panel, "About reuses the same window")
+    }
+
     func testLaunchLifecycleAndActions() async throws {
         let preferences = suite()
         preferences.set(true, forKey: "replacementEnabled")
@@ -691,7 +740,7 @@ private final class CoreLayoutScreen: NSScreen {
         XCTAssertTrue(model.replacingDock, "saved replacement preference is re-applied at launch")
         SystemDock.store.removeObject(forKey: DockRestoration.key)
         XCTAssertTrue(preferences.bool(forKey: "hasLaunched02"), "first launch records hasLaunched02")
-        XCTAssertEqual(delegate.status.menu?.items.compactMap(\.action), [
+        XCTAssertEqual(delegate.status.menu?.items.filter { $0.target === delegate }.compactMap(\.action), [
             #selector(AppDelegate.focusDock(_:)), #selector(AppDelegate.showSettings),
             #selector(AppDelegate.toggleHiding), #selector(AppDelegate.toggleVisibility),
             #selector(AppDelegate.refresh), #selector(AppDelegate.restore), #selector(AppDelegate.quit)
