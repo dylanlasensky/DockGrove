@@ -92,7 +92,7 @@ export default function RefinedLanding(){
   const pickPack = (index: number) => setPalette({packIndex: index, accent: signature(ACCENT_PACKS[index])});
   const [petIndex,setPetIndex]=useState(0);
   const prefersDark=usePrefersDark();
-  const focus=useSectionFocus([...NAV.map(n=>n.id),"more","questions","download"]);
+  const focus=useSectionFocus([...NAV.map(n=>n.id),"download"]);
   const light:Light=mood==="Automatic"?null:mood==="Pearl";
   const [menu,setMenu]=useState(false);
   const menuButton=useRef<HTMLButtonElement>(null);
@@ -121,9 +121,9 @@ export default function RefinedLanding(){
         <button ref={menuButton} type="button" className={s.menu} aria-label="Toggle navigation" aria-expanded={menu} aria-controls="main-navigation-links" onClick={()=>setMenu(!menu)}>☰</button>
         <div id="main-navigation-links" className={`${s.navLinks} ${menu?s.open:""}`}>
           {NAV.map(n=><a key={n.id} href={`#${n.id}`} className={focus===n.id?s.navActive:""} aria-current={focus===n.id?"location":undefined} onClick={()=>setMenu(false)}>{n.label}</a>)}
-          <a className={s.mobileReleaseLink} href="#download" onClick={()=>setMenu(false)}>Release details</a>
+          <a className={`${s.mobileReleaseLink} ${focus==="download"?s.navActive:""}`} href="#download" aria-current={focus==="download"?"location":undefined} onClick={()=>setMenu(false)}>Release details</a>
         </div>
-        <a className={s.button} href="#download">Release details</a>
+        <a className={s.button} href="#download" aria-current={focus==="download"?"location":undefined}>Release details</a>
       </nav>
     </header>
     <main id="main" tabIndex={-1}>
