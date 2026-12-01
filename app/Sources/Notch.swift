@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import QuickLook
 import Combine
 
 /// Derives the camera housing from Apple's public display geometry, never a model-name list.
@@ -396,6 +397,7 @@ struct NotchShelfView: View {
     @State private var query = ""
     @State private var page = 0
     @State private var forward = true
+    @State private var shelfPreview: URL?
     private var search: String { AppSearchIndex.fold(query) }
     private var widgets: [ToolKind] {
         model.notchWidgets.filter { $0 != .files && (search.isEmpty || AppSearchIndex.fold($0.title).contains(search)) }
@@ -462,6 +464,7 @@ struct NotchShelfView: View {
                 if controller.fileDragActive { RoundedRectangle(cornerRadius: 18).stroke(.green.opacity(0.6), lineWidth: 2).padding(2).allowsHitTesting(false) }
             }
             .buttonStyle(.plain).preferredColorScheme(.dark)
+            .quickLookPreview($shelfPreview)
     }
     private func show(_ slide: Int) {
         forward = slide >= page
@@ -502,7 +505,7 @@ struct NotchShelfView: View {
         case .home: NotchHomeView(model: model, kit: model.toolkit, controller: controller)
         case .widget(let kind): widget(kind)
         case .noMatches: Text("No matching widgets").font(.caption).foregroundStyle(.secondary).frame(width: 200)
-        case .tray(let tray): NotchTrayView(model: model, kit: model.toolkit, controller: controller, item: tray)
+        case .tray(let tray): NotchTrayView(model: model, kit: model.toolkit, controller: controller, item: tray, previewURL: $shelfPreview)
         }
     }
     private func tab(_ title: String, files: Bool) -> some View {

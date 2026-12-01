@@ -275,6 +275,7 @@ struct NotchTrayView: View {
     @ObservedObject var kit: Toolkit
     @ObservedObject var controller: NotchController
     let item: NotchTrayItem
+    @Binding var previewURL: URL?
     var body: some View {
         Group {
             switch item {
@@ -288,7 +289,7 @@ struct NotchTrayView: View {
         }.frame(height: 84).help(controller.trayMessage ?? "File shortcuts: removing them leaves the originals unchanged.")
     }
     private func trayItem(_ path: String) -> some View {
-        ShelfShortcutRow(kit: kit, key: path, inNotch: true, removed: {
+        ShelfShortcutRow(kit: kit, key: path, previewURL: $previewURL, inNotch: true, removed: {
             controller.trayMessage = "Shortcut removed. Original file is unchanged."
         })
         .padding(.horizontal, 16).frame(maxWidth: .infinity).frame(height: 84)

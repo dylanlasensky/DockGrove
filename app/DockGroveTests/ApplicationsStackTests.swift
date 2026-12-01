@@ -328,11 +328,17 @@ import SwiftUI
     }
 
     func testAppChoicePanelsFinishTheirAnimatedPresentationAndDismissal() async throws {
-        let panel = NSPanel(contentRect: NSRect(x: 40, y: 40, width: 120, height: 80),
-                            styleMask: .borderless, backing: .buffered, defer: false)
+        // The hosted Window Server can cover every test window. Supply its
+        // visibility report while exercising the real panel animator and callbacks.
+        final class UnoccludedPanel: NSPanel {
+            override var occlusionState: NSWindow.OcclusionState { .visible }
+        }
+        let panel = UnoccludedPanel(contentRect: NSRect(x: -20_000, y: -20_000, width: 120, height: 80),
+                                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
         defer { panel.close() }
-        panel.contentView = NSView()
+        let content = NSView()
+        panel.contentView = content
         panel.showAppChoices(duration: 0.02, reduceMotion: false) { shown in
             XCTAssertEqual(shown.alphaValue, 0)
             shown.orderFront(nil)
@@ -341,9 +347,29 @@ import SwiftUI
         XCTAssertTrue(panel.isVisible)
         XCTAssertEqual(panel.alphaValue, 1, accuracy: 0.01)
         panel.dismissAppChoices(duration: 0.02, reduceMotion: false)
+        XCTAssertTrue(panel.contentView === content, "The panel keeps its contents through the fade")
         for _ in 0..<100 where panel.contentView != nil { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertFalse(panel.isVisible)
         XCTAssertNil(panel.contentView)
+        XCTAssertEqual(panel.alphaValue, 0, accuracy: 0.01, "The native animator completed its fade")
+    }
+
+    func testDismissedAppChoicesReleaseTheirHiddenContentsImmediately() {
+        let frame = NSRect(x: -20_000, y: -20_000, width: 200, height: 100)
+        let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        panel.contentView = NSView()
+        panel.orderBack(nil)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(panel.occlusionState.contains(.visible))
+        panel.dismissAppChoices(duration: 10, reduceMotion: false)
+        XCTAssertNil(panel.contentView, "An offscreen stack has nothing to fade")
+
+        panel.contentView = NSView()
+        XCTAssertFalse(panel.isVisible)
+        panel.dismissAppChoices(duration: 10, reduceMotion: false)
+        XCTAssertNil(panel.contentView, "The chooser hidden for Finder's file picker can finish immediately")
     }
 
     /// Reduce Transparency and Increase Contrast, offscreen: opaque plates, a full border and a clear gap.

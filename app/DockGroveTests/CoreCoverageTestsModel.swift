@@ -784,7 +784,9 @@ private func usageResponse() throws -> UsageResponse {
         let movedKey = try XCTUnwrap(reopened.files.first)
         let refreshed = await reopened.refreshShelfFile(movedKey)
         XCTAssertEqual(refreshed?.resolvingSymlinksInPath(), moved.resolvingSymlinksInPath())
-        try Data("saved edit".utf8).write(to: moved, options: .atomic)
+        let editor = try FileHandle(forWritingTo: moved)
+        try editor.write(contentsOf: Data("saved edit".utf8))
+        try editor.close()
         XCTAssertEqual(try String(contentsOf: XCTUnwrap(reopened.shelfFile(at: movedKey)), encoding: .utf8), "saved edit")
         _ = await reopened.refreshShelfFile(movedKey)
         let afterEditing = directory.appendingPathComponent("Edited drawing.txt")
@@ -796,12 +798,87 @@ private func usageResponse() throws -> UsageResponse {
         XCTAssertTrue(FileManager.default.fileExists(atPath: afterEditing.path))
     }
 
+    func testShelfRecognizesCoordinatedDocumentSavesAndUpgradesOlderShortcuts() async throws {
+        let store = defaults()
+        let document = directory.appendingPathComponent("Tracked.txt")
+        let draft = directory.appendingPathComponent("Save in progress.txt")
+        try Data("draft".utf8).write(to: document)
+        XCTAssertEqual(chflags(document.path, UInt32(UF_TRACKED)), 0)
+        let reference = try XCTUnwrap(ShelfFileReference(url: document))
+        let stamp = try XCTUnwrap(reference.documentStamp)
+        var oldRecord = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(reference)) as? [String: Any])
+        oldRecord.removeValue(forKey: "documentStamp")
+        store.set([document.path], forKey: "shelfFiles")
+        store.set(try JSONSerialization.data(withJSONObject: [document.path: oldRecord]), forKey: "shelfReferences")
+        let kit = Toolkit(store: store)
+        XCTAssertNil(kit.shelfReferences[document.path]?.documentStamp)
+        _ = await kit.refreshShelfFile(document.path)
+        XCTAssertEqual(kit.shelfReferences[document.path]?.documentStamp, stamp)
+
+        try Data("saved by the editor".utf8).write(to: draft)
+        _ = try FileManager.default.replaceItemAt(document, withItemAt: draft)
+        let replacement = try XCTUnwrap(ShelfFileReference(url: document))
+        XCTAssertNotEqual(replacement.identity, reference.identity)
+        XCTAssertEqual(replacement.documentStamp, stamp)
+        let saved = try XCTUnwrap(kit.shelfFile(at: document.path))
+        XCTAssertEqual(try Data(contentsOf: saved), Data("saved by the editor".utf8))
+        XCTAssertEqual(saved.path, document.path)
+        _ = await kit.refreshShelfFile(document.path)
+        XCTAssertEqual(kit.files, [document.path])
+        XCTAssertEqual(Toolkit(store: store).shelfReferences[document.path]?.identity, replacement.identity)
+        let moved = directory.appendingPathComponent("Final.txt")
+        try FileManager.default.moveItem(at: document, to: moved)
+        XCTAssertEqual(kit.shelfFile(at: document.path)?.standardizedFileURL, moved.standardizedFileURL)
+    }
+
+    func testShelfRequiresReselectionForAmbiguousSameNameReplacements() async throws {
+        for atomicSave in [false, true] {
+            let store = defaults()
+            let kit = Toolkit(store: store)
+            let document = directory.appendingPathComponent(atomicSave ? "Atomic.txt" : "Deleted.txt")
+            let other = directory.appendingPathComponent("Keep-" + document.lastPathComponent)
+            try Data("original".utf8).write(to: document)
+            try Data("keep".utf8).write(to: other)
+            XCTAssertEqual(chflags(document.path, UInt32(UF_TRACKED)), 0)
+            kit.addFile(document)
+            kit.addFile(other)
+            let original = try XCTUnwrap(kit.shelfReferences[document.path])
+            var record = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
+            record.removeValue(forKey: "identity")
+            let bookmarkOnly = try JSONDecoder().decode(ShelfFileReference.self, from: JSONSerialization.data(withJSONObject: record))
+            XCTAssertEqual(bookmarkOnly.resolve()?.standardizedFileURL, document.standardizedFileURL)
+            if atomicSave {
+                try Data("new contents".utf8).write(to: document, options: .atomic)
+            } else {
+                try FileManager.default.removeItem(at: document)
+                try Data("different document".utf8).write(to: document)
+            }
+            let newFile = try XCTUnwrap(ShelfFileReference(url: document))
+            XCTAssertNotEqual(original.identity, newFile.identity)
+            XCTAssertNotEqual(original.documentStamp, newFile.documentStamp)
+            XCTAssertNil(bookmarkOnly.resolve(), "A stale bookmark alone cannot identify a new file at the former name")
+            XCTAssertNil(kit.shelfFile(at: document.path))
+            let unavailable = await kit.refreshShelfFile(document.path)
+            XCTAssertNil(unavailable)
+            let reopened = Toolkit(store: store)
+            XCTAssertNil(reopened.shelfFile(at: document.path))
+            XCTAssertEqual(reopened.shelfReferences[document.path], original)
+            XCTAssertTrue(reopened.reconnectShelfFile(document.path, to: document))
+            XCTAssertEqual(reopened.shelfReferences[document.path]?.identity, newFile.identity)
+            XCTAssertEqual(reopened.files, [document.path, other.path])
+            XCTAssertEqual(Toolkit(store: store).shelfFile(at: document.path)?.path, document.path)
+        }
+    }
+
     func testShelfSharesTheOriginalEvenWhenFinderReusesItsOldName() async throws {
         let original = directory.appendingPathComponent("To share.txt")
         let moved = directory.appendingPathComponent("Renamed for sharing.txt")
         try Data("chosen document".utf8).write(to: original)
-        let reference = try XCTUnwrap(ShelfFileReference(url: original))
-        func exportedURL() async throws -> URL {
+        let store = defaults()
+        let kit = Toolkit(store: store)
+        kit.addFile(original)
+        let reference = try XCTUnwrap(kit.shelfReferences[original.path])
+        func exportedURL(_ reference: ShelfFileReference) async throws -> URL {
             let provider = NSItemProvider()
             provider.register(reference)
             return try await withCheckedThrowingContinuation { done in
@@ -810,13 +887,18 @@ private func usageResponse() throws -> UsageResponse {
         }
         try FileManager.default.moveItem(at: original, to: moved)
         try Data("unrelated document".utf8).write(to: original)
-        let shared = try await exportedURL()
+        let shared = try await exportedURL(reference)
         XCTAssertEqual(try String(contentsOf: shared, encoding: .utf8), "chosen document")
         try FileManager.default.removeItem(at: moved)
-        do {
-            _ = try await exportedURL()
-            XCTFail("A delayed share must not send an unrelated replacement")
-        } catch { XCTAssertTrue(FileManager.default.fileExists(atPath: original.path)) }
+        let unavailable = await kit.refreshShelfFile(original.path)
+        XCTAssertNil(unavailable)
+        let refreshed = try XCTUnwrap(Toolkit(store: store).shelfReferences[original.path])
+        for snapshot in [reference, refreshed] {
+            do {
+                _ = try await exportedURL(snapshot)
+                XCTFail("Refreshing a shortcut or handing it to Share must not send an unrelated replacement")
+            } catch { XCTAssertTrue(FileManager.default.fileExists(atPath: original.path)) }
+        }
     }
 
     func testUndoShelfRemovalPreservesLaterAdditionsAndRestoresTracking() throws {
@@ -852,6 +934,8 @@ private func usageResponse() throws -> UsageResponse {
         let kit = Toolkit(store: store)
         XCTAssertEqual(kit.shelfFile(at: existing.path)?.path, existing.path)
         XCTAssertNil(kit.shelfFile(at: missing.path))
+        XCTAssertFalse(kit.reconnectShelfFile(missing.path, to: existing), "An unmounted legacy row already owns this path")
+        XCTAssertEqual(kit.files, [missing.path, existing.path])
         let absent = await kit.refreshShelfFile(missing.path)
         XCTAssertNil(absent)
         let found = await kit.refreshShelfFile(existing.path)
@@ -979,6 +1063,114 @@ private func usageResponse() throws -> UsageResponse {
         XCTAssertTrue(dock.runningApplication(pinned) === otherProcess)
         XCTAssertEqual(dock.runningApps, [first])
         XCTAssertEqual(dock.apps, [pinned], "The saved pin keeps its original URL and position")
+    }
+
+    func testPinningAnApplicationThroughTwoPathsKeepsItsOriginalShortcutAndUndo() throws {
+        let target = try makeApp("Editor")
+        let secondInstall = try makeApp("Editor", in: directory.appendingPathComponent("Other"))
+        let link = directory.appendingPathComponent("Work Editor.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target.url)
+        let shortcut = DockApp(url: link)
+        let dock = model()
+        dock.apps = []
+        dock.toolkit.showRunning = false
+        XCTAssertEqual(dock.pinDroppedApplications([link, target.url, secondInstall.url]), shortcut)
+        XCTAssertEqual(dock.apps, [shortcut, secondInstall])
+        XCTAssertEqual(dock.defaults.stringArray(forKey: "apps"), [shortcut.id, secondInstall.id])
+        XCTAssertEqual(DockApp.savedApps([shortcut.id, target.id, secondInstall.id]), [shortcut, secondInstall])
+        let change = dock.studioHistory.last?.id
+        XCTAssertEqual(dock.pinDroppedApplications([target.url]), shortcut, "Return the existing tile so it can be shown on its page")
+        XCTAssertFalse(dock.chooseApp(target, replacing: secondInstall))
+        let installedItem = DockStudioItem(kind: .app, value: target.id)
+        XCTAssertTrue(dock.studioItemVisibility(installedItem).wrappedValue)
+        XCTAssertFalse(dock.placeStudioItem(installedItem))
+        XCTAssertFalse(dock.placeStudioItem(installedItem, before: "app:" + shortcut.id))
+        XCTAssertEqual(dock.studioHistory.last?.id, change)
+        XCTAssertEqual(dock.apps, [shortcut, secondInstall])
+        dock.studioItemVisibility(installedItem).wrappedValue = false
+        XCTAssertEqual(dock.apps, [secondInstall])
+        dock.undoStudioLayout()
+        XCTAssertEqual(dock.apps, [shortcut, secondInstall])
+        let index = AppSearchIndex([.init(path: target.id, name: "Editor"), .init(path: secondInstall.id, name: "Editor")])
+        XCTAssertEqual(index.record(for: shortcut)?.path, target.id)
+        XCTAssertEqual(index.search("", includingPins: [shortcut, target, secondInstall]), [shortcut, secondInstall])
+        for query in ["Work Editor", "WE", "Work", "ork E", "ed wo"] {
+            XCTAssertEqual(index.search(query, includingPins: [shortcut]), [shortcut], query)
+        }
+        XCTAssertEqual(index.recordingLaunch(of: shortcut, query: "office")?.search("office"), [target])
+        dock.undoStudioLayout()
+        XCTAssertTrue(dock.apps.isEmpty)
+    }
+
+    func testGenuineFinderAliasesPinTheirApplicationAndIgnoreNonApplications() throws {
+        let target = try makeApp("Paper")
+        let second = try makeApp("Other")
+        let note = directory.appendingPathComponent("note.txt")
+        try Data("example".utf8).write(to: note)
+        func alias(to url: URL, named name: String) throws -> URL {
+            let path = directory.appendingPathComponent(name)
+            let bookmark = try url.bookmarkData(options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil)
+            try URL.writeBookmarkData(bookmark, to: path)
+            XCTAssertEqual(try path.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile, true)
+            return path
+        }
+        let shortcut = try alias(to: target.url, named: "My notebook")
+        let documentAlias = try alias(to: note, named: "My note.app")
+        let dock = model()
+        dock.apps = []
+        dock.toolkit.showRunning = false
+        dock.chooseApplicationFile = { _ in shortcut }
+        let picked = try XCTUnwrap(dock.pickApplicationFile())
+        XCTAssertEqual(picked, target, "The chooser should name the application being added")
+        XCTAssertTrue(dock.chooseApp(picked, replacing: nil))
+        XCTAssertEqual(dock.apps, [target])
+        let change = dock.studioHistory.last?.id
+        XCTAssertNil(dock.pinDroppedApplications([try XCTUnwrap(URL(string: "https://example.invalid/Paper.app"))]))
+        XCTAssertFalse(dock.removeStudioItem(DockStudioItem(kind: .app, value: "Paper.app")))
+        XCTAssertEqual(dock.pinDroppedApplications([note, documentAlias, shortcut]), target)
+        XCTAssertFalse(dock.chooseApp(DockApp(url: shortcut), replacing: target))
+        XCTAssertEqual(dock.studioHistory.last?.id, change)
+        dock.undoStudioLayout()
+        XCTAssertTrue(dock.apps.isEmpty)
+        XCTAssertEqual(dock.pinDroppedApplications([shortcut, target.url, second.url]), target)
+        XCTAssertEqual(dock.apps, [target, second])
+        let aliasItem = DockStudioItem(kind: .app, value: shortcut.standardizedFileURL.path)
+        XCTAssertTrue(dock.removeStudioItem(aliasItem))
+        XCTAssertEqual(dock.apps, [second])
+        XCTAssertTrue(dock.placeStudioItem(aliasItem, before: "app:" + second.id))
+        XCTAssertEqual(dock.apps, [target, second])
+        try FileManager.default.removeItem(at: target.url)
+        let afterRemoval = dock.studioHistory.last?.id
+        XCTAssertNil(dock.pinDroppedApplications([shortcut, documentAlias, note]))
+        XCTAssertEqual(dock.studioHistory.last?.id, afterRemoval)
+        let missingPin = DockStudioItem(kind: .app, value: target.id)
+        XCTAssertTrue(dock.studioItemVisibility(missingPin).wrappedValue)
+        XCTAssertTrue(dock.removeStudioItem(missingPin), "A user can still remove a disconnected pin")
+        XCTAssertEqual(dock.apps, [second])
+    }
+
+    func testPinningRechecksARetargetedLinkWithoutMovingItsOriginalTile() throws {
+        let first = try makeApp("Old")
+        let second = try makeApp("New")
+        let link = directory.appendingPathComponent("Current.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: first.url)
+        let pin = DockApp(url: link), dock = model()
+        dock.apps = [pin]
+        let linksFolder = directory.appendingPathComponent("Shortcuts")
+        try FileManager.default.createDirectory(at: linksFolder, withIntermediateDirectories: true)
+        let indexedLink = linksFolder.appendingPathComponent("Listed.app")
+        try FileManager.default.createSymbolicLink(at: indexedLink, withDestinationURL: first.url)
+        let scanned = AppSearchIndex(Toolkit.applicationRecords([linksFolder.path]))
+        XCTAssertEqual(scanned.search("Listed", includingPins: [first]), [first])
+        XCTAssertEqual(scanned.search("Old", includingPins: [first]), [first])
+        XCTAssertEqual(dock.pinDroppedApplications([first.url]), pin)
+        try FileManager.default.removeItem(at: link)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: second.url)
+        XCTAssertEqual(dock.pinDroppedApplications([second.url]), pin)
+        XCTAssertEqual(dock.pinDroppedApplications([first.url]), first)
+        XCTAssertEqual(dock.apps, [pin, first])
+        dock.undoStudioLayout()
+        XCTAssertEqual(dock.apps, [pin])
     }
 
     func testLiveLaunchOfMissingApplicationReportsFailure() async {

@@ -226,13 +226,20 @@ extension DockModel {
         guard canUseFeatures, item.id != target else { return false }
         if let target, !studioEntries.contains(where: { $0.id == target }) { return false }
         if let shape = item.shape, WidgetShapeStyle(rawValue: shape) == nil { return false }
+        var item = item
         switch item.kind {
         case .widget:
             guard let kind = ToolKind(rawValue: item.value), canAccess(kind) else { return false }
         case .app:
             guard item.value.hasPrefix("/") else { return false }
             let url = URL(fileURLWithPath: item.value).standardizedFileURL
-            guard url.path == item.value, DockApp(url: url).isAvailable else { return false }
+            guard url.path == item.value, let app = DockApp(url: url).applicationForPinning else { return false }
+            if let pin = pinnedApp(matching: app) {
+                // Adding the same installation by another name leaves its existing shortcut in place.
+                guard item.value == pin.id || target != nil else { return false }
+                item.value = pin.id
+            } else { item.value = app.id }
+            guard item.id != target else { return false }
         case .usage: guard canAccessAI else { return false }
         case .clock: break
         }
@@ -258,10 +265,16 @@ extension DockModel {
     private func containsStudioItem(_ item: DockStudioItem) -> Bool {
         switch item.kind {
         case .widget: return toolkit.enabled.contains(item.value)
-        case .app: return apps.contains { $0.id == item.value }
+        case .app: return studioPin(item) != nil
         case .clock: return showClock
         case .usage: return showUsageCard
         }
+    }
+
+    private func studioPin(_ item: DockStudioItem) -> DockApp? {
+        guard item.value.hasPrefix("/") else { return nil }
+        let app = DockApp(url: URL(fileURLWithPath: item.value))
+        return pinnedApp(matching: app.applicationForPinning ?? app)
     }
 
     func studioItemVisibility(_ item: DockStudioItem) -> Binding<Bool> {
@@ -272,7 +285,12 @@ extension DockModel {
     }
 
     @discardableResult func removeStudioItem(_ item: DockStudioItem) -> Bool {
-        guard canUseFeatures, containsStudioItem(item) else { return false }
+        guard canUseFeatures else { return false }
+        var item = item
+        if item.kind == .app {
+            guard let pin = studioPin(item) else { return false }
+            item.value = pin.id
+        } else if !containsStudioItem(item) { return false }
         if item.kind == .app { rememberTileOrder() } else { rememberStudioLayout() }
         switch item.kind {
         case .widget: toolkit.enabled.removeAll { $0 == item.value }

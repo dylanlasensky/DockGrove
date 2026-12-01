@@ -24,6 +24,12 @@ struct AppSearchIndex {
             aliases + linkedPaths.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent }
         }
 
+        /// A shortcut can carry history when it is the surviving path to a moved app.
+        /// A different installation that still has its own catalog row keeps its history.
+        func canSupplyHistory(for newPath: String, installedPaths: Set<String>) -> Bool {
+            path == newPath || !installedPaths.contains(path)
+        }
+
         mutating func learn(_ term: String) {
             let count = lookups[term, default: 0]
             lookups[term] = count == .max ? count : count + 1
@@ -95,13 +101,27 @@ struct AppSearchIndex {
     }
 
     var count: Int { records.count }
-    func name(of app: DockApp) -> String { record(atPath: app.id)?.name ?? app.name }
+    func name(of app: DockApp) -> String {
+        if byPath[app.id] != nil { return record(for: app)?.name ?? app.name }
+        return record(atPath: app.id)?.name ?? app.name
+    }
     private func index(atPath path: String) -> Int? {
         if let exact = byPath[path] { return exact }
         guard let matches = byFoldedPath[Self.fold(path)], matches.count == 1 else { return nil }
         return matches[0]
     }
     func record(atPath path: String) -> Record? { index(atPath: path).map { records[$0] } }
+    private func installationIndex(of app: DockApp, matchLegacySpelling: Bool = false) -> Int? {
+        let path = app.id
+        let cached = byPath[path]
+        if let cached, records[cached].path == path { return cached }
+        let installation = DockApp.installationPath(app.url)
+        if installation != path { return byPath[installation] }
+        return matchLegacySpelling ? index(atPath: path) : cached
+    }
+    func record(for app: DockApp) -> Record? {
+        installationIndex(of: app, matchLegacySpelling: true).map { records[$0] }
+    }
     func app(atPath path: String) -> DockApp? { index(atPath: path).map { apps[$0] } }
     func app(bundleIdentifier: String) -> DockApp? { byBundle[Self.fold(bundleIdentifier)].map { apps[$0] } }
     /// Apps whose name or any alias equals `term`.
@@ -114,22 +134,61 @@ struct AppSearchIndex {
         let folded = Self.fold(query)
         var displayed = apps
         var represented = Set<Int>()
+        var shortcutNames: [Int: [String]] = [:]
+        var exactLinkedPins: [Int] = []
+        var redirected: [Int: Set<String>] = [:]
         var external: [DockApp] = []
         for pin in pins {
             let path = pin.id
-            if let index = index(atPath: path), represented.insert(index).inserted {
+            let current = installationIndex(of: pin)
+            if let former = byPath[path], former != current {
+                redirected[former, default: []].insert(path)
+            }
+            if let index = current {
+                if isExactLinkedPin(pin, record: records[index], query: folded) { exactLinkedPins.append(index) }
+                if records[index].path != path, byPath[path] != index {
+                    shortcutNames[index, default: []].append(Self.fold(pin.name))
+                }
+                guard represented.insert(index).inserted else { continue }
                 // Show the user's actual pin so the Library can remove it even when it is a link.
-                if records[index].path != path { displayed[index] = pin }
+                if records[index].path != path {
+                    displayed[index] = pin
+                }
             } else if !availableOnly || pin.isAvailable { external.append(pin) }
         }
         guard !folded.isEmpty else { return displayed + external }
+        // Finder can redirect a link between scans. Only its former app needs corrected
+        // search terms. Keep independently configured aliases that happen to share its name.
+        var revisedTerms: [Int: [String]] = [:]
+        var revisedAbbreviations: [Int: Set<String>] = [:]
+        for (index, paths) in redirected {
+            var record = records[index]
+            record.linkedPaths.removeAll(where: paths.contains)
+            let aliases = record.searchNames.map(Self.fold)
+            revisedTerms[index] = [foldedNames[index]] + aliases
+            revisedAbbreviations[index] = Self.nameAbbreviations(foldedNames[index]).union(aliases.map(Self.compact))
+        }
         let compact = Self.compact(folded)
         var seen = Set<Int>(), ranked: [DockApp] = []
         func take(_ index: Int) { if seen.insert(index).inserted { ranked.append(displayed[index]) } }
-        (learned[folded] ?? []).forEach { take($0.index) }
-        (byTerm[folded] ?? []).forEach(take)
-        if compact != folded { (byTerm[compact] ?? []).forEach(take) }
-        (abbreviations[compact] ?? []).forEach(take)
+        func takeExact(_ term: String) {
+            for index in byTerm[term] ?? [] where revisedTerms[index]?.contains(term) != false { take(index) }
+        }
+        exactLinkedPins.forEach(take)
+        for match in learned[folded] ?? [] {
+            // A lookup learned under an old shortcut's actual name should follow the shortcut.
+            if let revised = revisedAbbreviations[match.index], !revised.contains(compact),
+               abbreviations[compact]?.contains(match.index) == true { continue }
+            take(match.index)
+        }
+        takeExact(folded)
+        if compact != folded { takeExact(compact) }
+        for index in abbreviations[compact] ?? [] where revisedAbbreviations[index]?.contains(compact) != false { take(index) }
+        for index in shortcutNames.keys.sorted() {
+            if shortcutNames[index]!.contains(where: { $0 == folded || (compact.count > 1 && Self.nameAbbreviations($0).contains(compact)) }) {
+                take(index)
+            }
+        }
 
         let words: [Substring] = folded.split(whereSeparator: \.isWhitespace).sorted { $0.count > $1.count }
         // A partial word can stand for each word of a name, in either order. Try the
@@ -156,7 +215,8 @@ struct AppSearchIndex {
         }
         var others: [DockApp] = []
         for index in records.indices where !seen.contains(index) {
-            let terms = [foldedNames[index]] + foldedAliases[index]
+            var terms = revisedTerms[index] ?? ([foldedNames[index]] + foldedAliases[index])
+            if let shortcuts = shortcutNames[index] { terms.append(contentsOf: shortcuts) }
             if terms.contains(where: { $0.hasPrefix(folded) }) { take(index) }
             else if terms.contains(where: { $0.contains(folded) }) || (includePaths && foldedPaths[index].contains(folded)) { others.append(displayed[index]) }
             else if matchesWords(in: terms) { partialWords.append(displayed[index]) }
@@ -164,10 +224,18 @@ struct AppSearchIndex {
         return ranked + pinnedPrefixes + others + pinnedSubstrings + partialWords
     }
 
+    /// A Finder shortcut's own name opens its current destination even if that name was
+    /// previously learned for the former one. Ordinary app searches keep their usual ranking.
+    private func isExactLinkedPin(_ pin: DockApp, record: Record, query: String) -> Bool {
+        guard !query.isEmpty, record.path != pin.id || !record.linkedPaths.isEmpty,
+              Self.fold(pin.url.deletingPathExtension().lastPathComponent) == query else { return false }
+        return record.path != pin.id || DockApp.installationPath(pin.url) != pin.id
+    }
+
     /// The catalog after `app` was opened from a search for `query`, or nil when nothing should be learned.
     func recordingLaunch(of app: DockApp, query: String) -> AppSearchIndex? {
         let term = Self.learnedTerm(for: query)
-        guard !term.isEmpty, let index = index(atPath: app.id) else { return nil }
+        guard !term.isEmpty, let index = installationIndex(of: app, matchLegacySpelling: true) else { return nil }
         var updated = self
         updated.revision = UUID()
         updated.records[index].learn(term)
@@ -346,6 +414,7 @@ final class AppIndexStore: @unchecked Sendable {
     func reconcile(_ scanned: [AppSearchIndex.Record]) -> [AppSearchIndex.Record] {
         Self.queue.sync {
             guard let latest = read() else { return scanned }
+            let scannedPaths = Set(scanned.map(\.path))
             var byPath: [String: AppSearchIndex.Record] = [:]
             for record in latest {
                 byPath[record.path] = record
@@ -355,7 +424,10 @@ final class AppIndexStore: @unchecked Sendable {
                 // Older catalogs could index an application and its symbolic link separately.
                 // Fold those actual saved histories together once when the paths are consolidated.
                 var seen = Set<String>()
-                let saved = ([found.path] + found.linkedPaths).compactMap { byPath[$0] }.filter { seen.insert($0.path).inserted }
+                let saved = ([found.path] + found.linkedPaths).compactMap { byPath[$0] }.filter { owner in
+                    // A redirected link must not copy a still-installed app's aliases or history.
+                    owner.canSupplyHistory(for: found.path, installedPaths: scannedPaths) && seen.insert(owner.path).inserted
+                }
                 guard let first = saved.first else { return found }
                 var merged = found
                 merged.aliases = first.aliases

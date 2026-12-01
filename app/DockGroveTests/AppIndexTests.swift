@@ -209,6 +209,62 @@ import XCTest
         XCTAssertNotEqual(saturated.revision, learned.revision)
     }
 
+    func testPinnedLinkRetargetedBetweenScansUsesItsCurrentApplication() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let apps = root.appendingPathComponent("Applications")
+        let old = DockApp(url: apps.appendingPathComponent("Editor One.app"))
+        let next = DockApp(url: apps.appendingPathComponent("Editor Two.app"))
+        let outside = DockApp(url: root.appendingPathComponent("Custom/External.app"))
+        let shortcut = DockApp(url: apps.appendingPathComponent("Current version.app"))
+        for app in [old, next, outside] { try manager.createDirectory(at: app.url, withIntermediateDirectories: true) }
+        try manager.createSymbolicLink(at: shortcut.url, withDestinationURL: old.url)
+        let index = AppSearchIndex([.init(path: old.id, name: "Editor One", aliases: ["vintage"],
+                                          lookups: ["current version": 4, "my classic": 2], linkedPaths: [shortcut.id]),
+                                    .init(path: next.id, name: "Editor Two")])
+        XCTAssertEqual(index.search("Current version", includingPins: [shortcut]), [shortcut])
+        try manager.removeItem(at: shortcut.url)
+        try manager.createSymbolicLink(at: shortcut.url, withDestinationURL: next.url)
+        XCTAssertEqual(index.search("Editor One", includingPins: [shortcut]), [old])
+        XCTAssertEqual(index.search("vintage", includingPins: [shortcut]), [old])
+        XCTAssertEqual(index.search("Editor Two", includingPins: [shortcut]), [shortcut])
+        XCTAssertEqual(index.search("Current version", includingPins: [shortcut]), [shortcut])
+        XCTAssertEqual(index.search("current", includingPins: [shortcut]), [shortcut])
+        XCTAssertEqual(index.search("Current version", includingPins: [next, shortcut]), [next])
+        XCTAssertEqual(index.search("my classic", includingPins: [shortcut]), [old])
+        XCTAssertEqual(index.name(of: shortcut), "Editor Two")
+        let learned = try XCTUnwrap(index.recordingLaunch(of: shortcut, query: "my editor"))
+        XCTAssertEqual(learned.search("my editor", includingPins: [shortcut]), [shortcut])
+        XCTAssertEqual(learned.record(for: next)?.lookups["my editor"], 1)
+        XCTAssertNil(learned.record(for: old)?.lookups["my editor"])
+        let store = AppIndexStore(url: nil, seedURL: nil)
+        store.save(learned.records)
+        var scanned = index.records
+        scanned[0].linkedPaths = []
+        scanned[1].linkedPaths = [shortcut.id]
+        let refreshed = AppSearchIndex(store.reconcile(scanned))
+        XCTAssertEqual(refreshed.record(for: next)?.lookups, ["my editor": 1])
+        XCTAssertEqual(refreshed.record(for: next)?.aliases, [])
+        XCTAssertEqual(refreshed.search("vintage", includingPins: [shortcut]), [old])
+        XCTAssertEqual(refreshed.search("Current version", includingPins: [shortcut]).first, shortcut)
+        XCTAssertEqual(AppSearchIndex(store.load()).record(for: old)?.lookups, index.records[0].lookups)
+        try manager.removeItem(at: shortcut.url)
+        try manager.createSymbolicLink(at: shortcut.url, withDestinationURL: outside.url)
+        XCTAssertEqual(index.search("Current version", includingPins: [shortcut]), [shortcut])
+        XCTAssertEqual(index.search("Editor One", includingPins: [shortcut]), [old])
+        XCTAssertEqual(index.name(of: shortcut), shortcut.name)
+        XCTAssertNil(index.record(for: shortcut))
+        XCTAssertNil(index.recordingLaunch(of: shortcut, query: "another editor"))
+        let fresh = Toolkit.applicationRecords([apps.path], cached: store.load()).filter { $0.path.hasPrefix(apps.path) }
+        let externalScan = AppSearchIndex(store.reconcile(fresh))
+        XCTAssertEqual(externalScan.record(for: shortcut)?.lookups, [:])
+        XCTAssertEqual(externalScan.record(for: shortcut)?.aliases, [])
+        XCTAssertEqual(externalScan.search("Current version", includingPins: [shortcut]).first, shortcut)
+        XCTAssertEqual(externalScan.search("vintage", includingPins: [shortcut]), [old])
+    }
+
     func testScanReconcilesWithLatestLearningAndKeepsDistinctAppPaths() throws {
         let store = AppIndexStore(url: nil, seedURL: nil)
         let upper = AppSearchIndex.Record(path: "/Apps/Tool.app", name: "Studio", aliases: ["design"])
@@ -313,7 +369,10 @@ import XCTest
         let pinnedLink = DockApp(url: shortcut)
         XCTAssertEqual(index.search("Studio", includingPins: [pinnedLink]), [pinnedLink])
         XCTAssertEqual(index.search("Studio", includingPins: [pinnedLink], availableOnly: false), [pinnedLink])
-        XCTAssertEqual(index.search("", includingPins: [pinnedLink, DockApp(url: studio)]).filter { $0.id == shortcut.path || $0.id == studio.path }.count, 2)
+        let installed = DockApp(url: studio)
+        let savedCopies = [pinnedLink, installed]
+        XCTAssertEqual(index.search("", includingPins: savedCopies).filter(savedCopies.contains), [pinnedLink])
+        XCTAssertEqual(index.search("", includingPins: [installed, pinnedLink]).filter(savedCopies.contains), [installed])
         XCTAssertEqual(index.record(atPath: shortcut.path), primary)
         XCTAssertEqual(AppIndexYAML.decode(AppIndexYAML.encode(index.records)), index.records)
 
