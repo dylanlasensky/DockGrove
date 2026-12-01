@@ -349,6 +349,34 @@ import AppKit
         XCTAssertTrue(model.apps.isEmpty, "Opening the Dock manager does not pin or change anything")
     }
 
+    func testReturnFindsTheManagerAndOffersThePreviouslyRemovedDock() async throws {
+        let model = makeSettingsModel(self)
+        let workspace = DockWorkspace(defaults: model.defaults, testing: true)
+        workspace.add()
+        let archived = try XCTUnwrap(workspace.docks.first)
+        defer { UserDefaults().removePersistentDomain(forName: workspace.prefix + archived.id) }
+        archived.model.dockName = "School"
+        workspace.remove(archived.id)
+        model.toolkit.applicationRoots = []
+        model.toolkit.appIndexStore = AppIndexStore(url: nil, seedURL: nil)
+        var manager: SettingsHarness?
+        model.manageDocksAction = {
+            manager = SettingsHarness(DockWorkspaceView(workspace: workspace, primary: model), width: 540, height: 420)
+        }
+        defer { model.manageDocksAction = nil; manager?.close() }
+
+        let view = SettingsView(model: model, section: .library, purchases: store, terminate: { _ in })
+            .environment(\.studioAccess, .fixed(tier: .full))
+        let studio = SettingsHarness(view, width: 735, height: 520, keyWindow: true)
+        defer { studio.close() }
+        try await studio.submitSettingsSearch("recover deleted Dock", expecting: "Manage docks")
+        let recovery = try XCTUnwrap(manager)
+        XCTAssertTrue(workspace.docks.isEmpty, "Searching leaves the restore decision to the user")
+        recovery.press("Restore School")
+        XCTAssertEqual(workspace.docks.map(\.id), [archived.id])
+        XCTAssertEqual(workspace.docks.first?.model.dockName, "School")
+    }
+
     func testSettingsSearchChoosesResultsWithoutLeavingTheField() async throws {
         let model = makeSettingsModel(self)
         model.toolkit.appIndexStore = AppIndexStore(url: nil)
@@ -603,6 +631,12 @@ import AppKit
         for query in ["manage docks", "add a dock", "create another dock", "rename my dock", "hide an extra dock"] {
             XCTAssertEqual(StudioSettingsTask.matches(query, primary: false, activated: true).first?.title, "Manage docks", query)
         }
+        for query in ["restore removed Dock", "recover deleted Dock", "restore an extra dock", "recover my dock", "removed docks"] {
+            XCTAssertEqual(StudioSettingsTask.matches(query, primary: true, activated: true).map(\.title), ["Manage docks"], query)
+        }
+        XCTAssertTrue(StudioSettingsTask.matches("recover deleted Dock", primary: true, activated: false).isEmpty)
+        XCTAssertEqual(StudioSettingsTask.matches("restore Apple Dock", primary: true, activated: true).map(\.title), ["Dock visibility"])
+        XCTAssertEqual(StudioSettingsTask.matches("restore saved layout", primary: true, activated: true).map(\.title), ["Saved layouts"])
         XCTAssertFalse(StudioSettingsTask.matches("remove app from my dock", primary: true, activated: true).contains { $0.command == .manageDocks })
         XCTAssertTrue(StudioSettingsTask.matches("manage docks", primary: true, activated: false).isEmpty)
         XCTAssertEqual(StudioSettingsTask.matches("snap windows", primary: true, activated: true).first?.title, "Window snapping")

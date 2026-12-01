@@ -310,7 +310,7 @@ func widgetDefaults() -> UserDefaults { UserDefaults(suiteName: "WidgetsCoverage
 /// so no test can reach a live panel, the general pasteboard, the network, or launch an app.
 @MainActor func widgetsIsolate(_ model: DockModel, file: StaticString = #filePath, line: UInt = #line) {
     model.openApplication = { url, _ in XCTFail("live launch of \(url.path)", file: file, line: line) }
-    model.chooseExportURL = { XCTFail("live save panel", file: file, line: line); return nil }
+    model.chooseExportURL = { _ in XCTFail("live save panel", file: file, line: line); return nil }
     model.chooseImportURL = { XCTFail("live open panel", file: file, line: line); return nil }
     model.fetchUsage = { _ in throw URLError(.notConnectedToInternet) }
     widgetsIsolate(model.toolkit, file: file, line: line)

@@ -152,7 +152,9 @@ export default function SupportPage() {
           <strong>Save layout</strong>. To find a layout you’ve saved, press ⌘F or click{" "}
           <strong>Filter saved layouts</strong> and type a name, theme or color. If one layout
           matches, press Return to apply it. If several match, choose <strong>Apply</strong>{" "}
-          beside the one you want.
+          beside the one you want. To back up just part of your collection, filter the list
+          and choose the export link showing the number of matching layouts.
+          <strong> Export layouts…</strong> saves the whole collection.
         </p>
         <h3 className={subheading}>Bring back an extra Dock</h3>
         <p>

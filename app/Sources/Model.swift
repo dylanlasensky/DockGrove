@@ -215,7 +215,7 @@ struct DockApp: Identifiable, Equatable {
     var openApplication: (URL, @escaping (Error?) -> Void) -> Void = DockModel.launch
     var reportApplicationError: (String) -> Void = DockModel.showApplicationError
     var chooseApplicationFile: (String) -> URL? = SystemPicker(allowedContentTypes: [.applicationBundle]).chooseFile(message:)
-    var chooseExportURL: () -> URL? = DockModel.runSavePanel
+    var chooseExportURL: (String) -> URL? = DockModel.runSavePanel
     var chooseImportURL: () -> URL? = DockModel.runOpenPanel
     var fetchUsage: (String) throws -> UsageResponse = UsageClient.fetch(custom:)
     static func launch(_ url: URL, completion: @escaping (Error?) -> Void) {
@@ -229,8 +229,9 @@ struct DockApp: Identifiable, Equatable {
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }
-    static func runSavePanel() -> URL? {
-        let panel = NSSavePanel(); panel.nameFieldStringValue = "DockGrove-layouts.json"
+    static func runSavePanel(suggestedName: String) -> URL? {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = suggestedName
         return panel.runModal() == .OK ? panel.url : nil
     }
     static func runOpenPanel() -> URL? {
@@ -493,20 +494,38 @@ struct DockApp: Identifiable, Equatable {
         recordLayoutChange(.layout(current))
         restoreStudioSnapshot(target)
     }
-    func exportProfiles() {
-        guard let url = chooseExportURL() else { return }
-        guard toolkit.profiles.count <= DockProfile.maximumBackupCount else {
-            layoutTransferMessage = "A backup can contain up to 5,000 layouts. Remove unused saved layouts and try again."
+    func exportProfiles(matching search: String? = nil) {
+        let profiles: [DockProfile]
+        if let search {
+            let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !query.isEmpty else { return }
+            profiles = DockProfile.rows(for: toolkit.profiles, matching: query).map(\.profile)
+            guard !profiles.isEmpty else {
+                layoutTransferMessage = "No saved layouts match this search."
+                return
+            }
+        } else {
+            profiles = toolkit.profiles
+        }
+        guard profiles.count <= DockProfile.maximumBackupCount else {
+            layoutTransferMessage = "A backup can contain up to 5,000 layouts. Filter your saved layouts and export a smaller group."
             return
         }
+        let suggestedName = search == nil ? "DockGrove-layouts.json" : "DockGrove-matching-layouts.json"
+        guard let url = chooseExportURL(suggestedName) else { return }
         do {
-            let data = try JSONEncoder().encode(toolkit.profiles)
+            let data = try JSONEncoder().encode(profiles)
             guard data.count <= DockProfile.maximumBackupBytes else {
-                layoutTransferMessage = "These layouts exceed the 16 MiB backup limit. Remove unused saved layouts and try again."
+                layoutTransferMessage = "These layouts exceed the 16 MiB backup limit. Filter your saved layouts and export a smaller group."
                 return
             }
             try data.write(to: url, options: .atomic)
-            layoutTransferMessage = "Exported to \(url.lastPathComponent)."
+            if search == nil {
+                layoutTransferMessage = "Exported to \(url.lastPathComponent)."
+            } else {
+                let count = profiles.count == 1 ? "1 matching layout" : "\(profiles.count) matching layouts"
+                layoutTransferMessage = "Exported \(count) to \(url.lastPathComponent)."
+            }
         } catch {
             layoutTransferMessage = "Could not export layouts. Choose a writable folder and try again."
         }
