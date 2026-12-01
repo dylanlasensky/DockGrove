@@ -313,7 +313,10 @@ import XCTest
         let pinnedLink = DockApp(url: shortcut)
         XCTAssertEqual(index.search("Studio", includingPins: [pinnedLink]), [pinnedLink])
         XCTAssertEqual(index.search("Studio", includingPins: [pinnedLink], availableOnly: false), [pinnedLink])
-        XCTAssertEqual(index.search("", includingPins: [pinnedLink, DockApp(url: studio)]).filter { $0.id == shortcut.path || $0.id == studio.path }.count, 2)
+        let installed = DockApp(url: studio)
+        let savedCopies = [pinnedLink, installed]
+        XCTAssertEqual(index.search("", includingPins: savedCopies).filter(savedCopies.contains), [pinnedLink])
+        XCTAssertEqual(index.search("", includingPins: [installed, pinnedLink]).filter(savedCopies.contains), [installed])
         XCTAssertEqual(index.record(atPath: shortcut.path), primary)
         XCTAssertEqual(AppIndexYAML.decode(AppIndexYAML.encode(index.records)), index.records)
 

@@ -9,16 +9,17 @@ extension DockModel {
     }
     func showAppPicker(replacing: DockApp? = nil) { showAppLauncher(replacing.map { .replace($0) } ?? .add) }
     func pickApplicationFile() -> DockApp? {
-        chooseApplicationFile("Choose an application for your Dock.").map { DockApp(url: $0.standardizedFileURL) }
+        chooseApplicationFile("Choose an application for your Dock.").map {
+            let app = DockApp(url: $0.standardizedFileURL)
+            return app.applicationForPinning ?? app
+        }
     }
     /// Finder can supply several files in a single drop. One drop is one undo step.
     func pinDroppedApplications(_ urls: [URL]) -> DockApp? {
         guard canUseFeatures else { return nil }
-        var seen = Set(apps.map(\.id))
-        let available = urls.filter { $0.isFileURL && $0.pathExtension.lowercased() == "app" }
-            .map { DockApp(url: $0.standardizedFileURL) }
-            .filter(\.isAvailable)
-        let additions = available.filter { seen.insert($0.id).inserted }
+        var seen = Set(apps.map { currentBundleLocation($0.url) })
+        let available = urls.compactMap { DockApp(url: $0.standardizedFileURL).applicationForPinning }
+        let additions = available.filter { seen.insert(currentBundleLocation($0.url)).inserted }
         if let first = additions.first {
             rememberTileOrder()
             apps.append(contentsOf: additions)
@@ -27,13 +28,13 @@ extension DockModel {
             return first
         }
         // Dropping an existing pin leads back to its page without changing its position.
-        return available.first
+        return available.first.flatMap(pinnedApp(matching:))
     }
 
     @discardableResult func chooseApp(_ app: DockApp, replacing old: DockApp?) -> Bool {
         guard canUseFeatures else { systemError = "Activate DockGrove to change apps."; return false }
-        guard app.isAvailable else { systemError = "This application is no longer installed."; return false }
-        guard !apps.contains(app) else { systemError = "That application is already in the Dock."; return false }
+        guard let app = app.applicationForPinning else { systemError = "This application is no longer installed."; return false }
+        guard pinnedApp(matching: app) == nil else { systemError = "That application is already in the Dock."; return false }
         if let old {
             guard let index = apps.firstIndex(of: old) else { systemError = "The original tile changed. Close and try again."; return false }
             rememberTileOrder()

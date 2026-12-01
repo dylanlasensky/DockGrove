@@ -20,7 +20,7 @@ import Combine
             self.orderOut(nil)
             self.contentView = nil
         }
-        if reduceMotion {
+        if reduceMotion || !isVisible || !occlusionState.contains(.visible) {
             finish()
         } else {
             NSAnimationContext.runAnimationGroup({ context in

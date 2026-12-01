@@ -23,8 +23,24 @@ struct ShelfFileReference: Codable, Equatable, Sendable, Transferable {
         }
     }
 
+    /// A document ID can survive a save, but macOS can also assign it to a new file at
+    /// the old name. Recognize a replacement only when the original creation date survived too.
+    struct DocumentStamp: Codable, Equatable, Sendable {
+        let identifier: Int
+        let created: Date
+
+        init?(at url: URL) {
+            let location = URL(fileURLWithPath: url.path)
+            guard let values = try? location.resourceValues(forKeys: [.documentIdentifierKey, .creationDateKey]),
+                  let identifier = values.documentIdentifier, identifier > 0, let created = values.creationDate else { return nil }
+            self.identifier = identifier
+            self.created = created
+        }
+    }
+
     let path: String
     let identity: Identity?
+    let documentStamp: DocumentStamp?
     let bookmark: Data?
     let fileReference: String?
 
@@ -32,37 +48,37 @@ struct ShelfFileReference: Codable, Equatable, Sendable, Transferable {
         guard url.isFileURL, FileManager.default.fileExists(atPath: url.path) else { return nil }
         path = url.path
         identity = Identity(at: url)
+        documentStamp = DocumentStamp(at: url)
         fileReference = CFURLCreateFileReferenceURL(nil, url as CFURL, nil).map { CFURLGetString($0.takeRetainedValue()) as String }
         bookmark = try? url.bookmarkData(options: [.withoutImplicitSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
     func resolve() -> URL? {
         let lastURL = URL(fileURLWithPath: path)
-        if matches(lastURL) { return lastURL }
-        if let fileReference, let ref = CFURLCreateWithString(nil, fileReference as CFString, nil),
+        if let identity, Identity(at: lastURL) == identity { return lastURL }
+        if let identity, let fileReference, let ref = CFURLCreateWithString(nil, fileReference as CFString, nil),
            let location = CFURLCreateFilePathURL(nil, ref, nil)?.takeRetainedValue() {
             let found = location as URL
-            if matches(found) { return found }
+            if Identity(at: found) == identity { return found }
         }
         var stale = false
         guard let bookmark,
-              let found = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &stale),
-              let current = Identity(at: found) else { return nil }
+              let found = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
+        guard let identity else { return !stale && FileManager.default.fileExists(atPath: found.path) ? found : nil }
+        guard let current = Identity(at: found) else { return nil }
         if current == identity { return found }
-        // Editors often save by replacing the underlying file at its original location.
-        return found.standardizedFileURL == lastURL.standardizedFileURL && current.volume == identity?.volume ? found : nil
-    }
-
-    private func matches(_ url: URL) -> Bool {
-        guard FileManager.default.fileExists(atPath: url.path) else { return false }
-        guard let identity else { return true }
-        return Identity(at: url) == identity
+        guard let volume = identity.volume, current.volume == volume, let documentStamp,
+              found.standardizedFileURL == lastURL.standardizedFileURL,
+              DocumentStamp(at: found) == documentStamp else { return nil }
+        // A bookmark may spell /var as /private/var. A save at the same location
+        // should keep this row and its keyboard focus under the existing key.
+        return lastURL
     }
 
     // The system may request a share after its menu opens. Resolve the original at handoff time.
     static var transferRepresentation: some TransferRepresentation {
         ProxyRepresentation(exporting: { (reference: Self) -> URL in
-            guard let url = reference.resolve(), reference.matches(url) else { throw CocoaError(.fileNoSuchFile) }
+            guard let url = reference.resolve() else { throw CocoaError(.fileNoSuchFile) }
             return url
         })
     }
@@ -128,12 +144,13 @@ struct DockProfile: Codable, Identifiable {
     @Published private(set) var shelfRelinkRevision = 0
     private var removedShelfItems: [(index: Int, key: String, reference: ShelfFileReference?)] = []
     @Published private(set) var shelfUndoTitle: String?
-    var chooseShelfReplacement: (String) -> URL? = { filename in
+    var chooseShelfReplacement: (URL) -> URL? = { lastLocation in
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
+        panel.directoryURL = lastLocation.deletingLastPathComponent()
         panel.prompt = "Reconnect"
-        panel.message = "Locate the file or folder for “" + filename + "”."
+        panel.message = "Choose the file or folder to use for “" + lastLocation.lastPathComponent + "”."
         return panel.runModal() == .OK ? panel.url : nil
     }
     @Published var enabled: [String] {
@@ -424,9 +441,14 @@ struct DockProfile: Codable, Identifiable {
             if let previous {
                 let url = previous.resolve()
                 let updated = url.flatMap { resolved -> ShelfFileReference? in
-                    // Once an editor atomically replaces the file, follow that new file on its next move.
-                    guard resolved.path != previous.path || ShelfFileReference.Identity(at: resolved) != previous.identity else { return nil }
-                    return ShelfFileReference(url: resolved)
+                    // Refresh after a move or recognized save. Older shortcuts can acquire a
+                    // document stamp while their original file is still identifiable.
+                    let current = ShelfFileReference.Identity(at: resolved)
+                    guard resolved.path != previous.path || current != previous.identity ||
+                            (previous.documentStamp == nil && ShelfFileReference.DocumentStamp(at: resolved) != nil) else { return nil }
+                    guard let next = ShelfFileReference(url: resolved), next.identity == current,
+                          previous.resolve()?.standardizedFileURL == resolved.standardizedFileURL else { return nil }
+                    return next
                 }
                 return (url, updated)
             }
@@ -443,6 +465,8 @@ struct DockProfile: Codable, Identifiable {
 
     @discardableResult func reconnectShelfFile(_ key: String, to chosen: URL) -> Bool {
         guard files.contains(key), let reference = ShelfFileReference(url: chosen) else { return false }
+        // Legacy rows can already occupy the destination before their bookmarks are loaded.
+        if key != chosen.path && files.contains(chosen.path) { return false }
         if let identity = reference.identity,
            shelfReferences.contains(where: { $0.key != key && $0.value.identity == identity }) { return false }
         updateShelfLocation(key, to: chosen, reference: reference)
@@ -527,7 +551,7 @@ struct DockProfile: Codable, Identifiable {
     }
     /// Remember that `query` led to `app`, so the next identical search ranks it first.
     func recordLaunch(_ app: DockApp, query: String) {
-        guard let base = appIndex.record(atPath: app.id),
+        guard let base = appIndex.record(for: app),
               let next = appIndex.recordingLaunch(of: app, query: query) else { return }
         appIndex = next
         appIndexStore.recordLaunch(of: base, query: query)
@@ -562,14 +586,18 @@ struct DockProfile: Codable, Identifiable {
         include(finder, values: try? finder.resourceValues(forKeys: keys))
         var links: [URL: [String]] = [:]
         if found.values.contains(where: { $0.isLink }) {
-            let locations = Dictionary(grouping: found.keys) { $0.resolvingSymlinksInPath().standardizedFileURL.path }
-            for group in locations.values where group.count > 1 {
+            let locations = Dictionary(grouping: found.keys, by: DockApp.installationPath)
+            for (location, group) in locations where group.count > 1 || found[group[0]]?.isLink == true {
                 let ordered = group.sorted { lhs, rhs in
                     let leftIsLink = found[lhs]?.isLink == true, rightIsLink = found[rhs]?.isLink == true
                     return leftIsLink == rightIsLink ? lhs.path < rhs.path : !leftIsLink
                 }
                 let preferred = ordered[0]
                 links[preferred] = ordered.dropFirst().map(\.path)
+                // Sometimes the only entry in Applications is a link to a bundle on another drive.
+                if !ordered.contains(where: { $0.standardizedFileURL.path == location }) {
+                    links[preferred]?.append(location)
+                }
                 for link in ordered.dropFirst() { found.removeValue(forKey: link) }
             }
         }

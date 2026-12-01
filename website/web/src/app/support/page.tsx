@@ -106,7 +106,8 @@ export default function SupportPage() {
             a custom folder or on a connected drive, choose <strong>Browse for an app…</strong>
             in the app picker. To pin several apps in one visit, choose <strong>Choose apps…</strong>
             in the Quick start guide. You can also drag apps from Finder onto <strong>+</strong> or
-            <strong> Applications</strong>. One Undo removes the apps added by that drop.
+            <strong> Applications</strong>. Finder aliases work too. Dragging an app that’s already
+            pinned keeps it in its current place. One Undo removes the apps added by that drop.
           </li>
           <li>
             Search for something you want to do, like “set a timer” or “check memory.” Read the
@@ -369,6 +370,18 @@ export default function SupportPage() {
           The strip opens by hover or click, depending on your notch settings. Press Esc or click
           outside to close it. It hides when DockGrove is hidden, during full-screen apps, on the
           lock screen and during sleep. It does not use the camera.
+        </p>
+        <h3 className={subheading}>Previewing and reconnecting files</h3>
+        <p>
+          In the File Shelf or the notch’s Files tab, click the eye beside a file for Quick Look.
+          Press Escape to close the preview. When the filename has keyboard focus, Space previews
+          the file and Return opens it in its usual app.
+        </p>
+        <p>
+          A shortcut follows its original file when you move or rename it. If DockGrove asks you
+          to reconnect it, choose <strong>Locate…</strong> and select the file you want to keep.
+          To point an existing shortcut at another file, right-click it and choose{" "}
+          <strong>Choose another item…</strong>.
         </p>
         <h3 className={subheading}>Connecting usage sources</h3>
         <p>

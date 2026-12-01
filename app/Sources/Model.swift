@@ -27,6 +27,23 @@ struct DockApp: Identifiable, Equatable {
         return directory.boolValue ? .available : .invalid
     }
     var isAvailable: Bool { availability == .available }
+    /// Keep the chosen .app shortcut. Finder bookmark files themselves cannot be launched as bundles.
+    var applicationForPinning: DockApp? {
+        guard url.isFileURL else { return nil }
+        if isAvailable { return self }
+        guard (try? url.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile) == true,
+              let target = try? URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting]) else { return nil }
+        let app = DockApp(url: target.standardizedFileURL)
+        return app.isAvailable ? app : nil
+    }
+
+    /// The path on disk also normalizes case on volumes that treat different spellings as the same file.
+    static func installationPath(_ url: URL) -> String {
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+        guard let canonical = try? resolved.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath else { return resolved.path }
+        // Finder and the app catalog commonly spell /private/var and /private/tmp without /private.
+        return (canonical as NSString).standardizingPath
+    }
     /// Retain explicit pins even when their volume is disconnected; reject malformed imported paths.
     static func savedApps(_ paths: [String]) -> [DockApp] {
         var seen = Set<String>()
@@ -34,7 +51,7 @@ struct DockApp: Identifiable, Equatable {
             guard path.hasPrefix("/"), !path.contains("\0") else { return nil }
             let url = URL(fileURLWithPath: path).standardizedFileURL
             let app = DockApp(url: url)
-            guard app.availability != .invalid, seen.insert(url.path).inserted else { return nil }
+            guard app.availability != .invalid, seen.insert(installationPath(url)).inserted else { return nil }
             return app
         }
     }
@@ -58,10 +75,18 @@ struct DockApp: Identifiable, Equatable {
     // Resolve locations once between app and volume changes, outside repeated tile comparisons.
     private var bundleLocations: [URL: String] = [:]
     func bundleLocation(_ url: URL) -> String {
-        if let location = bundleLocations[url] { return location }
-        let location = url.resolvingSymlinksInPath().standardizedFileURL.path
+        bundleLocations[url] ?? currentBundleLocation(url)
+    }
+    /// An explicit pin edit may follow a Finder change to a symbolic link on the same volume.
+    func currentBundleLocation(_ url: URL) -> String {
+        let location = DockApp.installationPath(url)
         bundleLocations[url] = location
         return location
+    }
+    func pinnedApp(matching app: DockApp) -> DockApp? {
+        if let existing = apps.first(where: { $0.id == app.id }) { return existing }
+        let location = currentBundleLocation(app.url)
+        return apps.first { currentBundleLocation($0.url) == location }
     }
     @Published var entryOrder: [String] = [] { didSet { defaults.set(entryOrder, forKey:"entryOrder") } }
     @Published var iconSize: Double { didSet { defaults.set(iconSize, forKey: "iconSize") } }

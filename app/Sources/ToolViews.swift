@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import QuickLook
 import UniformTypeIdentifiers
 import EventKit
 
@@ -54,12 +55,14 @@ struct ShelfShortcutRow: View {
     @ObservedObject var kit: Toolkit
     @Environment(\.widgetEffects) private var effects
     let key: String
+    @Binding var previewURL: URL?
     var inNotch = false
     var removed: () -> Void = {}
     @State private var file: URL?
     @State private var checked = false
     @State private var icon: NSImage?
     @State private var failure: String?
+    @State private var unavailableReason = "File unavailable"
     private var name: String { (file ?? kit.lastKnownShelfURL(key)).lastPathComponent }
 
     var body: some View {
@@ -74,7 +77,7 @@ struct ShelfShortcutRow: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(name).lineLimit(1).truncationMode(.middle)
                         if let failure { Text(failure).font(.caption).foregroundStyle(.secondary) }
-                        else if checked && file == nil { Text("File unavailable").font(.caption).foregroundStyle(.secondary) }
+                        else if checked && file == nil { Text(unavailableReason).font(.caption).foregroundStyle(.secondary) }
                         else if let file {
                             Text(file.deletingLastPathComponent().lastPathComponent)
                                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -84,13 +87,25 @@ struct ShelfShortcutRow: View {
                 }
                 .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(name)
-                .accessibilityValue(failure ?? (file?.deletingLastPathComponent().path ?? "File unavailable"))
+                .accessibilityValue(failure ?? (file?.deletingLastPathComponent().path ?? unavailableReason))
                 .help(file?.path ?? "Reconnect this shortcut with Locate")
+                .focusable()
+                .onKeyPress(keys: [.space, .return], phases: .down) { press in
+                    guard press.modifiers.isEmpty else { return .ignored }
+                    if press.key == .space { previewFile() } else { openFile() }
+                    return .handled
+                }
             if checked && file == nil {
                 Button("Locate…", action: locate).help("Reconnect this shortcut")
                     .accessibilityLabel("Locate " + name)
-            } else if !inNotch {
-                Button(action: revealFile) { Image(systemName: "folder") }.help("Reveal in Finder").accessibilityLabel("Reveal " + name + " in Finder")
+            } else {
+                if file != nil {
+                    Button(action: previewFile) { Image(systemName: "eye") }
+                        .help("Quick Look (Space)").accessibilityLabel("Quick Look " + name)
+                }
+                if !inNotch {
+                    Button(action: revealFile) { Image(systemName: "folder") }.help("Reveal in Finder").accessibilityLabel("Reveal " + name + " in Finder")
+                }
             }
             if !inNotch {
                 Button(action: remove) { Image(systemName: "xmark") }.help("Remove shortcut").accessibilityLabel("Remove " + name + " from shelf")
@@ -98,11 +113,12 @@ struct ShelfShortcutRow: View {
         }
         .onDrag(dragItem)
         .contextMenu {
+            Button("Quick Look", action: previewFile).disabled(file == nil)
             Button("Reveal in Finder", action: revealFile).disabled(file == nil)
             if file != nil, let reference = kit.shelfReferences[key] {
                 ShareLink(item: reference, preview: SharePreview(name)) { Label("Share file", systemImage: "square.and.arrow.up") }
             }
-            if checked && file == nil { Button("Locate file…", action: locate) }
+            if checked { Button(file == nil ? "Locate file…" : "Choose another item…", action: locate) }
             Button("Remove shortcut", action: remove)
         }
         .accessibilityAction(named: Text("Remove shortcut"), remove)
@@ -114,10 +130,20 @@ struct ShelfShortcutRow: View {
 
     private func refresh() async {
         let target = await kit.refreshShelfFile(key)
+        let path = kit.lastKnownShelfURL(key).path
+        let occupied = target == nil ? await Task.detached(priority: .utility) { FileManager.default.fileExists(atPath: path) }.value : false
         guard !Task.isCancelled else { return }
         if let target, target != file || icon == nil { icon = NSWorkspace.shared.icon(forFile: target.path) }
         if target == nil { icon = nil }
         if file != target { failure = nil }
+        display(target, occupied: occupied)
+    }
+
+    private func display(_ target: URL?, occupied: Bool? = nil) {
+        if target == nil {
+            let fileAtLastLocation = occupied ?? FileManager.default.fileExists(atPath: kit.lastKnownShelfURL(key).path)
+            unavailableReason = fileAtLastLocation ? "File changed. Locate it to reconnect." : "File unavailable"
+        }
         file = target
         checked = true
     }
@@ -127,23 +153,28 @@ struct ShelfShortcutRow: View {
         return NSItemProvider(object: url as NSURL)
     }
 
+    private func previewFile() {
+        display(kit.shelfFile(at: key))
+        failure = nil
+        previewURL = file
+    }
+
     private func openFile() {
-        file = kit.shelfFile(at: key)
-        checked = true
+        display(kit.shelfFile(at: key))
         failure = nil
         if let file, !effects(.open(file)) { failure = "Couldn’t open this item." }
     }
 
     private func revealFile() {
-        file = kit.shelfFile(at: key)
-        checked = true
+        display(kit.shelfFile(at: key))
         if let file { effects(.reveal([file])) }
+        else { failure = nil }
     }
 
     private func locate() {
-        guard let chosen = kit.chooseShelfReplacement(name) else { return }
+        guard let chosen = kit.chooseShelfReplacement(kit.lastKnownShelfURL(key)) else { return }
         if kit.reconnectShelfFile(key, to: chosen) {
-            file = chosen
+            display(chosen)
             failure = nil
         } else { failure = "Choose an available item that isn’t already on the shelf." }
     }
@@ -265,6 +296,7 @@ struct ToolTileContents: View {
     @ObservedObject var model: DockModel
     @ObservedObject var kit: Toolkit
     let interaction: TileInteraction
+    @State private var shelfPreview: URL?
     @Environment(\.widgetEffects) private var effects
     var body: some View {
         switch kind {
@@ -343,10 +375,10 @@ struct ToolTileContents: View {
             ScrollView {
                 LazyVStack(spacing: 10) {
                     ForEach(kit.files, id: \.self) { key in
-                        ShelfShortcutRow(kit: kit, key: key)
+                        ShelfShortcutRow(kit: kit, key: key, previewURL: $shelfPreview)
                     }
                 }
-            }.frame(maxHeight: 230)
+            }.frame(maxHeight: 230).quickLookPreview($shelfPreview)
             HStack {
                 Button("Add files…") { effects(.addFiles(kit)) }
                 Button("Downloads") { effects(.open(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads"))) }

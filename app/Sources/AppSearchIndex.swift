@@ -102,6 +102,12 @@ struct AppSearchIndex {
         return matches[0]
     }
     func record(atPath path: String) -> Record? { index(atPath: path).map { records[$0] } }
+    private func installationIndex(of app: DockApp) -> Int? {
+        byPath[app.id] ?? byPath[DockApp.installationPath(app.url)]
+    }
+    func record(for app: DockApp) -> Record? {
+        (installationIndex(of: app) ?? index(atPath: app.id)).map { records[$0] }
+    }
     func app(atPath path: String) -> DockApp? { index(atPath: path).map { apps[$0] } }
     func app(bundleIdentifier: String) -> DockApp? { byBundle[Self.fold(bundleIdentifier)].map { apps[$0] } }
     /// Apps whose name or any alias equals `term`.
@@ -114,12 +120,17 @@ struct AppSearchIndex {
         let folded = Self.fold(query)
         var displayed = apps
         var represented = Set<Int>()
+        var shortcutNames: [Int: String] = [:]
         var external: [DockApp] = []
         for pin in pins {
             let path = pin.id
-            if let index = index(atPath: path), represented.insert(index).inserted {
+            if let index = installationIndex(of: pin) {
+                guard represented.insert(index).inserted else { continue }
                 // Show the user's actual pin so the Library can remove it even when it is a link.
-                if records[index].path != path { displayed[index] = pin }
+                if records[index].path != path {
+                    displayed[index] = pin
+                    if byPath[path] == nil { shortcutNames[index] = Self.fold(pin.name) }
+                }
             } else if !availableOnly || pin.isAvailable { external.append(pin) }
         }
         guard !folded.isEmpty else { return displayed + external }
@@ -130,6 +141,10 @@ struct AppSearchIndex {
         (byTerm[folded] ?? []).forEach(take)
         if compact != folded { (byTerm[compact] ?? []).forEach(take) }
         (abbreviations[compact] ?? []).forEach(take)
+        for index in shortcutNames.keys.sorted() {
+            let name = shortcutNames[index]!
+            if name == folded || (compact.count > 1 && Self.nameAbbreviations(name).contains(compact)) { take(index) }
+        }
 
         let words: [Substring] = folded.split(whereSeparator: \.isWhitespace).sorted { $0.count > $1.count }
         // A partial word can stand for each word of a name, in either order. Try the
@@ -156,7 +171,8 @@ struct AppSearchIndex {
         }
         var others: [DockApp] = []
         for index in records.indices where !seen.contains(index) {
-            let terms = [foldedNames[index]] + foldedAliases[index]
+            var terms = [foldedNames[index]] + foldedAliases[index]
+            if let shortcut = shortcutNames[index] { terms.append(shortcut) }
             if terms.contains(where: { $0.hasPrefix(folded) }) { take(index) }
             else if terms.contains(where: { $0.contains(folded) }) || (includePaths && foldedPaths[index].contains(folded)) { others.append(displayed[index]) }
             else if matchesWords(in: terms) { partialWords.append(displayed[index]) }
@@ -167,7 +183,7 @@ struct AppSearchIndex {
     /// The catalog after `app` was opened from a search for `query`, or nil when nothing should be learned.
     func recordingLaunch(of app: DockApp, query: String) -> AppSearchIndex? {
         let term = Self.learnedTerm(for: query)
-        guard !term.isEmpty, let index = index(atPath: app.id) else { return nil }
+        guard !term.isEmpty, let index = installationIndex(of: app) ?? index(atPath: app.id) else { return nil }
         var updated = self
         updated.revision = UUID()
         updated.records[index].learn(term)

@@ -814,7 +814,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         if !gated.canAccess(.files) { XCTAssertEqual(NotchTrayItem.items(model: gated, kit: gated.toolkit), [.locked]) }
         XCTAssertEqual(NotchTrayItem.locked.width(760), 220)
 
-        let locked = DockHarness(NotchTrayView(model: model, kit: model.toolkit, controller: controller, item: .locked), size: CGSize(width: 300, height: 100))
+        let locked = DockHarness(NotchTrayView(model: model, kit: model.toolkit, controller: controller, item: .locked, previewURL: .constant(nil)), size: CGSize(width: 300, height: 100))
         locked.close()
         let placeholder = DockHarness(NotchFocusPlaceholder(), size: CGSize(width: 400, height: 100))
         placeholder.close()
@@ -830,7 +830,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         let widget = DockHarness(VStack {
             ToolTileContents(kind: .files, model: model, kit: model.toolkit, interaction: TileInteraction())
         }.environment(\.widgetEffects, log.handler), size: CGSize(width: 350, height: 370))
-        let notch = DockHarness(NotchTrayView(model: model, kit: model.toolkit, controller: notchController(model), item: .file(key))
+        let notch = DockHarness(NotchTrayView(model: model, kit: model.toolkit, controller: notchController(model), item: .file(key), previewURL: .constant(nil))
             .environment(\.widgetEffects, log.handler), size: CGSize(width: 350, height: 84))
         defer { widget.close(); notch.close() }
         for host in [widget, notch] {
@@ -2924,7 +2924,7 @@ struct NotchTrayStrip: View {
     @ObservedObject var controller: NotchController
     var body: some View {
         HStack(spacing: 10) {
-            ForEach(NotchTrayItem.items(model: model, kit: kit), id: \.self) { NotchTrayView(model: model, kit: kit, controller: controller, item: $0) }
+            ForEach(NotchTrayItem.items(model: model, kit: kit), id: \.self) { NotchTrayView(model: model, kit: kit, controller: controller, item: $0, previewURL: .constant(nil)) }
         }
     }
 }

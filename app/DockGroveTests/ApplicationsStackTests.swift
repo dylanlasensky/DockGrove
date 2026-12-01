@@ -346,6 +346,24 @@ import SwiftUI
         XCTAssertNil(panel.contentView)
     }
 
+    func testDismissedAppChoicesReleaseTheirHiddenContentsImmediately() {
+        let frame = NSRect(x: -20_000, y: -20_000, width: 200, height: 100)
+        let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        panel.contentView = NSView()
+        panel.orderBack(nil)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(panel.occlusionState.contains(.visible))
+        panel.dismissAppChoices(duration: 10, reduceMotion: false)
+        XCTAssertNil(panel.contentView, "An offscreen stack has nothing to fade")
+
+        panel.contentView = NSView()
+        XCTAssertFalse(panel.isVisible)
+        panel.dismissAppChoices(duration: 10, reduceMotion: false)
+        XCTAssertNil(panel.contentView, "The chooser hidden for Finder's file picker can finish immediately")
+    }
+
     /// Reduce Transparency and Increase Contrast, offscreen: opaque plates, a full border and a clear gap.
     /// DockPlate takes its non-glass path here, so this says nothing about real Liquid Glass.
     func testPlatesStayOpaqueAndOutlinedForAccessibilitySettings() throws {
