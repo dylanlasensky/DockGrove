@@ -42,6 +42,7 @@ struct UtilityView: View {
                     if let url = Bookmark.url(item.address) { Link(item.title, destination: url).lineLimit(1) }
                     Spacer()
                     Button("Remove") { utility.bookmarks.removeAll { $0.id == item.id } }
+                        .accessibilityLabel("Remove bookmark \(item.title)")
                 }.padding(.vertical, 4)
             } }}.frame(maxHeight: 250)
         case .folders:
@@ -82,15 +83,23 @@ struct UtilityView: View {
             if utility.waterDue { Label("Time for a water break", systemImage: "drop.fill").foregroundStyle(.cyan) }
             Text("Choose your own goal. Count resets at local midnight.").font(.caption).foregroundStyle(.secondary)
         case .habits:
-            HStack { TextField("New habit", text: $title); Button("Add") {
-                let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty { utility.habits.append(Habit(title: trimmed)); title = "" }
-            } }
+            HStack {
+                TextField("New habit", text: $title).onSubmit(addHabit)
+                Button("Add", action: addHabit).disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
             ScrollView { VStack(alignment: .leading, spacing: 12) { ForEach(utility.habits) { habit in
                 HStack {
-                    Button { if let i = utility.habits.firstIndex(where: { $0.id == habit.id }) { utility.habits[i].toggle(at: Date()) } } label: { Image(systemName: habit.completedDays.contains(Habit.day(Date())) ? "checkmark.circle.fill" : "circle") }.accessibilityLabel(habit.completedDays.contains(Habit.day(Date())) ? "Mark not done today" : "Mark done today")
-                    VStack(alignment: .leading) { Text(habit.title); Text("\(habit.completedDays.count) recorded days").font(.caption).foregroundStyle(.secondary) }
-                    Spacer(); Button("Remove") { utility.habits.removeAll { $0.id == habit.id } }
+                    let doneToday = habit.completedDays.contains(Habit.day(Date()))
+                    Button { if let i = utility.habits.firstIndex(where: { $0.id == habit.id }) { utility.habits[i].toggle(at: Date()) } } label: { Image(systemName: doneToday ? "checkmark.circle.fill" : "circle") }
+                        .accessibilityLabel(doneToday ? "Mark \(habit.title) as incomplete today" : "Mark \(habit.title) as complete today")
+                    VStack(alignment: .leading) {
+                        Text(habit.title)
+                        Text(habit.completedDays.count == 1 ? "1 recorded day" : "\(habit.completedDays.count) recorded days")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Remove") { utility.habits.removeAll { $0.id == habit.id } }
+                        .accessibilityLabel("Remove habit \(habit.title)")
                 }
             } }}.frame(maxHeight: 250)
         case .progress:
@@ -109,7 +118,16 @@ struct UtilityView: View {
         case .clocks:
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 VStack(spacing: 14) { ForEach(utility.zones, id: \.self) { id in
-                    HStack { VStack(alignment: .leading) { Text(id.replacingOccurrences(of: "_", with: " ")); Text(clock(context.date, id)).font(.title3).monospacedDigit() }; Spacer(); Button("Remove") { utility.zones.removeAll { $0 == id } } }
+                    let name = id.replacingOccurrences(of: "_", with: " ")
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(name)
+                            Text(clock(context.date, id)).font(.title3).monospacedDigit()
+                        }
+                        Spacer()
+                        Button("Remove") { utility.zones.removeAll { $0 == id } }
+                            .accessibilityLabel("Remove clock \(name)")
+                    }
                 } }
             }
             Picker("Time zone", selection: $zone) { ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { Text($0).tag($0) } }
@@ -151,6 +169,12 @@ struct UtilityView: View {
             else { ConnectionSettingsButton() }
         default: EmptyView()
         }
+    }
+    private func addHabit() {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        utility.habits.append(Habit(title: name))
+        title = ""
     }
     private func clock(_ date: Date, _ zone: String) -> String { let f = DateFormatter(); f.timeZone = TimeZone(identifier: zone); f.dateFormat = "EEE HH:mm:ss"; return f.string(from: date) }
     private func launch(_ path: String) { if !effects(.open(URL(fileURLWithPath: path))) { utility.status = "This system app is unavailable on this Mac." } }

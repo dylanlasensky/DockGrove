@@ -96,7 +96,13 @@ struct FolderContents: Sendable {
     @Published var zones: [String] { didSet { store.set(zones, forKey: "worldClockZones") } }
     @Published var water = 0
     @Published var waterGoal: Int { didSet { store.set(waterGoal, forKey: "waterGoal") } }
-    @Published var waterReminder: Bool { didSet { store.set(waterReminder, forKey: "waterReminder"); nextDrink = Date().addingTimeInterval(3600) } }
+    @Published var waterReminder: Bool {
+        didSet {
+            store.set(waterReminder, forKey: "waterReminder")
+            if waterReminder { nextDrink = Date().addingTimeInterval(3600) }
+            else { waterDue = false }
+        }
+    }
     @Published var waterDue = false
     @Published var stopwatchStart: Date?
     @Published var stopwatchElapsed: TimeInterval = 0

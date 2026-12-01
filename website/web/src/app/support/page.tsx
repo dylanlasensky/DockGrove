@@ -172,6 +172,11 @@ export default function SupportPage() {
           If adding a set was your last layout change, choose <strong>Undo</strong> in the guide
           to remove the widgets it added.
         </p>
+        <p>
+          In <strong>Tasks</strong> or <strong>Habits</strong>, type a name and press Return to save it.
+          In <strong>Clipboard</strong>, <strong>Clear history</strong> empties DockGrove’s list.
+          The text on your Mac’s clipboard stays available to paste.
+        </p>
         <h3 className={subheading}>Find a saved layout</h3>
         <p>
           In <strong>Saved layouts</strong>, name your current arrangement and choose{" "}
@@ -207,9 +212,9 @@ export default function SupportPage() {
         <h3 className={subheading}>Accessibility</h3>
         <ul className={list}>
           <li>
-            <strong>Why:</strong> to find, restore, move and resize windows of other apps. The Your
-            window overview button, the Windows widget and window snapping use it. Window titles stay in
-            memory.
+            <strong>Why:</strong> the <strong>Your windows</strong> button, the Windows widget and
+            window snapping use Accessibility to find, restore, move and resize other apps’ windows.
+            Window titles stay in memory.
           </li>
           <li>
             <strong>Grant:</strong> choose <strong>Allow Accessibility</strong> in one of those

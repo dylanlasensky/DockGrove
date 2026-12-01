@@ -918,6 +918,66 @@ private func usageResponse() throws -> UsageResponse {
         XCTAssertEqual(reopened.tick?.timeInterval, 15)
     }
 
+    func testClearHistoryDiscardsPendingCopiesAndPreservesThePasteboard() async {
+        await grant(plusAccess)
+        let model = DockModel(defaults: defaults(), purchasesEnabled: true)
+        widgetsIsolate(model)
+        let kit = model.toolkit
+        let board = kit.pasteboard
+        defer { board.releaseGlobally() }
+        func copy(_ text: String) {
+            board.clearContents()
+            XCTAssertTrue(board.setString(text, forType: .string))
+        }
+        let copyEffect = WidgetEffects { effect in
+            guard case .copy(let text) = effect else { return false }
+            copy(text)
+            return true
+        }
+        kit.clipboardEnabled = true
+        kit.tick?.invalidate() // Advance past each user action deterministically.
+        copy("First entry")
+        kit.tickNow()
+        copy("Second entry")
+        kit.tickNow()
+        XCTAssertEqual(kit.clipboard, ["Second entry", "First entry"])
+
+        let panel = WidgetHost(WidgetsContentsHost(kind: .clipboard, model: model, kit: kit)
+            .environment(\.widgetEffects, copyEffect))
+        defer { panel.close() }
+        panel.press("First entry")
+        let copied = board.changeCount
+        panel.press("Clear history")
+        XCTAssertTrue(kit.clipboard.isEmpty)
+        kit.tickNow()
+        XCTAssertTrue(kit.clipboard.isEmpty, "A copy made before Clear history must stay cleared")
+        XCTAssertEqual(board.changeCount, copied)
+        XCTAssertEqual(board.string(forType: .string), "First entry")
+        XCTAssertTrue(kit.clipboardEnabled)
+        panel.press("Clear history")
+        kit.tickNow()
+        XCTAssertTrue(kit.clipboard.isEmpty)
+
+        copy("First entry") // An intentional later copy of the same text belongs in the list.
+        kit.tickNow()
+        XCTAssertEqual(kit.clipboard, ["First entry"])
+        copy("Third entry")
+        kit.tickNow()
+        XCTAssertEqual(kit.clipboard, ["Third entry", "First entry"])
+        kit.clipboardEnabled = false
+        copy("Copied while paused")
+        let paused = board.changeCount
+        panel.press("Clear history")
+        kit.tickNow()
+        XCTAssertTrue(kit.clipboard.isEmpty)
+        XCTAssertFalse(kit.clipboardEnabled)
+        XCTAssertEqual(board.changeCount, paused)
+        XCTAssertEqual(board.string(forType: .string), "Copied while paused")
+        kit.clipboardEnabled = true
+        kit.tickNow()
+        XCTAssertTrue(kit.clipboard.isEmpty)
+    }
+
     func testToolkitTickTimerAndClipboard() async throws {
         let kit = Toolkit(store: defaults(), purchasesEnabled: true)
         kit.focusEnd = Date().addingTimeInterval(-1)
