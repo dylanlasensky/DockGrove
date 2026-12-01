@@ -113,7 +113,8 @@ struct FolderContents: Sendable {
     @Published private(set) var folderError: String?
     @Published var folderQuery = "" { didSet { if oldValue != folderQuery { updateFolderItems() } } }
     @Published var folderSort = "Name" { didSet { if oldValue != folderSort { updateFolderItems() } } }
-    private var folderContents = FolderContents([])
+    private var folderContents: FolderContents?
+    var folderHasNoResults: Bool { folderContents != nil && sortedFolderItems.isEmpty }
     private var folderRequest = 0
     private var folderLoad: (directory: URL, task: Task<Void, Never>)?
     var readFolder: @Sendable (URL) throws -> [URL] = { folder in
@@ -179,7 +180,7 @@ struct FolderContents: Sendable {
     @discardableResult func loadFolder(_ url: URL? = nil) -> Task<Void, Never> {
         if let url {
             if url != folder {
-                folderContents = FolderContents([])
+                folderContents = nil
                 sortedFolderItems = []
             }
             folder = url
@@ -205,17 +206,25 @@ struct FolderContents: Sendable {
         guard request == folderRequest else { return }
         folderLoading = false
         folderLoad = nil
-        folderContents = contents ?? FolderContents([])
+        folderContents = contents
         if contents == nil { folderError = "This folder cannot be read. Choose another folder or grant access in System Settings." }
         updateFolderItems()
     }
 
     private func updateFolderItems() {
-        sortedFolderItems = folderContents.items(sort: folderSort, query: folderQuery)
+        sortedFolderItems = folderContents?.items(sort: folderSort, query: folderQuery) ?? []
     }
     static func playChime() { NSSound(named: "Glass")?.play() }
     nonisolated static func interactiveCapture() -> Int32? { (try? SystemDock.run("/usr/sbin/screencapture", ["-i", "-c"]))?.0 }
     func chooseFolder() { if let url = chooseDirectory() { loadFolder(url) } }
+    func openFolderItem(_ url: URL, open: (URL) -> Bool) {
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        if values?.isDirectory == true && values?.isPackage == false {
+            loadFolder(url)
+        } else {
+            folderError = open(url) ? nil : "Couldn’t open \(url.lastPathComponent)."
+        }
+    }
     func pickColor() {
         sampleColor { [weak self] color in
             guard let color = color?.usingColorSpace(.sRGB) else { return }

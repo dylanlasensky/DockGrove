@@ -55,14 +55,26 @@ struct UtilityView: View {
             Picker("Sort", selection: $utility.folderSort) { Text("Name").tag("Name"); Text("Newest").tag("Newest") }.pickerStyle(.segmented)
             ScrollView { LazyVStack(alignment: .leading) { ForEach(utility.sortedFolderItems, id: \.path) { url in
                 Button {
-                    if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true && url.pathExtension != "app" { utility.loadFolder(url) }
-                    else { effects(.open(url)) }
+                    utility.openFolderItem(url) { effects(.open($0)) }
                 } label: {
                     HStack { Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 24, height: 24); Text(url.lastPathComponent).lineLimit(1); Spacer() }
                 }.buttonStyle(.plain).padding(4)
                     .onDrag { NSItemProvider(object: url as NSURL) }
                     .contextMenu { Button("Show in Finder") { effects(.reveal([url])) } }
-            } }}.frame(height: 230).onAppear { utility.loadFolder() }
+            } }}.frame(height: 230)
+                .overlay {
+                    if utility.folderHasNoResults {
+                        if utility.folderQuery.isEmpty {
+                            Text("No visible items in this folder.").foregroundStyle(.secondary)
+                        } else {
+                            VStack {
+                                Text("No matching items.").foregroundStyle(.secondary)
+                                Button("Clear search") { utility.folderQuery = "" }
+                            }
+                        }
+                    }
+                }
+                .onAppear { utility.loadFolder() }
             HStack { Button("Choose…") { effects(.chooseFolder(utility)) }; Button("Downloads") { effects(.browse(utility, FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads"))) }; Button("Refresh") { utility.loadFolder() } }
         case .stopwatch:
             TimelineView(.animation(minimumInterval: 0.1, paused: utility.stopwatchStart == nil)) { context in

@@ -80,6 +80,79 @@ final class WidgetsUntitledReminder: EKReminder {
         XCTAssertTrue(log.names.contains { $0.hasPrefix("browse:") && $0.hasSuffix("/Downloads") })
     }
 
+    func testDocumentPackagesOpenWithTheirAppsAndCanBeRetried() async throws {
+        let packages = ["Notes.rtfd", "Review.xcodeproj", "Library.photoslibrary"]
+        for name in packages {
+            let document = folder.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: document, withIntermediateDirectories: false)
+            try Data().write(to: document.appendingPathComponent("Internal.txt"))
+        }
+        let panel = view(.folders)
+        await utility.loadFolder().value
+        for name in packages {
+            panel.type(name)
+            panel.press(name)
+            XCTAssertEqual(log.names.last, "open:" + folder.appendingPathComponent(name, isDirectory: true).absoluteString)
+            XCTAssertEqual(utility.folder.path, folder.path)
+            guard utility.folder.path == folder.path else { return }
+        }
+
+        panel.type("Notes")
+        log.openResult = false
+        panel.press("Notes.rtfd")
+        XCTAssertTrue(panel.has("Couldn’t open Notes.rtfd."))
+        log.openResult = true
+        panel.press("Notes.rtfd")
+        XCTAssertNil(utility.folderError)
+        XCTAssertFalse(panel.has("Couldn’t open Notes.rtfd."))
+        panel.type("Nested")
+        let opens = log.effects.count
+        panel.press("Nested")
+        XCTAssertEqual(utility.folder.lastPathComponent, "Nested")
+        XCTAssertEqual(log.effects.count, opens)
+    }
+
+    func testFolderSearchCanBeClearedDuringRefreshAndHiddenOnlyFoldersHaveANote() async throws {
+        let panel = view(.folders)
+        await utility.loadFolder().value
+        panel.type("nothing-matches")
+        XCTAssertTrue(panel.has("No matching items."))
+        XCTAssertFalse(panel.has("No visible items in this folder."))
+
+        let started = expectation(description: "Refreshing the same private folder")
+        let release = DispatchSemaphore(value: 0)
+        let read = utility.readFolder
+        utility.readFolder = { url in
+            started.fulfill()
+            _ = release.wait(timeout: .now() + 5)
+            return try read(url)
+        }
+        let refresh = utility.loadFolder()
+        await fulfillment(of: [started], timeout: 3)
+        panel.pump()
+        XCTAssertTrue(panel.has("Loading folder"))
+        XCTAssertTrue(panel.has("No matching items."))
+        panel.press("Clear search")
+        XCTAssertEqual(utility.folderQuery, "")
+        XCTAssertEqual(panel.views(NSTextField.self).first(where: { $0.isEditable })?.stringValue, "")
+        XCTAssertTrue(panel.has("note.txt"))
+        XCTAssertFalse(panel.has("No matching items."))
+        release.signal()
+        await refresh.value
+        utility.readFolder = read
+
+        let nested = folder.appendingPathComponent("Nested", isDirectory: true)
+        await utility.loadFolder(nested).value
+        panel.pump()
+        XCTAssertTrue(panel.has("No visible items in this folder."))
+        XCTAssertFalse(panel.has("Clear search"))
+        try Data().write(to: nested.appendingPathComponent(".hidden"))
+        await utility.loadFolder().value
+        panel.pump()
+        XCTAssertTrue(panel.has("No visible items in this folder."))
+        XCTAssertFalse(panel.has(".hidden"))
+    }
+
     func testFolderSearchStaysResponsiveDuringAnInitialScan() async throws {
         let started = expectation(description: "The private folder is being read")
         let release = DispatchSemaphore(value: 0)
@@ -93,8 +166,10 @@ final class WidgetsUntitledReminder: EKReminder {
         await fulfillment(of: [started], timeout: 3)
         XCTAssertTrue(utility.folderLoading)
         XCTAssertTrue(panel.has("Loading folder"))
+        XCTAssertFalse(panel.has("No visible items in this folder."))
         panel.type("note")
         XCTAssertEqual(utility.folderQuery, "note")
+        XCTAssertFalse(panel.has("No matching items."))
         panel.press("Refresh")
         panel.press("Refresh")
         XCTAssertTrue(utility.folderLoading)
@@ -112,6 +187,7 @@ final class WidgetsUntitledReminder: EKReminder {
         panel.pump()
         XCTAssertTrue(panel.has(try XCTUnwrap(utility.folderError)))
         XCTAssertFalse(panel.has("Loading folder"))
+        XCTAssertFalse(panel.has("No visible items in this folder."))
     }
 
     func testStopwatchKeepsTenthsWithinTheCurrentMinute() {
