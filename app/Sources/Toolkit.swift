@@ -110,8 +110,11 @@ struct DockProfile: Codable, Identifiable {
         var id: UUID { profile.id }
     }
 
-    static func rows(for profiles: [DockProfile]) -> [Row] {
-        var rows = profiles.map { Row(profile: $0, title: $0.name.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    static func rows(for profiles: [DockProfile], matching query: String = "") -> [Row] {
+        var rows = profiles.map { profile in
+            let name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Row(profile: profile, title: name.isEmpty ? "Untitled layout" : name)
+        }
         let groups = Dictionary(grouping: rows.indices, by: { nameKey(rows[$0].title) })
         for group in groups.values where group.count > 1 {
             for (ordinal, index) in group.enumerated() {
@@ -119,7 +122,13 @@ struct DockProfile: Codable, Identifiable {
                 rows[index] = Row(profile: row.profile, title: "\(row.title) · \(ordinal + 1) of \(group.count)")
             }
         }
-        return rows
+        // Number identical display names in the complete collection before filtering.
+        let terms = AppSearchIndex.fold(query).split(whereSeparator: \.isWhitespace)
+        guard !terms.isEmpty else { return rows }
+        return rows.filter { row in
+            let description = AppSearchIndex.fold(row.title + " " + row.profile.detail)
+            return terms.allSatisfy { description.contains($0) }
+        }
     }
 
     var detail: String {

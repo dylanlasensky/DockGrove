@@ -89,7 +89,13 @@ struct SettingsView<Store: PurchaseStore>: View {
     @Environment(\.studioAccess) private var access
     @State private var section: StudioSection = .library
     @State private var showLayoutEditor = false
-    @State private var showQuickStart: Bool
+    private enum GuideLocation {
+        case closed
+        case guide(focus: StudioLibraryTab?)
+        case browsing(from: StudioLibraryTab)
+    }
+    @State private var guideLocation: GuideLocation
+    @State private var starterAddition: DockQuickStart.Addition?
     @State private var navigationID = UUID()
     @State private var findingSetting = false
     @State private var appearancePane = StudioAppearance.Pane.theme
@@ -102,7 +108,7 @@ struct SettingsView<Store: PurchaseStore>: View {
         self.model = model
         self.purchases = purchases
         _section = State(initialValue: section)
-        _showQuickStart = State(initialValue: showQuickStart)
+        _guideLocation = State(initialValue: showQuickStart ? .guide(focus: nil) : .closed)
         self.terminate = terminate
     }
     var body: some View {
@@ -116,9 +122,14 @@ struct SettingsView<Store: PurchaseStore>: View {
                         Text(findingSetting ? "Find a setting, widget, or app for your Dock." : section.subtitle).font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button(findingSetting ? "Back" : "Done") {
-                        if findingSetting { findingSetting = false } else { model.closeSettingsAction?() }
-                    }.keyboardShortcut(.cancelAction)
+                    if findingSetting {
+                        Button("Back") { findingSetting = false }.keyboardShortcut(.cancelAction)
+                    } else if section == .library, case .browsing(let origin) = guideLocation {
+                        Button("Back to guide") { openGuide(focusing: origin) }.keyboardShortcut(.cancelAction)
+                        doneButton
+                    } else {
+                        doneButton.keyboardShortcut(.cancelAction)
+                    }
                 }
                 settingsPane
                     .opacity(findingSetting ? 0 : 1)
@@ -142,13 +153,25 @@ struct SettingsView<Store: PurchaseStore>: View {
         .onReceive(model.$connectionSettingsKind) { kind in if kind != nil { findingSetting = false; section = .connections } }
     }
 
+    private var doneButton: some View {
+        Button("Done") { model.closeSettingsAction?() }
+    }
+
+    private func openGuide(focusing origin: StudioLibraryTab? = nil) {
+        navigate(to: .library)
+        guideLocation = .guide(focus: origin)
+    }
+
     private var settingsPane: some View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if section == .library && showQuickStart && access.canUseFeatures(model) {
-                        DockQuickStart(model: model, kit: model.toolkit, dismiss: { showQuickStart = false },
-                                       browse: { navigate(to: .library, library: $0, focusSearch: true) })
+                    if section == .library, case .guide(let origin) = guideLocation, access.canUseFeatures(model) {
+                        DockQuickStart(model: model, kit: model.toolkit, addition: $starterAddition,
+                                       returnFocus: origin, dismiss: { guideLocation = .closed }) { tab in
+                            navigate(to: .library, library: tab, focusSearch: true)
+                            guideLocation = .browsing(from: tab)
+                        }
                     }
                     if access.canUseFeatures(model) && (section == .library || section == .appearance) {
                         DisclosureGroup("Arrange items on your Dock", isExpanded: $showLayoutEditor) {
@@ -185,7 +208,7 @@ struct SettingsView<Store: PurchaseStore>: View {
 
     private func navigate(to destination: StudioSection, library: StudioLibraryTab = .widgets, focusSearch: Bool = false) {
         findingSetting = false
-        showQuickStart = false
+        guideLocation = .closed
         showLayoutEditor = false
         libraryTab = library
         focusLibrarySearch = focusSearch
@@ -263,7 +286,7 @@ struct SettingsView<Store: PurchaseStore>: View {
                     Label(purchases.tier.title, systemImage: purchases.tier == .free ? "leaf" : "checkmark.seal.fill").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 }
                 if !model.isAdditionalDock { Button("Manage docks…") { model.manageDocksAction?() }.buttonStyle(.link) }
-                if access.canUseFeatures(model) { Button("Quick start guide") { navigate(to: .library); showQuickStart = true }.buttonStyle(.link) }
+                if access.canUseFeatures(model) { Button("Quick start guide") { openGuide() }.buttonStyle(.link) }
                 Button("Restore Apple Dock…") { model.restoreAppleDockAction?() }.buttonStyle(.link)
                 Button("Quit DockGrove") { terminate(nil) }.buttonStyle(.link)
             }
@@ -546,10 +569,16 @@ private struct DockQuickStart: View {
     @ObservedObject var model: DockModel
     @ObservedObject var kit: Toolkit
     @Environment(\.studioAccess) private var access
+    struct Addition {
+        let widgets: [ToolKind]
+        let historyID: UUID
+    }
+    @Binding var addition: Addition?
+    let returnFocus: StudioLibraryTab?
     let dismiss: () -> Void
     let browse: (StudioLibraryTab) -> Void
-    @State private var added: [ToolKind] = []
-    @State private var additionID: UUID?
+    @FocusState private var focusedBrowse: StudioLibraryTab?
+    @AccessibilityFocusState private var accessibleBrowse: StudioLibraryTab?
 
     var body: some View {
         let availableSets = DockStarterSet.allCases.filter { set in
@@ -570,8 +599,10 @@ private struct DockQuickStart: View {
                 ForEach(availableSets, id: \.self) { set in
                     let complete = set.widgets.allSatisfy { kit.enabled.contains($0.rawValue) }
                     Button {
-                        added = model.addStarterSet(set)
-                        additionID = model.studioHistory.last?.id
+                        let added = model.addStarterSet(set)
+                        if !added.isEmpty, let id = model.studioHistory.last?.id {
+                            addition = Addition(widgets: added, historyID: id)
+                        }
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Label(complete ? set.rawValue + " · Added" : set.rawValue, systemImage: complete ? "checkmark" : "plus").font(.callout.weight(.semibold))
@@ -583,17 +614,37 @@ private struct DockQuickStart: View {
                     .accessibilityValue(complete ? "On your Dock" : set.widgets.map(\.title).joined(separator: ", "))
                 }
             }
-            if !added.isEmpty && additionID == model.studioHistory.last?.id {
+            if let addition, addition.historyID == model.studioHistory.last?.id {
                 HStack {
-                    Text("Added " + added.map(\.title).joined(separator: ", ")).font(.caption)
-                    Button("Undo") { model.undoStudioLayout(); added = [] }.buttonStyle(.link)
+                    Text("Added " + addition.widgets.map(\.title).joined(separator: ", ")).font(.caption)
+                    Button("Undo") { model.undoStudioLayout(); self.addition = nil }.buttonStyle(.link)
                 }
             }
             HStack(spacing: 16) {
-                Button("Choose apps…") { browse(.apps) }
-                Button("Browse widgets") { browse(.widgets) }
+                browseButton("Choose apps…", tab: .apps)
+                browseButton("Browse widgets", tab: .widgets)
             }.controlSize(.small)
         }.padding(14).background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+            .task {
+                guard let returnFocus else { return }
+                await Task.yield()
+                if !Task.isCancelled {
+                    focusedBrowse = returnFocus
+                    accessibleBrowse = returnFocus
+                }
+            }
+    }
+
+    private func browseButton(_ title: LocalizedStringKey, tab: StudioLibraryTab) -> some View {
+        Button(title) { browse(tab) }
+            .focusable()
+            .focused($focusedBrowse, equals: tab)
+            .accessibilityFocused($accessibleBrowse, equals: tab)
+            .onKeyPress(keys: [.space, .return]) { press in
+                guard press.modifiers.isEmpty else { return .ignored }
+                browse(tab)
+                return .handled
+            }
     }
 }
 

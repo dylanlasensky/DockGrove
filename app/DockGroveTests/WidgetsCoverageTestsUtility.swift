@@ -214,6 +214,142 @@ final class WidgetsUntitledReminder: EKReminder {
         XCTAssertFalse(locked.has("Allow / refresh Reminders access"))
     }
 
+    func testImportedBlankLayoutNamesHaveDistinctReadableActions() {
+        let blank = DockProfile(name: "  ", apps: [], widgets: [], accent: "White", size: 48)
+        var other = blank
+        other.id = UUID()
+        other.name = "Untitled layout"
+        let rows = DockProfile.rows(for: [blank, other])
+        XCTAssertEqual(rows.map(\.title), ["Untitled layout · 1 of 2", "Untitled layout · 2 of 2"])
+        XCTAssertEqual(rows.map(\.id), [blank.id, other.id])
+        XCTAssertEqual(rows[0].profile.name, "  ", "The backup preserves its original data")
+    }
+
+    func testFindsAndAppliesADistantSavedLayoutFromTheKeyboard() throws {
+        let model = DockModel(defaults: defaults)
+        widgetsIsolate(model)
+        let kit = model.toolkit
+        var imported = (1...120).map { DockProfile(name: "Session \($0)", apps: [], widgets: [], accent: "White", size: 48) }
+        let target = DockProfile(name: "Résumé studio", apps: [], widgets: ["focus"], accent: "#135579", size: 42, theme: "Pearl")
+        imported.append(target)
+        let url = folder.appendingPathComponent("layouts.json")
+        try JSONEncoder().encode(imported).write(to: url)
+        model.chooseImportURL = { url }
+        model.importProfiles()
+        let ids = kit.profiles.map(\.id)
+        let view = SettingsHarness(ScrollView { StudioSavedLayouts(model: model, kit: kit) }, width: 480, height: 530, keyWindow: true)
+        defer { view.close() }
+        let field = try XCTUnwrap(view.textFields().first { $0.placeholderString == "Filter saved layouts" },
+                                  "Imported \(kit.profiles.count) layouts; available fields: \(view.textFields().compactMap(\.placeholderString)), content height: \(view.views(NSScrollView.self).first?.documentView?.frame.height ?? 0)")
+        XCTAssertTrue(view.window.performKeyEquivalent(with: try view.key(3, "f", in: view.window, modifiers: .command)))
+        view.settle()
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("STU resume", replacementRange: editor.selectedRange())
+        view.settle()
+        XCTAssertNotNil(view.element("Apply Résumé studio"))
+        XCTAssertNil(view.element("Apply Session 120"))
+        view.window.sendEvent(try view.key(36, "\r", in: view.window))
+        view.settle()
+        XCTAssertEqual(model.accent, target.accent)
+        XCTAssertEqual(kit.enabled, ["focus"])
+        XCTAssertEqual(kit.profiles.map(\.id), ids)
+        view.press("Undo layout change")
+        XCTAssertNotEqual(model.accent, target.accent)
+        XCTAssertTrue(view.window.performKeyEquivalent(with: try view.key(3, "f", in: view.window, modifiers: .command)))
+        view.settle()
+        view.window.sendEvent(try view.key(53, "\u{1b}", in: view.window))
+        view.settle()
+        XCTAssertEqual(field.stringValue, "", "Escape clears the filter without applying a layout")
+        XCTAssertNotNil(view.element("Apply Session 1"))
+    }
+
+    func testSavedLayoutReturnUsesTheCurrentTextAndCollectionBeforeAnotherRender() throws {
+        let model = DockModel(defaults: defaults)
+        widgetsIsolate(model)
+        let alpha = DockProfile(name: "Alpha desk", apps: [], widgets: [], accent: "#AD3609", size: 44)
+        let beta = DockProfile(name: "Beta desk", apps: [], widgets: [], accent: "#0D9980", size: 50)
+        model.toolkit.profiles = [alpha, beta]
+        let view = SettingsHarness(StudioSavedLayouts(model: model, kit: model.toolkit), width: 590, height: 420, keyWindow: true)
+        defer { view.close() }
+        let field = try XCTUnwrap(view.textFields().first { $0.placeholderString == "Filter saved layouts" })
+        func edit(_ text: String, in editor: NSTextView) {
+            editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        }
+        func begin(_ query: String) throws -> NSTextView {
+            XCTAssertTrue(view.window.performKeyEquivalent(with: try view.key(3, "f", in: view.window, modifiers: .command)))
+            view.settle()
+            let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+            edit(query, in: editor)
+            view.settle()
+            return editor
+        }
+        func submitImmediately() throws {
+            view.window.sendEvent(try view.key(36, "\r", in: view.window))
+            view.settle()
+        }
+
+        let singular = try begin("alpha")
+        edit("beta", in: singular)
+        try submitImmediately()
+        XCTAssertEqual(model.accent, beta.accent, "The same-turn Return should apply the new sole match")
+
+        let untouchedAccent = "#334455"
+        model.accent = untouchedAccent
+        let ambiguous = try begin("alpha")
+        edit("desk", in: ambiguous)
+        try submitImmediately()
+        XCTAssertEqual(model.accent, untouchedAccent, "Broadening the query to two matches must never apply the previous match")
+
+        model.accent = untouchedAccent
+        _ = try begin("alpha")
+        model.toolkit.profiles.removeAll { $0.id == alpha.id }
+        try submitImmediately()
+        XCTAssertEqual(model.accent, untouchedAccent, "A layout removed before Return cannot be applied")
+    }
+
+    func testSavedLayoutFiltersKeepDuplicateOrdinalsAndSaveUndoActionsReachable() {
+        let model = DockModel(defaults: defaults)
+        widgetsIsolate(model)
+        let kit = model.toolkit
+        let blank = DockProfile(name: "  ", apps: [], widgets: [], accent: "White", size: 48)
+        let first = DockProfile(name: "Study", apps: [], widgets: [], accent: "#FE2020", size: 48, theme: "Pearl")
+        let second = DockProfile(name: "STUDY", apps: [], widgets: [], accent: "#155597", size: 48, theme: "Graphite")
+        kit.profiles = [blank, first, second]
+        let saved = WidgetHost(StudioSavedLayouts(model: model, kit: kit), width: 620, height: 860)
+        let before = model.accent
+
+        saved.submit("missing", field: 1)
+        XCTAssertTrue(saved.has("No matching layouts"))
+        XCTAssertEqual(model.accent, before)
+        saved.press("Clear layout search")
+        saved.submit("study", field: 1)
+        XCTAssertEqual(model.accent, before, "Return cannot choose between identically named layouts")
+        saved.type("graph STUD", field: 1)
+        XCTAssertTrue(saved.has("Apply STUDY · 2 of 2"))
+        XCTAssertFalse(saved.has("Apply Study · 1 of 2"))
+        saved.press("Apply STUDY · 2 of 2")
+        XCTAssertEqual(model.accent, second.accent)
+        saved.type("untitled", field: 1)
+        saved.press("Remove Untitled layout")
+        XCTAssertTrue(saved.has("Removed “Untitled layout”"))
+        saved.press("Undo removal")
+        XCTAssertEqual(kit.profiles.map(\.id), [blank.id, first.id, second.id])
+        saved.submit("study")
+        XCTAssertTrue(saved.has("Update Study · 1 of 2"), "A Save conflict must reveal its matching layouts even under another filter")
+        saved.press("Update Study · 1 of 2")
+        XCTAssertTrue(saved.has("Updated “Study · 1 of 2”"))
+        saved.press("Undo update")
+        XCTAssertEqual(kit.profiles[1].accent, first.accent)
+        saved.submit("A new arrangement")
+        XCTAssertTrue(saved.has("Apply A new arrangement"))
+        XCTAssertEqual(kit.profiles.last?.name, "A new arrangement")
+        kit.profiles = []
+        saved.pump()
+        XCTAssertTrue(saved.has("Save your current apps, widgets, and appearance to switch back to them later."))
+        saved.press("Clear layout search")
+        XCTAssertFalse(saved.has("Focus saved layout search"))
+    }
+
     func testImportedLayoutsWithMatchingNamesStayIndividuallySelectable() throws {
         let model = DockModel(defaults: defaults)
         widgetsIsolate(model)

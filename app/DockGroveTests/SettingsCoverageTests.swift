@@ -214,6 +214,87 @@ import AppKit
         XCTAssertEqual(model.studioEntries.map(\.id), initial, "Browsing leaves the factory layout intact")
     }
 
+    func testQuickStartReturnsFromBrowsingAndKeepsOnlyItsOwnUndo() async throws {
+        let domain = "DockGrove.GuideReturn." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let model = DockModel(defaults: defaults, purchasesEnabled: false)
+        widgetsIsolate(model)
+        var closeCount = 0
+        model.closeSettingsAction = { closeCount += 1 }
+        let app = DockApp(url: try tempApp("Paper Kite"))
+        model.toolkit.appIndexStore = AppIndexStore(url: nil)
+        model.toolkit.applicationRoots = [app.url.deletingLastPathComponent().path]
+        let initialWidgets = model.toolkit.enabled
+        let studio = SettingsHarness(SettingsView(model: model, section: .library, purchases: store,
+            terminate: { _ in }, showQuickStart: true).environment(\.studioAccess, .fixed(tier: .full)),
+            width: 720, height: 440, keyWindow: true)
+        defer { studio.close() }
+        func waitFor(file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !condition() && .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(condition(), "The expected control did not become ready", file: file, line: line)
+        }
+        func key(_ code: UInt16, _ text: String, modifiers: NSEvent.ModifierFlags = []) throws {
+            let event = try studio.key(code, text, in: studio.window, modifiers: modifiers)
+            if code != 53 || !studio.window.performKeyEquivalent(with: event) { studio.window.sendEvent(event) }
+            studio.settle()
+        }
+        func searchField(_ placeholder: String) -> NSTextField? {
+            studio.textFields().first { $0.placeholderString == placeholder }
+        }
+        func focusedButton(_ title: String) -> Bool {
+            guard let button = studio.element(title),
+                  let focused = DockHarness.get(NSApp, "accessibilityFocusedUIElement") as? NSObject else { return false }
+            return focused.isEqual(button)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        studio.window.makeKeyAndOrderFront(nil)
+        try await waitFor { studio.window.isKeyWindow }
+
+        studio.press("Add Projects widgets")
+        XCTAssertNotNil(studio.element("Undo"))
+        studio.press("Browse widgets")
+        try await waitFor { searchField("Search widgets or tasks")?.currentEditor() != nil }
+        let editor = try XCTUnwrap(searchField("Search widgets or tasks")?.currentEditor() as? NSTextView)
+        editor.insertText("timer", replacementRange: editor.selectedRange())
+        XCTAssertNotNil(studio.element("Done"), "A user who has finished browsing can close Settings directly")
+        _ = try await studio.beginSettingsSearch()
+        try key(53, "\u{1b}")
+        XCTAssertNotNil(studio.element("Back to guide"), "Backing out of a nested search returns to the catalog first")
+        XCTAssertEqual(searchField("Search widgets or tasks")?.stringValue, "timer")
+        try key(53, "\u{1b}")
+        XCTAssertNotNil(studio.element("Undo"))
+        XCTAssertEqual(closeCount, 0)
+        // A keyboard user can revisit the same catalog without tabbing through the sidebar.
+        try await waitFor { focusedButton("Browse widgets") }
+        try key(49, " ", modifiers: .shift)
+        XCTAssertNotNil(studio.element("Undo"), "Only an unmodified activation key opens the focused catalog")
+        try key(49, " ")
+        try await waitFor { searchField("Search widgets or tasks")?.currentEditor() != nil && studio.element("Back to guide") != nil }
+        studio.press("Back to guide")
+        studio.press("Undo")
+        XCTAssertEqual(model.toolkit.enabled, initialWidgets)
+
+        studio.press("Add Projects widgets")
+        studio.press("Choose apps…")
+        try await waitFor { studio.element("Add Paper Kite to Dock") != nil }
+        studio.press("Add Paper Kite to Dock")
+        studio.press("Back to guide")
+        XCTAssertNil(studio.element("Undo"), "The guide cannot undo a later app change")
+        XCTAssertTrue(model.apps.contains(app))
+        try await waitFor { focusedButton("Choose apps…") }
+        try key(36, "\r")
+        try await waitFor { searchField("Find an app")?.currentEditor() != nil }
+        studio.press("Done")
+        XCTAssertEqual(closeCount, 1)
+        model.openStudioSection(.layouts)
+        studio.settle()
+        XCTAssertNil(studio.element("Back to guide"))
+        try key(53, "\u{1b}")
+        XCTAssertEqual(closeCount, 2)
+    }
+
     func testFindSettingOpensExactPaneAndCanSearchWidgetLibrary() throws {
         let model = makeSettingsModel(self)
         let harness = settings(model, .library, width: 960, height: 690)

@@ -125,8 +125,7 @@ export default function SupportPage() {
           <li>
             In <strong>Appearance</strong>, choose <strong>Theme &amp; Color</strong>,{" "}
             <strong>Size &amp; Position</strong> or <strong>Widgets</strong> for the part you
-            want to change. <strong>Saved layouts</strong> in the sidebar lets you keep and
-            switch between arrangements. Choose <strong>Find a setting</strong> or press ⌘K
+            want to change. Choose <strong>Find a setting</strong> or press ⌘K
             and type “dock width,” “pin Safari,” or “add a second dock.” Use the up and down arrows
             to choose a result and press Return to open it. Escape takes you back.
           </li>
@@ -142,7 +141,18 @@ export default function SupportPage() {
         </ol>
         <p>
           Changes save automatically. Open <strong>Quick start guide</strong> in Settings to try
-          a set of widgets. Each set shows what it includes and adds only the widgets you’re missing.
+          a set of widgets. Each set shows its widgets and adds only the ones you’re missing. After browsing apps
+          or widgets from the guide, choose <strong>Back to guide</strong> or press Escape.
+          If adding a set was your last layout change, choose <strong>Undo</strong> in the guide
+          to remove the widgets it added.
+        </p>
+        <h3 className={subheading}>Find a saved layout</h3>
+        <p>
+          In <strong>Saved layouts</strong>, name your current arrangement and choose{" "}
+          <strong>Save layout</strong>. To find a layout you’ve saved, press ⌘F or click{" "}
+          <strong>Filter saved layouts</strong> and type a name, theme or color. If one layout
+          matches, press Return to apply it. If several match, choose <strong>Apply</strong>{" "}
+          beside the one you want.
         </p>
         <h3 className={subheading}>Bring back an extra Dock</h3>
         <p>
