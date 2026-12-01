@@ -289,10 +289,35 @@ struct AccessibilityClient {
         guard !loading, !acting, let selected, let frame = undo[selected.id] else { status = "No previous layout for this window."; return }
         arrange(frame, selected: selected, undoing: true)
     }
-    @discardableResult func focus() async -> Bool {
+    enum Command { case focus, minimize }
+
+    /// Capture the window at the point of interaction. Discovery or a new picker selection
+    /// can change the manager before AppKit returns control to the queued task.
+    func perform(_ command: Command, on windowID: String, afterFocus: (() -> Void)? = nil) {
+        guard !acting, windowForAction(windowID) != nil else { return }
+        selectedID = windowID
+        Task {
+            switch command {
+            case .focus:
+                if await focus(windowID: windowID) { afterFocus?() }
+            case .minimize:
+                await minimize(windowID: windowID)
+            }
+        }
+    }
+
+    private func windowForAction(_ id: String) -> ManagedWindow? {
+        guard let window = windows.first(where: { $0.id == id }) else {
+            status = id.isEmpty ? "Select a window first." : "This window is no longer available. Refresh the window list."
+            return nil
+        }
+        return window
+    }
+
+    @discardableResult func focus(windowID: String? = nil) async -> Bool {
         guard trusted else { status = "Allow Accessibility to select and restore windows."; return false }
         guard !acting, !loading || discovery != nil else { return false }
-        guard let selected else { status = "Select a window first."; return false }
+        guard let selected = windowForAction(windowID ?? selectedID) else { return false }
         cancelDiscovery(); acting = true; status = "Restoring window…"
         defer { acting = false }
         let ax = AccessibilityClient.current
@@ -302,6 +327,11 @@ struct AccessibilityClient {
             return (wasMinimized, ax.set(selected.element, kAXMinimizedAttribute, kCFBooleanFalse))
         }.value
         guard trusted else { windows = []; status = "Accessibility permission was removed."; return false }
+        // A window can close before the next discovery pass, even though its app is still running.
+        guard restored.1 != .invalidUIElement else {
+            status = "This window is no longer available. Refresh the window list."
+            return false
+        }
         ax.activate(selected.owner)
         let result = await Task.detached(priority: .userInitiated) { () -> String? in
             let raised = ax.perform(selected.element, kAXRaiseAction)
@@ -325,9 +355,9 @@ struct AccessibilityClient {
         if result != nil, let index = windows.firstIndex(where: { $0.id == selected.id }) { windows[index].isMinimized = false }
         return result != nil
     }
-    func minimize() async {
+    func minimize(windowID: String? = nil) async {
         guard trusted else { status = "Allow Accessibility to minimize windows."; return }
-        guard !acting, !loading || discovery != nil, let selected else { return }
+        guard !acting, !loading || discovery != nil, let selected = windowForAction(windowID ?? selectedID) else { return }
         cancelDiscovery(); acting = true; status = "Minimizing window…"
         defer { acting = false }
         let ax = AccessibilityClient.current
@@ -359,7 +389,11 @@ struct WindowManagerView: View {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) {
                 ForEach(WindowPlacement.allCases) { placement in Button(placement.rawValue) { manager.place(placement, dockHeight: model.replacingDock && !model.toolkit.autoHide && manager.displayIndex == min(max(0, model.toolkit.screenIndex), max(0, NSScreen.screens.count - 1)) ? model.dockHeight : 0) }.frame(maxWidth: .infinity) }
             }.disabled(manager.selected == nil || manager.loading || manager.acting)
-            HStack { Button("Focus") { Task { await manager.focus() } }; Button("Minimize") { Task { await manager.minimize() } }; Button("Undo layout", action: manager.undoPlacement) }.disabled(manager.selected == nil || manager.loading || manager.acting)
+            HStack {
+                Button("Focus") { manager.perform(.focus, on: manager.selectedID) }
+                Button("Minimize") { manager.perform(.minimize, on: manager.selectedID) }
+                Button("Undo layout", action: manager.undoPlacement)
+            }.disabled(manager.selected == nil || manager.loading || manager.acting)
         }.onAppear { if manager.trusted { manager.refresh() } }
     }
 }

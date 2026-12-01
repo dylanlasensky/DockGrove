@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect, useMemo, useRef, useState, type CSSProperties} from "react";
+import {useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties} from "react";
 import Image from "next/image";
 import Reveal from "./Reveal";
 import s from "./Showcase.module.scss";
@@ -59,6 +59,14 @@ export default function LauncherShowcase() {
   const replacement = pinned[replacementSlot];
   const strip = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  const attachSearch = useCallback((input: HTMLInputElement | null) => {
+    search.current = input;
+    // The static page accepts typing while the interactive launcher is still loading.
+    if (input?.value) setQuery(input.value);
+  }, []);
+  const list = useRef<HTMLUListElement>(null);
+  const listID = useId();
+  const [selectedName, setSelectedName] = useState("");
   const changedSlot = useRef<number | null>(null);
   useEffect(() => {
     const rail = strip.current;
@@ -72,6 +80,23 @@ export default function LauncherShowcase() {
     }
   }, [pinned]);
   const results = useMemo(() => matchingApps(query), [query]);
+  const selectedIndex = Math.max(0, results.findIndex(app => app.name === selectedName));
+  const selected = results[selectedIndex];
+  const selectedID = selected && `${listID}-${selected.artwork}`;
+  useLayoutEffect(() => {
+    if (!selectedID || document.activeElement !== search.current || !list.current) return;
+    const option = document.getElementById(selectedID);
+    if (!option) return;
+    const viewport = list.current.getBoundingClientRect();
+    const row = option.getBoundingClientRect();
+    if (row.top < viewport.top) list.current.scrollTop += row.top - viewport.top;
+    else if (row.bottom > viewport.bottom) list.current.scrollTop += row.bottom - viewport.bottom;
+  }, [selectedID]);
+  function updateSearch(value: string) {
+    setQuery(value);
+    setSelectedName("");
+    setNotice("");
+  }
   const menu = MENUS[menuIndex];
   function chooseApp(app: App) {
     if (mode === "launch") {
@@ -101,7 +126,7 @@ export default function LauncherShowcase() {
           <div className={s.launcherTop}>
             <p key={mode} className={`${s.launcherTitle} ${s.titleSwap}`}>{mode === "replace" ? `Replace ${replacement}` : TITLES[mode]}</p>
             <div className={s.segmented} role="group" aria-label="Launcher modes">
-              {(["launch", "add", "replace"] as Mode[]).map(m => <button key={m} type="button" aria-pressed={mode === m} onClick={() => { setQuery(""); setNotice(""); setMode(m); }}>{m === "launch" ? "Open" : m === "add" ? "+ Add" : "Replace"}</button>)}
+              {(["launch", "add", "replace"] as Mode[]).map(m => <button key={m} type="button" aria-pressed={mode === m} onClick={() => { updateSearch(""); setMode(m); }}>{m === "launch" ? "Open" : m === "add" ? "+ Add" : "Replace"}</button>)}
             </div>
           </div>
           <div className={s.previewPins} role="group" aria-label="Your preview Dock">
@@ -114,23 +139,38 @@ export default function LauncherShowcase() {
                   onClick={event => {
                     setMode("replace");
                     setReplacementSlot(index);
-                    setNotice("");
-                    setQuery("");
+                    updateSearch("");
                     if (event.detail === 0) search.current?.focus({preventScroll: true});
                   }}><AppIcon app={app}/></button>;
               })}
             </div>
           </div>
-          <form className={s.search} role="search" onSubmit={event => { event.preventDefault(); if (results[0]) chooseApp(results[0]); }}>
+          <div className={s.search} role="search">
             <span aria-hidden="true">⌕</span>
-            <input ref={search} type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search" aria-label="Search applications"/>
-          </form>
+            <input ref={attachSearch} type="search" value={query} onChange={e => updateSearch(e.target.value)}
+              placeholder="Search" aria-label="Search applications" aria-controls={listID}
+              aria-activedescendant={selectedID} aria-describedby={`${listID}-hint`}
+              enterKeyHint="go" onKeyDown={event => {
+                if (!selected || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
+                    event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  chooseApp(selected);
+                } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  const step = event.key === "ArrowDown" ? 1 : -1;
+                  setSelectedName(results[Math.max(0, Math.min(results.length - 1, selectedIndex + step))].name);
+                }
+              }}/>
+          </div>
+          <span className="sr-only" id={`${listID}-hint`}>Use Up or Down to choose an app and Return to use it.</span>
           <div className={s.appsPanel}>
-          <ul className={s.appGrid}>
+          <ul className={s.appGrid} id={listID} ref={list} role="listbox" aria-label="Matching applications" hidden={!results.length}>
             {results.map((app, i) => {
               const inDock = mode !== "launch" && pinned.includes(app.name);
-              return <li key={app.name} style={{"--i": i} as CSSProperties} className={inDock ? s.inDock : ""}>
-                <button type="button" onClick={() => chooseApp(app)} aria-label={inDock ? `${app.name}, already pinned` : `${mode === "launch" ? "Open" : mode === "add" ? "Pin" : `Replace ${replacement} with`} ${app.name}`}>
+              return <li role="presentation" key={app.name} style={{"--i": i} as CSSProperties} className={inDock ? s.inDock : ""}>
+                <button type="button" role="option" tabIndex={-1} id={`${listID}-${app.artwork}`} aria-selected={app === selected}
+                  onClick={() => { setSelectedName(app.name); chooseApp(app); }} aria-label={inDock ? `${app.name}, already pinned` : `${mode === "launch" ? "Open" : mode === "add" ? "Pin" : `Replace ${replacement} with`} ${app.name}`}>
                 <span className={s.appIcon}>
                   <AppIcon app={app}/>
                   {inDock && <span className={s.check} aria-hidden="true">✓</span>}
@@ -139,8 +179,8 @@ export default function LauncherShowcase() {
                 </button>
               </li>;
             })}
-            {results.length === 0 && <li className={s.noResults}>No applications match “{query}”.</li>}
           </ul>
+          {!results.length && <p className={s.noResults}>No applications match “{query}”.</p>}
           </div>
           <p className={s.launcherStatus} role="status">{notice || NOTES[mode]}</p>
         </div>

@@ -410,6 +410,42 @@ struct WidgetsContentsHost: View {
         XCTAssertTrue(widgetsWait { host.has("Reveal Reconnected.txt in Finder") })
     }
 
+    func testWeatherControlsReflectTheAvailableProvider() {
+        kit.weatherFetch = nil
+        kit.weatherCity = "Cupertino"
+        let controls = WidgetHost(ToolTileContents(kind: .weather, model: model, kit: kit, interaction: TileInteraction()))
+        defer { controls.close() }
+        XCTAssertEqual(controls.has("Get weather"), AppleWeatherClient.hasEntitlement)
+        XCTAssertEqual(controls.has(AppleWeatherClient.unavailableMessage), !AppleWeatherClient.hasEntitlement)
+        XCTAssertEqual(controls.has("Install a version of DockGrove with Apple Weather enabled to see forecasts."), !AppleWeatherClient.hasEntitlement)
+        XCTAssertFalse(kit.weatherLoading)
+        let compact = WidgetHost(RichWidgetCard(kind: .weather, model: model, kit: kit, open: {}), width: 180, height: 85)
+        defer { compact.close() }
+        if !AppleWeatherClient.hasEntitlement {
+            XCTAssertTrue(compact.has(AppleWeatherClient.unavailableMessage))
+            XCTAssertEqual(ToolTile(kind: .weather, model: model, kit: kit).caption, "Unavailable")
+        }
+    }
+
+    func testNativeGalleryDrawsItsOfflineSampleForecast() {
+        kit.weatherFetch = nil
+        prepareNativeGalleryWeather(kit)
+        XCTAssertNil(kit.weatherFetch)
+        XCTAssertEqual(kit.weatherSnapshot?.temperature, Measurement(value: 26, unit: UnitTemperature.celsius))
+        let sample = card(.weather)
+        XCTAssertTrue(sample.contains("26°C"), sample.labels().description)
+        XCTAssertTrue(sample.contains("Sample forecast"))
+        XCTAssertFalse(sample.has(AppleWeatherClient.unavailableMessage))
+        sample.close()
+
+        kit.weatherCity = ""
+        XCTAssertNil(kit.weatherSnapshot)
+        let ordinary = card(.weather)
+        defer { ordinary.close() }
+        XCTAssertFalse(ordinary.contains("Sample forecast"))
+        XCTAssertEqual(ordinary.has(AppleWeatherClient.unavailableMessage), !AppleWeatherClient.hasEntitlement)
+    }
+
     func testClipboardAndWeatherContents() {
         populate()
         let clip = contents(.clipboard)

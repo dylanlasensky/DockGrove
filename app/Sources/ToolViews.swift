@@ -197,7 +197,7 @@ struct ToolTile: View {
         case .github: return kit.github.snapshot?.run?.displayStatus ?? "GitHub"
         case .water: return kit.utilities.waterDue ? "Water break" : "\(kit.utilities.water)/\(kit.utilities.waterGoal) glasses"
         case .habits: return "\(kit.utilities.habits.filter { $0.completedDays.contains(Habit.day(Date())) }.count) done today"
-        case .weather: return kit.weatherText
+        case .weather: return kit.canRefreshWeather || kit.weatherSnapshot != nil ? kit.weatherText : String(localized: "Unavailable")
         case .music: return "Music"
         case .focus: return kit.focusFinished ? "Complete" : kit.timerText
         case .tasks: return "\(kit.tasks.filter { !$0.done }.count) to do"
@@ -321,13 +321,19 @@ struct ToolTileContents: View {
         case .bookmarks, .folders, .stopwatch, .water, .habits, .progress, .clocks, .converter, .capture, .colors, .controls, .reminders, .spacer, .separator:
             UtilityView(kind: kind, utility: kit.utilities)
         case .weather:
-            Text(kit.weatherText).font(.system(size: 40, weight: .light, design: .rounded))
-            Text(kit.weatherDetail).font(.callout).foregroundStyle(.secondary)
-            TextField("City name", text: $kit.weatherCity).textFieldStyle(.roundedBorder).onSubmit { effects(.fetchWeather(kit)) }
-            Button(kit.weatherLoading ? "Loading…" : "Get weather") { effects(.fetchWeather(kit)) }
-                .disabled(kit.weatherLoading || kit.weatherCity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Text("Your entered city is sent to Apple when you refresh. Your device location is not used.").font(.caption).foregroundStyle(.secondary)
-            if let snapshot = kit.weatherSnapshot { WeatherAttributionView(snapshot: snapshot) }
+            if kit.canRefreshWeather {
+                Text(kit.weatherText).font(.system(size: 40, weight: .light, design: .rounded))
+                Text(kit.weatherDetail).font(.callout).foregroundStyle(.secondary)
+                TextField("City name", text: $kit.weatherCity).textFieldStyle(.roundedBorder).onSubmit { effects(.fetchWeather(kit)) }
+                Button(kit.weatherLoading ? "Loading…" : "Get weather") { effects(.fetchWeather(kit)) }
+                    .disabled(kit.weatherLoading || kit.weatherCity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Text("Your entered city is sent to Apple when you refresh. Your device location is not used.").font(.caption).foregroundStyle(.secondary)
+                if let snapshot = kit.weatherSnapshot { WeatherAttributionView(snapshot: snapshot) }
+            } else {
+                Label(AppleWeatherClient.unavailableMessage, systemImage: "cloud")
+                Text("Install a version of DockGrove with Apple Weather enabled to see forecasts.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
         case .music:
             MusicPlayerView(player: kit.spotify).environment(\.connectionSettingsAction, { model.openConnectionSettings(.spotify) })
             Divider()

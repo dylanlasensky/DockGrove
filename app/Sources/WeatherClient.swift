@@ -1,4 +1,5 @@
 import CoreLocation
+import Security
 import WeatherKit
 
 struct WeatherSnapshot {
@@ -33,13 +34,20 @@ struct WeatherReading {
 }
 
 enum AppleWeatherClient {
+    // Read the entitlement of the running, signed process. A capability listed in the
+    // Xcode project does not grant access to an independently distributed review build.
+    static let hasEntitlement = SecTaskCreateFromSelf(nil).flatMap { task in
+        SecTaskCopyValueForEntitlement(task, "com.apple.developer.weatherkit" as CFString, nil) as? Bool
+    } == true
+    static let unavailableMessage = String(localized: "Apple Weather isn’t available in this build.")
     typealias Geocode = (String) async throws -> [CLPlacemark]
     typealias Current = (CLLocation) async throws -> WeatherReading
     /// Apple's geocoder and WeatherKit. Tests replace these with local fixtures.
     static var geocode: Geocode = { try await CLGeocoder().geocodeAddressString($0) }
     static var current: Current = AppleWeatherClient.liveCurrent
-    @MainActor static func fetch(city: String) async throws -> WeatherSnapshot { try await fetch(city: city, geocode: geocode, current: current) }
-    @MainActor static func fetch(city: String, geocode: Geocode, current: Current) async throws -> WeatherSnapshot {
+    @MainActor static func fetch(city: String, enabled: Bool = hasEntitlement,
+                                 geocode: Geocode = geocode, current: Current = current) async throws -> WeatherSnapshot {
+        guard enabled else { throw WeatherError.permissionDenied }
         // Geocode only the entered city; never request the device's location.
         let places: [CLPlacemark]
         do { places = try await geocode(city) }

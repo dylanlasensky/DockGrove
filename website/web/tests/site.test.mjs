@@ -125,7 +125,7 @@ test('home redesign keeps all companions, interactive previews and the marketing
  assert(html.includes('Everything within reach.') && html.includes('Choose a companion'));
  assert(html.includes('Sample data') && html.includes('API spend is separate'));
  assert(html.includes('Public downloads and purchases are coming soon.'));
- assert(html.includes('View release updates') && !html.includes('id="checkout-button"'), 'the pre-release landing page offers updates without an unavailable checkout action');
+ assert(html.includes('href="/support#release-and-setup"') && html.includes('Availability and setup guide') && !html.includes('id="checkout-button"'), 'the pre-release landing page offers the current setup guide while checkout is closed');
  assert(html.includes('https://dockgrove.com/') && html.includes('DockGrove-wordmark.png'));
  for(const id of ['features','intelligence','notch','launcher','widgets','companions','questions','download']) assert(html.includes(`id="${id}"`),id);
  assert(html.includes('Your workspace at a glance.') && html.includes('Preview Dock appearance'));

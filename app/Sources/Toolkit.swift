@@ -196,7 +196,8 @@ struct DockProfile: Codable, Identifiable {
     var pasteboard = NSPasteboard.general
     /// System side effects, replaceable so tests never show panels or reach Apple Weather.
     var chooseFiles: () -> [URL] = Toolkit.runFilePanel
-    var weatherFetch: @MainActor (String) async throws -> WeatherSnapshot = AppleWeatherClient.fetch(city:)
+    var weatherFetch: (@MainActor (String) async throws -> WeatherSnapshot)?
+    var canRefreshWeather: Bool { weatherFetch != nil || AppleWeatherClient.hasEntitlement }
     var weatherLocale: Locale = .autoupdatingCurrent
     var applicationRoots = ["/Applications", "/System/Applications", NSHomeDirectory() + "/Applications"]
     static func runFilePanel() -> [URL] {
@@ -708,7 +709,7 @@ struct DockProfile: Codable, Identifiable {
     }
 
     func loadWeather(using custom: (@MainActor (String) async throws -> WeatherSnapshot)? = nil) async {
-        let fetch = custom ?? weatherFetch
+        let fetch = custom ?? weatherFetch ?? { try await AppleWeatherClient.fetch(city: $0) }
         let query = weatherCity
         let revision = weatherRequestRevision
         let city = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -729,7 +730,7 @@ struct DockProfile: Codable, Identifiable {
             if error is WeatherLookupError {
                 weatherDetail = "City not found. Try adding a state or country."
             } else if let weatherError = error as? WeatherError, weatherError == .permissionDenied {
-                weatherDetail = "Apple Weather isn’t available in this build."
+                weatherDetail = AppleWeatherClient.unavailableMessage
             } else {
                 weatherDetail = "Could not load Apple Weather. Check the city and your connection, then retry."
             }

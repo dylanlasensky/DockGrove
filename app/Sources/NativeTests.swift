@@ -1,6 +1,19 @@
 import AppKit
 import SwiftUI
 
+/// A static forecast for the labeled design-preview.png gallery. The compact card reads
+/// the snapshot directly; its unused attribution links cannot contact an external service.
+@MainActor func prepareNativeGalleryWeather(_ kit: Toolkit) {
+    let temperature = Measurement(value: 26, unit: UnitTemperature.celsius)
+    let offlineURL = URL(string: "about:blank")!
+    let sample = WeatherSnapshot(city: "Sample forecast", temperature: temperature, apparentTemperature: temperature,
+                                 condition: "Sunny", symbolName: "sun.max.fill", date: Date(timeIntervalSince1970: 1_800_000_000),
+                                 attributionURL: offlineURL, lightMarkURL: offlineURL, darkMarkURL: offlineURL)
+    kit.weatherCity = sample.city
+    kit.weatherSnapshot = sample
+    kit.weatherText = WeatherSnapshot.displayTemperature(temperature, locale: Locale(identifier: "en_GB"))
+}
+
 /// Opt-in native rendering checks. Uses isolated preferences and never changes Apple's Dock.
 @MainActor func runNativeTests(_ delegate: AppDelegate, output: URL) {
     do {
@@ -103,7 +116,7 @@ import SwiftUI
         // Capture the real card components with clearly synthetic display data for visual QA.
         model.accent = "White"; model.toolkit.note = "Ideas for a quieter workspace"; model.toolkit.tasks = [TaskItem(title: "Review the new design"), TaskItem(title: "Take a short break")]
         model.toolkit.monitor.cpu = 34; model.toolkit.monitor.available = true; model.toolkit.monitor.history = [5, 12, 9, 22, 18, 34, 26, 19, 28, 14, 20, 34]
-        model.toolkit.weatherText = "26°"; model.toolkit.weatherCity = "Sample forecast"
+        prepareNativeGalleryWeather(model.toolkit)
         model.toolkit.spotify.track = TrackSnapshot(title: "A little room to breathe", artist: "Sample music", playing: false)
         model.toolkit.spotify.connected = true
         let gallery = NSHostingView(rootView: VStack(alignment: .leading, spacing: 18) {
@@ -117,6 +130,7 @@ import SwiftUI
         gallery.setFrameSize(gallery.fittingSize); gallery.layoutSubtreeIfNeeded()
         if let bitmap = gallery.bitmapImageRepForCachingDisplay(in: gallery.bounds) { gallery.cacheDisplay(in: gallery.bounds, to: bitmap); if let data = bitmap.representation(using: .png, properties: [:]) { try data.write(to: output.appendingPathComponent("design-preview.png")) } }
         galleryWindow.orderOut(nil); model.toolkit.monitor.stop(); model.toolkit.spotify.disconnect()
+        model.toolkit.weatherCity = "" // Clear the sample before the remaining release-window captures.
         // Actual window states, not only the pure policy.
         delegate.sessionActive = false; delegate.checkAutoHide(); precondition(!delegate.panel.isVisible)
         delegate.sessionActive = true; delegate.screenAwake = false; delegate.checkAutoHide(); precondition(!delegate.panel.isVisible)

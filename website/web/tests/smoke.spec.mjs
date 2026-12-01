@@ -172,6 +172,34 @@ after(async()=>{
  await new Promise(resolve=>server.close(resolve));
 });
 
+test('the release guide takes keyboard visitors from availability to first setup', async () => {
+  for (const width of [320, 1280]) {
+    const context = await browser.newContext({viewport: {width, height: 800}, reducedMotion: 'reduce'});
+    try {
+      const page = await context.newPage();
+      await page.goto(origin + '/#download');
+      const guide = page.getByRole('link', {name: 'Availability and setup guide'});
+      await guide.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForURL('**/support#release-and-setup');
+      await page.waitForFunction(() => document.activeElement?.id === 'release-and-setup');
+      const setup = page.locator('#release-and-setup ~ ol').first();
+      assert.match(await setup.innerText(), /Quit DockGrove/);
+      assert.match(await setup.innerText(), /Move DockGrove\.app into Applications or that folder, then open it from its new location/);
+      const access = page.getByText('The Development review build opens', {exact: false});
+      assert.match(await access.innerText(), /needs no license key/);
+      assert.match(await access.innerText(), /Activate DockGrove.*In Access, paste the key into License key and choose Activate\./s);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      const firstSetup = page.getByRole('link', {name: 'Set up your Dock', exact: true});
+      await firstSetup.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.activeElement?.id === 'getting-started');
+    } finally {
+      await context.close();
+    }
+  }
+});
+
 test('local product API fixture matches the static policy and keeps checkout disabled',async()=>{
  const response=await fetch(origin+'/api/product');
  assert.equal(response.status,200);
@@ -544,14 +572,14 @@ test('launcher search can pin and replace apps without duplicate pins', async ()
     await search.fill('Messages');
     await search.press('Enter');
     assert.match(await demo.getByRole('status').innerText(), /Messages added/);
-    await demo.getByRole('button', {name:'Messages, already pinned'}).click();
+    await demo.getByRole('option', {name:'Messages, already pinned'}).click();
     assert.match(await demo.getByRole('status').innerText(), /already in/);
     await demo.getByRole('button', {name:'Replace', exact:true}).click();
-    await demo.getByRole('button', {name:'Replace Safari with Maps',exact:true}).click();
+    await demo.getByRole('option', {name:'Replace Safari with Maps',exact:true}).click();
     assert.match(await demo.getByRole('status').innerText(), /Maps replaced Safari/);
     await demo.getByRole('button', {name:'+ Add', exact:true}).click();
-    assert.equal(await demo.getByRole('button', {name:'Maps, already pinned'}).count(), 1);
-    assert.equal(await demo.getByRole('button', {name:'Pin Safari',exact:true}).count(), 1);
+    assert.equal(await demo.getByRole('option', {name:'Maps, already pinned'}).count(), 1);
+    assert.equal(await demo.getByRole('option', {name:'Pin Safari',exact:true}).count(), 1);
   });
 });
 
@@ -561,7 +589,7 @@ test('the launcher preview finds a Mac app from partial words in either order', 
     const search = launcher.getByRole('searchbox');
     for (const query of ['vis cod', 'code vis', 'VS Code']) {
       await search.fill(query);
-      assert.equal(await launcher.getByRole('button', {name: 'Pin Visual Studio Code', exact: true}).count(), 1, query);
+      assert.equal(await launcher.getByRole('option', {name: 'Pin Visual Studio Code', exact: true}).count(), 1, query);
     }
     await search.fill('vis vis');
     assert.equal(await launcher.getByText('No applications match “vis vis”.').count(), 1);
@@ -569,6 +597,69 @@ test('the launcher preview finds a Mac app from partial words in either order', 
     await search.press('Enter');
     assert.match(await launcher.getByRole('status').innerText(), /Visual Studio Code added/);
   });
+});
+
+test('launcher arrows and Return act on the chosen app in the sample Dock', async () => {
+  await withHome({width: 390, height: 844}, async page => {
+    const launcher = page.getByRole('group', {name: 'App launcher preview with sample apps'});
+    const search = launcher.getByLabel('Search applications', {exact: true});
+    const status = launcher.getByRole('status');
+    await search.fill('ma');
+    await search.press('ArrowDown');
+    assert.equal(await launcher.getByRole('option', {selected: true}).getAttribute('aria-label'), 'Pin Maps');
+    await search.press('Enter');
+    assert.match(await status.innerText(), /Maps added/);
+    assert.equal(await search.evaluate(el => document.activeElement === el), true);
+    await search.press('ArrowUp');
+    await search.press('Enter');
+    assert.match(await status.innerText(), /Mail added/);
+    await launcher.getByRole('button', {name: 'Replace Safari', exact: true}).click();
+    await search.fill('mu');
+    await search.press('Enter');
+    assert.match(await status.innerText(), /Music replaced Safari/);
+    await launcher.getByRole('button', {name: 'Open', exact: true}).click();
+    await search.fill('ma');
+    await search.press('Shift+ArrowDown');
+    await search.press('Enter');
+    assert.match(await status.innerText(), /Mail opened/);
+    await search.press('ArrowDown');
+    await search.fill('no such app');
+    await search.press('Enter');
+    assert.equal(await search.getAttribute('aria-activedescendant'), null);
+    assert.match(await launcher.innerText(), /No applications match/);
+    await search.fill('ma');
+    await search.dispatchEvent('keydown', {key: 'Enter', bubbles: true, isComposing: true});
+    assert.doesNotMatch(await status.innerText(), /opened/);
+    await search.fill('');
+    for (let step = 0; step < 16; step++) await search.press('ArrowDown');
+    const last = launcher.getByRole('option', {name: 'Open Xcode', selected: true});
+    const bounds = await launcher.getByRole('listbox').boundingBox();
+    const row = await last.boundingBox();
+    assert.ok(row.y >= bounds.y - 1 && row.y + row.height <= bounds.y + bounds.height + 1);
+  });
+});
+
+test('the launcher keeps a search entered before its scripts finish loading', async () => {
+  const context = await browser.newContext({viewport: {width: 390, height: 844}, reducedMotion: 'reduce'});
+  let releaseScripts;
+  const gate = new Promise(resolve => { releaseScripts = resolve; });
+  try {
+    await context.route('**/_next/**/*.js', async route => { await gate; await route.continue(); });
+    const page = await context.newPage();
+    await page.goto(origin + '/#launcher', {waitUntil: 'commit'});
+    const launcher = page.getByRole('group', {name: 'App launcher preview with sample apps'});
+    const search = launcher.getByRole('searchbox');
+    await search.fill('ma');
+    releaseScripts();
+    await page.waitForLoadState('load');
+    await launcher.getByRole('option', {name: 'Pin Mail', selected: true}).waitFor({timeout: 5000});
+    await search.press('ArrowDown');
+    await search.press('Enter');
+    assert.match(await launcher.getByRole('status').innerText(), /Maps added/);
+  } finally {
+    releaseScripts();
+    await context.close();
+  }
 });
 
 test('larger text keeps the launcher search and pin choices readable', async () => {

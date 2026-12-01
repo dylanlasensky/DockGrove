@@ -11,7 +11,7 @@ export default function ReleaseSection() {
         <Image src="/assets/DockGrove-icon.png" alt="" width={56} height={56} unoptimized/>
         <h2 id="release-heading">DockGrove for Mac</h2>
         <p>Public downloads and purchases are coming soon.</p>
-        <a className={s.releaseLink} href="https://github.com/dylanlasensky/DockGrove/releases">View release updates <span aria-hidden="true">↗</span></a>
+        <a className={s.releaseLink} href="/support#release-and-setup">Availability and setup guide <span aria-hidden="true">→</span></a>
       </div>
       <dl className={s.releaseSpecs}>
         <div><dt>Planned price</dt><dd>{formatPrice(policy)} once</dd></div>
