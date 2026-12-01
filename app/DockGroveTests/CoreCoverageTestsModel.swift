@@ -582,6 +582,116 @@ private func usageResponse() throws -> UsageResponse {
         XCTAssertNil(kit.monitor.timer, "A late appearance cannot restart a locked System panel")
     }
 
+    func testIdleToolkitNeedsFourTimerEventsPerMinute() async throws {
+        var elapsed: TimeInterval = 0
+        let start = Date()
+        let kit = Toolkit(store: defaults(), purchasesEnabled: true, uptime: { elapsed }, focusClock: { start.addingTimeInterval(elapsed) })
+        let timer = try XCTUnwrap(kit.tick)
+        var events = 0, careUpdates = 0
+        let observation = kit.pet.$state.dropFirst().sink { _ in careUpdates += 1 }
+        defer { observation.cancel(); timer.invalidate() }
+        while elapsed + timer.timeInterval <= 60 {
+            elapsed += timer.timeInterval
+            events += 1
+            timer.fire()
+            await settle(0.002)
+        }
+        XCTAssertEqual(careUpdates, 4, "Companion care still advances every 15 seconds")
+        XCTAssertEqual(timer.timeInterval, 15)
+        XCTAssertEqual(events, 4)
+        XCTAssertGreaterThanOrEqual(timer.tolerance, 1)
+    }
+
+    func testToolkitMaintainsCareDeadlinesAcrossFocusChangesAndLateDelivery() throws {
+        var elapsed: TimeInterval = 0
+        let start = Date()
+        let kit = Toolkit(store: defaults(), uptime: { elapsed }, focusClock: { start.addingTimeInterval(elapsed) })
+        var careTimes: [TimeInterval] = []
+        let observation = kit.pet.$state.dropFirst().sink { _ in careTimes.append(elapsed) }
+        defer { observation.cancel(); kit.tick?.invalidate() }
+        func checkFirstFire(in delay: TimeInterval, after change: () -> Void) throws {
+            let earliest = Date(timeIntervalSinceNow: delay)
+            change()
+            let latest = Date(timeIntervalSinceNow: delay)
+            let fireDate = try XCTUnwrap(kit.tick).fireDate
+            XCTAssertGreaterThanOrEqual(fireDate.timeIntervalSince(earliest), -0.002)
+            XCTAssertLessThanOrEqual(fireDate.timeIntervalSince(latest), 0.002)
+        }
+        let idle = try XCTUnwrap(kit.tick)
+        elapsed = 14.75
+        try checkFirstFire(in: 0.25, after: kit.toggleTimer)
+        let active = try XCTUnwrap(kit.tick)
+        XCTAssertFalse(idle.isValid)
+        XCTAssertEqual(active.timeInterval, 1)
+        elapsed = 15
+        active.fire()
+        elapsed = 16
+        active.fire()
+        XCTAssertEqual(kit.seconds, 1_499)
+        elapsed = 18
+        try checkFirstFire(in: 12, after: kit.toggleTimer)
+        let paused = try XCTUnwrap(kit.tick)
+        XCTAssertFalse(active.isValid)
+        XCTAssertEqual(paused.timeInterval, 15)
+        elapsed = 25
+        kit.toggleTimer()
+        elapsed = 27
+        try checkFirstFire(in: 3) { kit.resetTimer(5) }
+        elapsed = 30.2
+        kit.tick?.fire()
+        elapsed = 105.4
+        kit.tick?.fire()
+        kit.tick?.fire()
+        XCTAssertEqual(careTimes, [15, 30.2, 105.4], "A delayed wake performs one care update")
+        elapsed = 106
+        kit.toggleTimer()
+        elapsed = 107
+        try checkFirstFire(in: 13, after: kit.toggleTimer)
+        elapsed = 121
+        try checkFirstFire(in: 0, after: kit.toggleTimer)
+    }
+
+    func testClipboardCadenceFollowsPermissionAndIgnoresCopiesMadeWhileLocked() async throws {
+        let store = defaults()
+        let dock = model(store)
+        let kit = dock.toolkit
+        let board = NSPasteboard(name: .init("AdaptiveTimer." + UUID().uuidString))
+        defer { board.releaseGlobally() }
+        kit.pasteboard = board
+        kit.clipboardEnabled = true
+        XCTAssertEqual(kit.tick?.timeInterval, 15)
+        board.clearContents(); board.setString("Before access", forType: .string)
+        await grant(plusAccess)
+        await waitUntil { kit.tick?.timeInterval == 1 }
+        let active = try XCTUnwrap(kit.tick)
+        XCTAssertEqual(active.timeInterval, 1)
+        active.fire()
+        XCTAssertTrue(kit.clipboard.isEmpty)
+        board.clearContents(); board.setString("Captured", forType: .string)
+        active.fire()
+        XCTAssertEqual(kit.clipboard, ["Captured"])
+        kit.toggleTimer()
+        XCTAssertTrue(kit.tick === active, "Focus and the clipboard share a single fast timer")
+        await grant([])
+        await waitUntil { kit.clipboard.isEmpty }
+        XCTAssertTrue(kit.clipboard.isEmpty)
+        XCTAssertTrue(kit.tick === active, "Focus keeps its one-second cadence after a clipboard downgrade")
+        kit.toggleTimer()
+        XCTAssertEqual(kit.tick?.timeInterval, 15)
+        XCTAssertFalse(active.isValid)
+        board.clearContents(); board.setString("While locked", forType: .string)
+        await grant(plusAccess)
+        await waitUntil { kit.tick?.timeInterval == 1 }
+        kit.tick?.fire()
+        XCTAssertTrue(kit.clipboard.isEmpty)
+        kit.clipboardEnabled = false
+        XCTAssertEqual(kit.tick?.timeInterval, 15)
+        kit.clipboardEnabled = true
+        let reopened = Toolkit(store: store, purchasesEnabled: true)
+        XCTAssertFalse(reopened.clipboardEnabled, "Capture requires consent again after relaunch")
+        XCTAssertEqual(reopened.tick?.timeInterval, 15)
+    }
+
     func testToolkitTickTimerAndClipboard() async throws {
         let kit = Toolkit(store: defaults(), purchasesEnabled: true)
         kit.focusEnd = Date().addingTimeInterval(-1)
@@ -620,6 +730,7 @@ private func usageResponse() throws -> UsageResponse {
         now.addTimeInterval(45.4)
         kit = reopen()
         XCTAssertEqual(kit.seconds, 255)
+        XCTAssertEqual(kit.tick?.timeInterval, 1)
         XCTAssertEqual(kit.focusActionTitle, "Pause")
 
         now.addTimeInterval(61)
@@ -628,12 +739,14 @@ private func usageResponse() throws -> UsageResponse {
         now.addTimeInterval(120)
         kit = reopen()
         XCTAssertEqual(kit.seconds, 194)
+        XCTAssertEqual(kit.tick?.timeInterval, 15)
         XCTAssertEqual(kit.focusActionTitle, "Resume")
         let count = kit.pet.state.sessions
         kit.toggleTimer()
         now.addTimeInterval(195)
         kit = reopen()
         XCTAssertTrue(kit.focusFinished)
+        XCTAssertEqual(kit.tick?.timeInterval, 15)
         XCTAssertEqual(kit.pet.state.sessions, count + 1)
         kit = reopen()
         kit.tickNow()
@@ -822,7 +935,7 @@ private func usageResponse() throws -> UsageResponse {
         model.apps = [a, b, c]
         XCTAssertEqual(a.name, "Alpha")
         XCTAssertGreaterThan(a.icon.size.width, 0)
-        XCTAssertFalse(a.isRunning)
+        XCTAssertNil(model.runningApplication(a))
         model.toolkit.enabled = ["search", "bogus"]
         model.entryOrder = ["removed-entry"]
         model.moveEntry("app:" + c.id, onto: "app:" + a.id)
@@ -837,6 +950,35 @@ private func usageResponse() throws -> UsageResponse {
         XCTAssertEqual(model.apps, [b, c])
         model.undoStudioLayout()
         XCTAssertEqual(model.apps.count, 3)
+    }
+
+    func testLinkedAppPinsRecognizeTheirRunningWindowsAndAvoidDuplicateTiles() async throws {
+        let first = try makeApp("Notes")
+        let other = try makeApp("Notes", in: directory.appendingPathComponent("Other"))
+        let link = directory.appendingPathComponent("Pinned Notes.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: first.url)
+        let pinned = DockApp(url: link)
+        let firstProcess = ModelRunningApplication(), otherProcess = ModelRunningApplication()
+        firstProcess.appURL = first.url
+        otherProcess.appURL = other.url
+        let saved = DockSystemEffect.runningApplications
+        defer { DockSystemEffect.runningApplications = saved }
+        DockSystemEffect.runningApplications = { [otherProcess, firstProcess, firstProcess] }
+        let dock = model()
+        dock.toolkit.showRunning = true
+        dock.apps = [pinned]
+
+        XCTAssertTrue(dock.runningApplication(pinned) === firstProcess)
+        XCTAssertEqual(dock.runningApps, [other], "Another installation with the same name is a separate app")
+        XCTAssertEqual(dock.orderedEntries.filter { $0.id == "app:" + pinned.id }.count, 1)
+        XCTAssertFalse(dock.orderedEntries.contains { $0.id == "app:" + first.id })
+        try FileManager.default.removeItem(at: link)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: other.url)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didMountNotification, object: nil)
+        await waitUntil { dock.runningApplication(pinned) === otherProcess }
+        XCTAssertTrue(dock.runningApplication(pinned) === otherProcess)
+        XCTAssertEqual(dock.runningApps, [first])
+        XCTAssertEqual(dock.apps, [pinned], "The saved pin keeps its original URL and position")
     }
 
     func testLiveLaunchOfMissingApplicationReportsFailure() async {
@@ -927,6 +1069,9 @@ private func usageResponse() throws -> UsageResponse {
         let primary = model()
         let second = DockModel(defaults: defaults(), purchasesEnabled: true, launchActivity: primary.launchActivity)
         let app = try makeApp("Starting")
+        let linkedURL = directory.appendingPathComponent("Pinned Shortcut.app")
+        try FileManager.default.createSymbolicLink(at: linkedURL, withDestinationURL: app.url)
+        let shortcut = DockApp(url: linkedURL)
         let target = ModelRunningApplication()
         target.appURL = app.url
         target.fakeActive = true
@@ -949,7 +1094,7 @@ private func usageResponse() throws -> UsageResponse {
         second.openApplication = { _, _ in XCTFail("A second Dock should share the same outstanding launch") }
 
         primary.activateFromDock(app)
-        second.open(app)
+        second.open(shortcut)
         running = [target, other]
         try XCTUnwrap(callbacks.first)(nil)
         await waitUntil { primary.launchActivity[app.id] == nil }
@@ -957,7 +1102,7 @@ private func usageResponse() throws -> UsageResponse {
 
         running = []
         primary.open(app)
-        second.activateFromDock(app)
+        second.activateFromDock(shortcut)
         running = [target, other]
         XCTAssertEqual(callbacks.count, 2)
         try XCTUnwrap(callbacks.last)(nil)

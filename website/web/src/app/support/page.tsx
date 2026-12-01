@@ -294,7 +294,8 @@ export default function SupportPage() {
           choose <strong>Refresh windows</strong>. Browser tabs share their browser window.
           Click a minimized window to restore it. From the search field you can also use Up or Down
           to choose a window, press Return to open it and press Escape to close the overview.
-          Choose <strong>Mission Control</strong> for the system overview.
+          To see one app’s open and minimized windows, right-click its Dock icon and choose
+          <strong> Show All Windows</strong>. Choose <strong>Mission Control</strong> for the system overview.
         </p>
         <p>
           If you replaced DockGrove and macOS still shows its permission enabled, quit the app and

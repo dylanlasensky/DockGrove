@@ -103,6 +103,8 @@ private final class WindowOwnerFixture: NSRunningApplication {
     var fixturePID: pid_t = 910_001
     var fixturePolicy: NSApplication.ActivationPolicy = .regular
     var fixtureName = "Window owner"
+    var fixtureBundleURL: URL?
+    override var bundleURL: URL? { fixtureBundleURL }
     override var processIdentifier: pid_t { fixturePID }
     override var activationPolicy: NSApplication.ActivationPolicy { fixturePolicy }
     override var localizedName: String? { fixtureName }
@@ -388,6 +390,45 @@ private func winWakeAccessibility() async {
         manager.refresh()
         await winWait { !manager.loading }
         XCTAssertEqual(manager.windows.map { $0.owner.processIdentifier }, [regular.fixturePID], "Opening the ordinary overview prunes helper windows cached by a scoped menu scan")
+    }
+
+    func testAppWindowOverviewFindsOnlyTheChosenBundleIncludingMinimizedAccessoryWindows() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let appURL = directory.appendingPathComponent("Reader.app")
+        let link = directory.appendingPathComponent("Pinned Reader.app")
+        try FileManager.default.createDirectory(at: appURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: appURL)
+        let accessory = WindowOwnerFixture(), second = WindowOwnerFixture(), other = WindowOwnerFixture()
+        accessory.fixturePID = 910_010
+        accessory.fixturePolicy = .accessory
+        accessory.fixtureBundleURL = appURL
+        second.fixturePID = 910_011
+        second.fixtureBundleURL = appURL
+        other.fixturePID = 910_012
+        other.fixtureBundleURL = directory.appendingPathComponent("Elsewhere/Reader.app")
+        fake.apps = [other, accessory, second]
+        for (index, owner) in fake.apps.enumerated() {
+            let row = winElement(pid_t(75150 + index))
+            fake.put(winElement(owner.processIdentifier), kAXWindowsAttribute, [row] as CFArray)
+            fake.put(row, kAXSubroleAttribute, kAXStandardWindowSubrole as CFString)
+            fake.put(row, kAXTitleAttribute, "Document \(index)" as CFString)
+            fake.put(row, kAXMinimizedAttribute, owner === accessory ? kCFBooleanTrue : kCFBooleanFalse)
+        }
+        let manager = WindowManager(for: DockApp(url: link))
+        manager.refresh()
+        await winWait { !manager.loading }
+        XCTAssertEqual(Set(manager.windows.map { $0.owner.processIdentifier }), [accessory.fixturePID, second.fixturePID])
+        let minimized = try XCTUnwrap(manager.windows.first(where: \.isMinimized))
+        XCTAssertEqual(minimized.owner.processIdentifier, accessory.fixturePID)
+        manager.selectedID = minimized.id
+        let restored = await manager.focus()
+        XCTAssertTrue(restored, manager.status)
+        XCTAssertEqual(fake.get(minimized.element, kAXMinimizedAttribute) as? Bool, false)
+        fake.apps = [other]
+        manager.refresh()
+        await winWait { !manager.loading }
+        XCTAssertTrue(manager.windows.isEmpty, "A different installation with the same name must not supply stale windows")
     }
 
     func testDiscoveryResumesThroughBusyAppsAndKeepsUntypedWindows() async throws {
@@ -1453,15 +1494,25 @@ private func winWakeAccessibility() async {
         let element = try prepareWindow(pid: 75001)
         let original = try XCTUnwrap(WindowManager.bounds(element))
 
+        let titleBarRead = expectation(description: "Captured the original frame for this drag")
+        titleBarRead.assertForOverFulfill = false
+        var client = AccessibilityClient.current
+        let read = client.copy
+        client.copy = { window, attribute in
+            let value = read(window, attribute)
+            if CFEqual(window, element) && attribute == kAXTitleAttribute { titleBarRead.fulfill() }
+            return value
+        }
+        AccessibilityClient.current = client
         buttons = 1
         snapper.tick()
-        await winSettle(0.2)
-        snapper.tick() // starts dwell
-        // Simulate the drag moving the window.
+        await fulfillment(of: [titleBarRead], timeout: 5)
         fake.frame(element, original.offsetBy(dx: 60, dy: 0))
-        try await Task.sleep(nanoseconds: 220_000_000)
-        snapper.tick()
-        await winWait { snapper.preview?.isVisible == true }
+        // Real dragging keeps polling while the title-bar read and edge dwell complete.
+        await winWait {
+            snapper.tick()
+            return snapper.preview?.isVisible == true
+        }
         XCTAssertEqual(snapper.preview?.isVisible, true)
         snapper.tick() // dwell still ready: rebuilds preview with the existing panel
         await winSettle()

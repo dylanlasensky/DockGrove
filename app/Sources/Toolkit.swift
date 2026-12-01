@@ -165,7 +165,7 @@ struct DockProfile: Codable, Identifiable {
     @Published var showRunning: Bool { didSet { store.set(showRunning, forKey: "showRunning") } }
     @Published var edge: String { didSet { store.set(edge, forKey: "edge") } }
     @Published var screenIndex: Int { didSet { store.set(screenIndex, forKey: "screenIndex") } }
-    @Published var clipboardEnabled = false { didSet { pasteboardChange = pasteboard.changeCount } }
+    @Published var clipboardEnabled = false { didSet { updateTickSchedule() } }
     /// Clipboard history source; tests substitute a private named pasteboard.
     var pasteboard = NSPasteboard.general
     /// System side effects, replaceable so tests never show panels or reach Apple Weather.
@@ -205,7 +205,7 @@ struct DockProfile: Codable, Identifiable {
         }
     }
     @Published var seconds = 25 * 60
-    @Published var focusEnd: Date?
+    @Published var focusEnd: Date? { didSet { updateTickSchedule() } }
     @Published var focusFinished = false
     @Published private(set) var focusPaused = false
     private(set) var focusDuration = 25 * 60
@@ -239,14 +239,21 @@ struct DockProfile: Codable, Identifiable {
     let utilities: Utilities
     let store: UserDefaults
     private(set) var tick: Timer?
-    private var pasteboardChange = NSPasteboard.general.changeCount
-    private var ticks = 0
+    private var pasteboardChange = 0
+    private var capturesClipboard = false
+    private static let maintenanceInterval: TimeInterval = 15
+    private let uptime: () -> TimeInterval
+    private var nextMaintenance: TimeInterval
     /// Whether StoreKit tiers gate widgets; a build setting, injectable so both modes are testable.
     let purchasesEnabled: Bool
-    init(store: UserDefaults = .standard, purchasesEnabled: Bool = PurchaseConfiguration.enabled, focusClock: @escaping () -> Date = Date.init) {
+    init(store: UserDefaults = .standard, purchasesEnabled: Bool = PurchaseConfiguration.enabled,
+         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         focusClock: @escaping () -> Date = Date.init) {
         self.store = store
         self.purchasesEnabled = purchasesEnabled
         self.focusClock = focusClock
+        self.uptime = uptime
+        nextMaintenance = uptime() + Self.maintenanceInterval
         pet = Companion(defaults: store)
         groups = AppGroups(defaults: store)
         widgetShapes = WidgetShapeStyle.validated(store.dictionary(forKey: "widgetShapes") as? [String: String] ?? [:])
@@ -280,7 +287,7 @@ struct DockProfile: Codable, Identifiable {
             updateFocus(sound: false)
         }
         systemConfigurationChanged()
-        tick = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor [weak self] in self?.tickNow() } }
+        updateTickSchedule()
     }
     deinit { tick?.invalidate() }
     private static func decode<T: Decodable>(_ type: T.Type, store: UserDefaults, key: String) -> T? {
@@ -291,17 +298,46 @@ struct DockProfile: Codable, Identifiable {
         (purchasesEnabled || LicenseManager.shared.permitsFeatures) && (!purchasesEnabled || PurchaseManager.shared.tier >= kind.requiredAccess)
     }
     func stopLockedWidgets() {
+        updateTickSchedule()
         systemConfigurationChanged()
         if !canAccess(.claudeCodeUsage) { claudeCodeUsage.stop() }
         if !canAccess(.geminiUsage) { geminiUsage.stop() }
         if !canAccess(.clipboard) { clipboard = [] }
     }
     func toggle(_ kind: ToolKind, _ value: Bool) { guard !value || canAccess(kind) else { return }; if value { if !enabled.contains(kind.rawValue) { enabled.append(kind.rawValue) } } else { enabled.removeAll { $0 == kind.rawValue } } }
+    private func updateTickSchedule() {
+        let capture = clipboardEnabled && canAccess(.clipboard)
+        if capture != capturesClipboard {
+            capturesClipboard = capture
+            if capture { pasteboardChange = pasteboard.changeCount }
+        }
+        let interval: TimeInterval = focusEnd != nil || capture ? 1 : Self.maintenanceInterval
+        guard tick?.isValid != true || tick?.timeInterval != interval else { return }
+        tick?.invalidate()
+        // Switching modes near a care update must not postpone it another 15 seconds.
+        let first = min(interval, max(0, nextMaintenance - uptime()))
+        let timer = Timer(fire: Date(timeIntervalSinceNow: first), interval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tickNow() }
+        }
+        timer.tolerance = interval * 0.1
+        tick = timer
+        RunLoop.main.add(timer, forMode: .default)
+    }
+
     func tickNow() {
+        let now = uptime()
+        let maintenanceDue = now >= nextMaintenance
+        if maintenanceDue {
+            // Keep the original cadence after a late fire or sleep. The pet advances once using elapsed time.
+            let intervals = ((now - nextMaintenance) / Self.maintenanceInterval).rounded(.down) + 1
+            nextMaintenance += intervals * Self.maintenanceInterval
+        }
         updateFocus(sound: true)
-        ticks += 1
-        if ticks % 15 == 0 { sampleSystemIfNeeded(); pet.tick() }
-        if canAccess(.clipboard) && clipboardEnabled && pasteboard.changeCount != pasteboardChange {
+        if maintenanceDue {
+            sampleSystemIfNeeded()
+            pet.tick()
+        }
+        if capturesClipboard && canAccess(.clipboard) && pasteboard.changeCount != pasteboardChange {
             pasteboardChange = pasteboard.changeCount
             let forbidden = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType", "org.nspasteboard.AutoGeneratedType"]
             guard pasteboard.types?.contains(where: { forbidden.contains($0.rawValue) }) != true,

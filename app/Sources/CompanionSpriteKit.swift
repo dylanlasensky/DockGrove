@@ -133,11 +133,13 @@ final class CompanionSpriteScene: SKScene {
         guard let request, request.id != lastSceneRequest else { return }
         lastSceneRequest = request.id
         guard request.destination.isFinite, !resting || request.arrival == .sleep else { return }
+        // Ignoring exploration must also preserve the bowl used to align a static
+        // care pose when Details or a window resize changes the room geometry.
+        guard !reducedMotion || request.arrival != .look else { return }
         bowl = request.arrival == .feed || request.arrival == .sip ? request : nil
         let approach = bowl.flatMap { _ in geometry?.approach(request.destination, for: request.arrival) }
         let destination = approach?.x ?? request.destination
         if reducedMotion {
-            guard request.arrival != .look else { return }
             motion.place(at: destination, doing: request.arrival, facing: approach?.facing)
             renderPose()
         } else {

@@ -261,7 +261,7 @@ struct WidgetsContentsHost: View {
     func testVisibleShelfRefreshesAfterFinderChangesAndOffersOnlyAvailableDrags() throws {
         let file = directory.appendingPathComponent("Reconnected.txt")
         kit.files = [file.path]
-        let row = ShelfShortcutRow(kit: kit, key: file.path, open: { _ in true }, reveal: { _ in })
+        let row = ShelfShortcutRow(kit: kit, key: file.path)
         let host = contents(.files)
         XCTAssertTrue(widgetsWait { host.has("Locate Reconnected.txt") })
         XCTAssertTrue(row.dragItem().registeredTypeIdentifiers.isEmpty)

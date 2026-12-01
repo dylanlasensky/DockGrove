@@ -52,10 +52,9 @@ extension EnvironmentValues {
 
 struct ShelfShortcutRow: View {
     @ObservedObject var kit: Toolkit
+    @Environment(\.widgetEffects) private var effects
     let key: String
     var inNotch = false
-    var open: (URL) -> Bool
-    var reveal: (URL) -> Void
     var removed: () -> Void = {}
     @State private var file: URL?
     @State private var checked = false
@@ -85,7 +84,7 @@ struct ShelfShortcutRow: View {
                 }
                 .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(name)
-                .accessibilityValue(file?.deletingLastPathComponent().path ?? "File unavailable")
+                .accessibilityValue(failure ?? (file?.deletingLastPathComponent().path ?? "File unavailable"))
                 .help(file?.path ?? "Reconnect this shortcut with Locate")
             if checked && file == nil {
                 Button("Locate…", action: locate).help("Reconnect this shortcut")
@@ -118,9 +117,9 @@ struct ShelfShortcutRow: View {
         guard !Task.isCancelled else { return }
         if let target, target != file || icon == nil { icon = NSWorkspace.shared.icon(forFile: target.path) }
         if target == nil { icon = nil }
+        if file != target { failure = nil }
         file = target
         checked = true
-        if target != nil { failure = nil }
     }
 
     func dragItem() -> NSItemProvider {
@@ -131,13 +130,14 @@ struct ShelfShortcutRow: View {
     private func openFile() {
         file = kit.shelfFile(at: key)
         checked = true
-        if let file { failure = open(file) ? nil : "Couldn’t open this item." }
+        failure = nil
+        if let file, !effects(.open(file)) { failure = "Couldn’t open this item." }
     }
 
     private func revealFile() {
         file = kit.shelfFile(at: key)
         checked = true
-        if let file { reveal(file) }
+        if let file { effects(.reveal([file])) }
     }
 
     private func locate() {
@@ -330,7 +330,7 @@ struct ToolTileContents: View {
             ScrollView {
                 LazyVStack(spacing: 10) {
                     ForEach(kit.files, id: \.self) { key in
-                        ShelfShortcutRow(kit: kit, key: key, open: { effects(.open($0)) }, reveal: { effects(.reveal([$0])) })
+                        ShelfShortcutRow(kit: kit, key: key)
                     }
                 }
             }.frame(maxHeight: 230)
