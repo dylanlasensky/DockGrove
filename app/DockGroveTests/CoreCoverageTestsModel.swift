@@ -612,6 +612,16 @@ private func usageResponse() throws -> UsageResponse {
         XCTAssertTrue(dock.showApplicationsStack)
     }
 
+    func testSettingsUsesNativeValidationForOrdinaryWindowCommands() {
+        let window = StudioWindow.make(for: model(purchases: false), visibleFrame: nil)
+        defer { window.close() }
+        let minimize = NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        XCTAssertTrue(window.validateMenuItem(minimize))
+        window.styleMask.remove(.miniaturizable)
+        XCTAssertFalse(window.validateMenuItem(minimize))
+        XCTAssertEqual(minimize.title, "Minimize")
+    }
+
     func testSettingsDisablesLayoutHistoryInATextViewWithoutUndo() {
         let dock = model(purchases: false)
         let window = StudioWindow.make(for: dock, visibleFrame: nil)
