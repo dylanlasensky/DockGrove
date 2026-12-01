@@ -249,6 +249,8 @@ final class CompanionStage: SKView {
         if companionScene.size != bounds.size { companionScene.size = bounds.size }
         refreshVisibility()
     }
+    // The canvas takes pointer destinations; its SwiftUI controls handle keyboard input.
+    override var acceptsFirstResponder: Bool { false }
     // The Dock stays decorative; only the dedicated room captures clicks.
     override func hitTest(_ point: NSPoint) -> NSView? { onSelectDestination == nil ? nil : super.hitTest(point) }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { onSelectDestination != nil }

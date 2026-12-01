@@ -71,7 +71,7 @@ struct DockView: View {
                     }
                 Text("\(current + 1)/\(pages.count)").font(.system(size: 9)).monospacedDigit().foregroundStyle(.secondary)
             }.frame(width: 32)
-            WindowShelfButton(manager: model.toolkit.windows, enabled: model.canUseFeatures, dockIconSize: model.iconSize)
+            WindowShelfButton(model: model, dockIconSize: model.iconSize)
                 .modifier(keyboardTarget(DockKeyboardNavigation.windows))
             Button { model.settingsAction?() } label: { Image(systemName: "slider.horizontal.3").frame(width: 26, height: 46) }
                 .help("DockGrove settings").accessibilityLabel("DockGrove settings")
@@ -188,7 +188,7 @@ struct DockView: View {
             showSelectedPage(id, in: keyboardPages)
             if id == DockKeyboardNavigation.activation { model.openStudioSection(.purchases) }
             else if id == DockKeyboardNavigation.settings { model.settingsAction?() }
-            else if id == DockKeyboardNavigation.windows, model.canUseFeatures { model.toolkit.windows.showOverview() }
+            else if id == DockKeyboardNavigation.windows, model.canUseFeatures { model.showWindowOverview() }
             else if id == ToolKind.pet.rawValue, model.toolkit.enabled.contains(id) { model.showCompanionPlayroom() }
             else if case .app(let app) = entries.first(where: { $0.id == id }) { model.activateFromDock(app) }
         }

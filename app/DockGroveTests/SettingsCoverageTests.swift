@@ -556,6 +556,8 @@ import AppKit
                        "Typing a replacement should start with the existing name selected")
         name.insertText("Luna", replacementRange: name.selectedRange())
         model.toolkit.pet.tick()
+        model.theme = "Pearl"
+        model.accent = "Blue"
         try await settings.submitSettingsSearch("change cat name", expecting: "Rename companion")
         XCTAssertTrue(model.companionWindow === room)
         let existing = try await focusedName(in: room)
