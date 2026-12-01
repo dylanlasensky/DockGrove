@@ -602,8 +602,11 @@ struct DockProfile: Codable, Identifiable {
             }
         }
         let previous = AppSearchIndex(cached)
+        let installedPaths = Set(found.keys.map(\.path))
         let records = found.map { url, location -> AppSearchIndex.Record in
-            let old = previous.record(atPath: url.path)
+            let old = previous.record(atPath: url.path).flatMap { record in
+                record.canSupplyHistory(for: url.path, installedPaths: installedPaths) ? record : nil
+            }
             let linkedPaths = links[url] ?? []
             let app = DockApp(url: url)
             if var old, old.path == url.path, old.modified == location.modified {

@@ -829,6 +829,7 @@ button.tile:active {
   animation: nudge 1.6s ease-in-out infinite;
 }
 .petShow {
+  container: companion-gallery / inline-size;
   border-radius: 28px;
   background: linear-gradient(135deg, #f2f4f7, #e8ecf1);
   padding: 22px;
@@ -862,7 +863,7 @@ button.tile:active {
 }
 .petStrip {
   display: grid;
-  grid-template-columns: repeat(9, 1fr);
+  grid-template-columns: repeat(9, minmax(0, 1fr));
   gap: 8px;
   margin-top: 14px;
 }
@@ -1109,9 +1110,6 @@ button.tile:active {
   }
   .petCaption b {
     font-size: 20px;
-  }
-  .petStrip {
-    grid-template-columns: repeat(5, 1fr);
   }
   .header {
     height: 68px;
@@ -1692,6 +1690,18 @@ button.tile:active {
 .petStrip {
   gap: 6px;
 }
+/* Nine 44px choices and eight gaps need 444px. The gallery can be narrower
+   on a two-column tablet than on a phone with a single-column layout. */
+@container companion-gallery (width < 444px) {
+  .petStrip {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+@container companion-gallery (width < 244px) {
+  .petStrip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 .petStrip button {
   min-height: 44px;
 }
@@ -1958,9 +1968,6 @@ button.tile:active {
   }
   .companions {
     padding: 56px 22px;
-  }
-  .petStrip {
-    grid-template-columns: repeat(5, 1fr);
   }
 }
 @media (max-width: 360px) {
@@ -2256,7 +2263,7 @@ button.tile:active {
 .petThumb {
   display: block;
   width: 100%;
-  height: 100%;
+  height: auto;
   image-rendering: pixelated;
 }
 /* Automatic in static HTML: dark until the stylesheet says otherwise, so no script decides the first
