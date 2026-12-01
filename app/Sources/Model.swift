@@ -143,6 +143,12 @@ struct DockApp: Identifiable, Equatable {
     @Published var snappingEnabled: Bool { didSet { defaults.set(snappingEnabled, forKey: "snappingEnabled") } }
     @Published var snapRequiresOption: Bool { didSet { defaults.set(snapRequiresOption, forKey: "snapRequiresOption") } }
     @Published var studioHistory: [DockLayoutChange] = []
+    let layoutUndoManager: UndoManager = {
+        let manager = UndoManager()
+        manager.groupsByEvent = false
+        manager.levelsOfUndo = 30
+        return manager
+    }()
     var appPickerWindow: NSWindow?
     var companionWindow: NSWindow?
     var tileFrames: [String:CGRect] = [:]
@@ -363,7 +369,14 @@ struct DockApp: Identifiable, Equatable {
         }
     }
     func addApps() { showAppPicker() }
-    func remove(_ app: DockApp) { rememberTileOrder(); apps.removeAll { $0.id == app.id }; entryOrder.removeAll { $0 == "app:" + app.id }; persistApps() }
+    func remove(_ app: DockApp) {
+        let id = "app:" + app.id
+        guard apps.contains(app) || entryOrder.contains(id) else { return }
+        rememberTileOrder()
+        apps.removeAll { $0.id == app.id }
+        entryOrder.removeAll { $0 == id }
+        persistApps()
+    }
     func move(_ app: DockApp, by offset: Int) {
         moveStudioEntry("app:" + app.id, by: offset)
     }
@@ -406,9 +419,11 @@ struct DockApp: Identifiable, Equatable {
         let item = apps.remove(at: source); apps.insert(item, at: destination); persistApps()
     }
     func reorder(_ path: String, before target: DockApp) {
-        guard let origin = apps.firstIndex(where: { $0.id == path }), let dest = apps.firstIndex(of: target), origin != dest else { return }
+        guard let origin = apps.firstIndex(where: { $0.id == path }), let dest = apps.firstIndex(of: target) else { return }
+        let insertion = origin < dest ? dest - 1 : dest
+        guard origin != insertion else { return }
         rememberTileOrder()
-        let item = apps.remove(at: origin); apps.insert(item, at: origin < dest ? dest - 1 : dest); persistApps()
+        let item = apps.remove(at: origin); apps.insert(item, at: insertion); persistApps()
     }
     private func currentProfile(named name: String, id: UUID = UUID()) -> DockProfile {
         DockProfile(
@@ -446,25 +461,31 @@ struct DockApp: Identifiable, Equatable {
         return previous
     }
     func applyProfile(_ profile: DockProfile) {
-        rememberStudioLayout(includingAppearance: true)
-        if let value = profile.showClock { showClock = value }
-        if let value = profile.showUsageCard { showUsageCard = value }
-        if let value = profile.showApplicationsStack { showApplicationsStack = value }
-        toolkit.widgetShapes = WidgetShapeStyle.validated(profile.widgetShapes ?? [:])
+        let current = studioSnapshot(includingAppearance: true)
+        var target = current
+        if let value = profile.showClock { target.clock = value }
+        if let value = profile.showUsageCard { target.usage = value }
+        if let value = profile.showApplicationsStack { target.savedLayoutAppearance?.applicationsStack = value }
+        target.shapes = WidgetShapeStyle.validated(profile.widgetShapes ?? [:])
         let height = profile.toolbarHeight ?? 92
-        toolbarHeight = height.isFinite ? min(180, max(88, height)) : 92
-        fitToolbarToContent = profile.fitToolbarToContent ?? true
-        entryOrder = Array((profile.entryOrder ?? []).prefix(1000))
-        if let value=profile.theme, ["Automatic","Glass","Graphite","Pearl","System"].contains(value) { theme=value }
-        if let value=profile.widthFraction,value.isFinite { widthFraction=min(1,max(0.35,value)) }
-        if let value=profile.alignment,value.isFinite { alignment=min(1,max(0,value)) }
-        if let value=profile.elevation,value.isFinite { elevation=min(1,max(0,value)) }
-        if let value=profile.edge,["Top","Bottom","Floating"].contains(value), !replacingDock { toolkit.edge=value }
-        if let value=profile.albumColors { albumColors=value }
-        if let rich = profile.richWidgets { toolkit.richWidgets = rich }
-        apps = DockApp.savedApps(profile.apps)
+        target.toolbarHeight = height.isFinite ? min(180, max(88, height)) : 92
+        target.fitToolbarToContent = profile.fitToolbarToContent ?? true
+        target.order = Array((profile.entryOrder ?? []).prefix(1000))
+        if let value = profile.theme, ["Automatic", "Glass", "Graphite", "Pearl", "System"].contains(value) { target.savedLayoutAppearance?.theme = value }
+        if let value = profile.widthFraction, value.isFinite { target.widthFraction = min(1, max(0.35, value)) }
+        if let value = profile.alignment, value.isFinite { target.savedLayoutAppearance?.alignment = min(1, max(0, value)) }
+        if let value = profile.elevation, value.isFinite { target.savedLayoutAppearance?.elevation = min(1, max(0, value)) }
+        if let value = profile.edge, ["Top", "Bottom", "Floating"].contains(value), !replacingDock { target.savedLayoutAppearance?.edge = value }
+        if let value = profile.albumColors { target.savedLayoutAppearance?.albumColors = value }
+        if let value = profile.richWidgets { target.savedLayoutAppearance?.richWidgets = value }
+        target.apps = DockApp.savedApps(profile.apps)
         var seen = Set<String>()
-        toolkit.enabled = profile.widgets.filter { ToolKind(rawValue: $0) != nil && seen.insert($0).inserted }; accent = profile.accent; iconSize = max(32, min(64, profile.size)); persistApps()
+        target.widgets = profile.widgets.filter { ToolKind(rawValue: $0) != nil && seen.insert($0).inserted }
+        target.savedLayoutAppearance?.accent = profile.accent
+        target.iconSize = max(32, min(64, profile.size))
+        guard target != current else { return }
+        recordLayoutChange(.layout(current))
+        restoreStudioSnapshot(target)
     }
     func exportProfiles() {
         guard let url = chooseExportURL() else { return }

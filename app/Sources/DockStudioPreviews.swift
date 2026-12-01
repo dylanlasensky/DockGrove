@@ -171,6 +171,9 @@ struct DockStudioPreview: View {
                 Text(model.dockName).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button { model.undoStudioLayout() } label: { Label("Undo layout", systemImage: "arrow.uturn.backward") }.disabled(model.studioHistory.isEmpty).controlSize(.small)
+                if model.layoutUndoManager.canRedo {
+                    Button { model.redoStudioLayout() } label: { Label("Redo layout", systemImage: "arrow.uturn.forward") }.controlSize(.small)
+                }
             }
             GeometryReader { geometry in
                 let entries = model.studioEntries

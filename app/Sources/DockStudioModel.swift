@@ -61,7 +61,7 @@ enum DockStarterSet: String, CaseIterable {
     }
 }
 
-struct SavedLayoutAppearance {
+struct SavedLayoutAppearance: Equatable {
     var theme: String
     var accent: String
     var albumColors: Bool
@@ -72,7 +72,7 @@ struct SavedLayoutAppearance {
     var applicationsStack: Bool
 }
 
-struct DockStudioSnapshot {
+struct DockStudioSnapshot: Equatable {
     let id: UUID
     var apps: [DockApp]
     var widgets: [String]
@@ -166,12 +166,30 @@ extension DockModel {
         rememberStudioLayout(includingAppearance: false)
     }
     func rememberStudioLayout(includingAppearance: Bool) {
+        recordLayoutChange(.layout(studioSnapshot(includingAppearance: includingAppearance)))
+    }
+    func studioSnapshot(includingAppearance: Bool, id: UUID = UUID()) -> DockStudioSnapshot {
         let appearance = includingAppearance ? SavedLayoutAppearance(theme: theme, accent: accent, albumColors: albumColors, richWidgets: toolkit.richWidgets, alignment: alignment, elevation: elevation, edge: toolkit.edge, applicationsStack: showApplicationsStack) : nil
-        recordLayoutChange(.layout(DockStudioSnapshot(id: UUID(), apps: apps, widgets: toolkit.enabled, order: entryOrder, clock: showClock, usage: showUsageCard, shapes: toolkit.widgetShapes, iconSize: iconSize, widthFraction: widthFraction, toolbarHeight: toolbarHeight, fitToolbarToContent: fitToolbarToContent, savedLayoutAppearance: appearance)))
+        return DockStudioSnapshot(id: id, apps: apps, widgets: toolkit.enabled, order: entryOrder, clock: showClock, usage: showUsageCard, shapes: toolkit.widgetShapes, iconSize: iconSize, widthFraction: widthFraction, toolbarHeight: toolbarHeight, fitToolbarToContent: fitToolbarToContent, savedLayoutAppearance: appearance)
     }
     func recordLayoutChange(_ change: DockLayoutChange) {
+        layoutUndoManager.beginUndoGrouping()
+        registerLayoutUndo(change)
+        layoutUndoManager.setActionName("Dock Layout Change")
+        layoutUndoManager.endUndoGrouping()
         studioHistory.append(change)
-        if studioHistory.count > 30 { studioHistory.removeFirst() }
+        if studioHistory.count > layoutUndoManager.levelsOfUndo { studioHistory.removeFirst() }
+    }
+    private func registerLayoutUndo(_ change: DockLayoutChange) {
+        layoutUndoManager.registerUndo(withTarget: self) { model in
+            let inverse = model.applyLayoutChange(change)
+            if model.layoutUndoManager.isUndoing {
+                _ = model.studioHistory.popLast()
+            } else {
+                model.studioHistory.append(inverse)
+            }
+            model.registerLayoutUndo(inverse)
+        }
     }
     @discardableResult func addStarterSet(_ set: DockStarterSet) -> [ToolKind] {
         guard canUseFeatures, set.widgets.allSatisfy(canAccess) else { return [] }
@@ -183,30 +201,46 @@ extension DockModel {
     }
     /// An explicit Dock length always wins: fit-to-items would otherwise cap it at the content width
     /// and the length control would appear to do nothing.
-    func setDockLength(_ fraction: Double) {
+    func setDockLength(_ fraction: Double, beforeChange: () -> Void = {}) {
         guard fraction.isFinite else { return }
-        widthFraction = min(1, max(0.35, (fraction * 100).rounded() / 100))
+        let width = min(1, max(0.35, (fraction * 100).rounded() / 100))
+        guard width != widthFraction || fitToolbarToContent else { return }
+        beforeChange()
+        widthFraction = width
         if fitToolbarToContent { fitToolbarToContent = false }
     }
     func undoStudioLayout() {
-        guard let change = studioHistory.popLast() else { return }
+        if layoutUndoManager.canUndo { layoutUndoManager.undo() }
+    }
+    func redoStudioLayout() {
+        if layoutUndoManager.canRedo { layoutUndoManager.redo() }
+    }
+    /// Capture just the fields this edit reverses. Redoing a pin must preserve
+    /// the current appearance and any separately changed widget settings.
+    private func applyLayoutChange(_ change: DockLayoutChange) -> DockLayoutChange {
         switch change {
-        case .tileOrder(_, let previousApps, let previousOrder, let widgets):
+        case .tileOrder(let id, let previousApps, let previousOrder, let widgets):
+            let inverse = DockLayoutChange.tileOrder(id: id, apps: apps, order: entryOrder, widgets: widgets == nil ? nil : toolkit.enabled)
             apps = previousApps
             entryOrder = previousOrder
             if let widgets, widgets != toolkit.enabled { toolkit.enabled = widgets }
             persistApps()
-        case .applicationsStack(_, let wasShown):
+            return inverse
+        case .applicationsStack(let id, let wasShown):
+            let inverse = DockLayoutChange.applicationsStack(id: id, wasShown: showApplicationsStack)
             showApplicationsStack = wasShown
+            return inverse
         case .layout(let snapshot):
+            let inverse = studioSnapshot(includingAppearance: snapshot.savedLayoutAppearance != nil, id: snapshot.id)
             restoreStudioSnapshot(snapshot)
+            return .layout(inverse)
         }
     }
 
-    private func restoreStudioSnapshot(_ snapshot: DockStudioSnapshot) {
+    func restoreStudioSnapshot(_ snapshot: DockStudioSnapshot) {
         if let appearance = snapshot.savedLayoutAppearance {
-            theme = appearance.theme
-            accent = appearance.accent
+            if theme != appearance.theme { theme = appearance.theme }
+            if accent != appearance.accent { accent = appearance.accent }
             albumColors = appearance.albumColors
             toolkit.richWidgets = appearance.richWidgets
             alignment = appearance.alignment
@@ -242,6 +276,16 @@ extension DockModel {
             guard item.id != target else { return false }
         case .usage: guard canAccessAI else { return false }
         case .clock: break
+        }
+        let current = studioEntries.map(\.id)
+        if let position = current.firstIndex(of: item.id), current.dropFirst(position + 1).first == target {
+            // A drop before the current neighbor (or after the last tile) leaves
+            // the saved order alone. A Library drag can still carry a new shape.
+            if item.kind == .widget, let kind = ToolKind(rawValue: item.value),
+               let shape = item.shape.flatMap(WidgetShapeStyle.init(rawValue:)) {
+                setWidgetShape(shape, for: kind)
+            }
+            return true
         }
         if item.kind == .app { rememberTileOrder() } else { rememberStudioLayout() }
         switch item.kind {

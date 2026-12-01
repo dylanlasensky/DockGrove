@@ -118,8 +118,9 @@ export default function SupportPage() {
           </li>
           <li>
             Expand <strong>Arrange items on your Dock</strong>, select a tile, and choose <strong>Move earlier</strong> or <strong>Move later</strong>.
-            You can also drag cards straight onto the bar. <strong>Undo layout</strong> reverses
-            recent edits.
+            You can also drag cards straight onto the bar. Choose <strong>Undo layout</strong> to
+            step back or <strong>Redo layout</strong> to try the arrangement again. In Settings,
+            use ⌘Z to undo and ⇧⌘Z to redo. In a text field, those shortcuts apply to your typing.
           </li>
           <li>
             In <strong>Appearance</strong>, choose <strong>Theme &amp; Color</strong>,{" "}

@@ -237,6 +237,10 @@ final class WidgetsUntitledReminder: EKReminder {
         XCTAssertEqual(model.accent, "#1485B8")
         saved.press("Undo layout change")
         XCTAssertEqual(model.accent, "#EC4A63")
+        saved.press("Redo layout change")
+        XCTAssertEqual(model.accent, "#1485B8")
+        saved.press("Undo layout change")
+        XCTAssertEqual(model.accent, "#EC4A63")
 
         saved.submit("STUDY")
         XCTAssertTrue(saved.has("Save a copy"))
