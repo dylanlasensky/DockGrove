@@ -1,5 +1,42 @@
 import SwiftUI
 import AppKit
+import EventKit
+
+struct CalendarDockFace: View {
+    @ObservedObject var calendar: CalendarWidget
+    let title: String
+    let color: Color
+
+    var body: some View {
+        let event = calendar.events.first
+        let now = Date()
+        let inProgress = event.map { $0.startDate <= now && now < $0.endDate } ?? false
+        let date = inProgress ? now : (event?.startDate ?? now)
+        HStack(spacing: 10) {
+            VStack(spacing: 0) {
+                Text(date, format: .dateTime.day()).font(.system(size: 24, weight: .semibold))
+                Text(date, format: .dateTime.month(.abbreviated)).font(.system(size: 9, weight: .medium)).foregroundStyle(color)
+            }
+            .frame(width: 34)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(date, format: .dateTime.weekday(.wide).month(.wide).day()))
+            VStack(alignment: .leading, spacing: 4) {
+                if let event {
+                    let name = event.title ?? ""
+                    Text(name.isEmpty ? "Untitled event" : name)
+                        .font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Text(event.isAllDay ? "All day" : inProgress ? "In progress" : event.startDate.formatted(date: .omitted, time: .shortened))
+                        .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                } else {
+                    Text(calendar.agendaStatus == .emptyWeek ? "Nothing upcoming" : title)
+                        .font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Text(calendar.loading ? "Checking calendars…" : calendar.agendaStatus.copy.card)
+                        .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+        }
+    }
+}
 
 private struct SystemUsageCard: View {
     @ObservedObject var monitor: SystemMonitor
@@ -104,14 +141,8 @@ struct RichWidgetCard: View {
                 Text(player.track.map { $0.artist.isEmpty ? ($0.playing ? "Playing" : "Paused") : $0.artist } ?? "Connect your music").font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
             } }
         case .calendar, .googleCalendar:
-            let calendar = kind == .googleCalendar ? kit.googleCalendar : kit.calendar
-            HStack(spacing: 10) {
-                VStack(spacing: 0) { Text(Date(), format: .dateTime.day()).font(.system(size: 24, weight: .semibold)); Text(Date(), format: .dateTime.month(.abbreviated)).font(.system(size: 9, weight: .medium)).foregroundStyle(model.color) }.frame(width: 34)
-                VStack(alignment: .leading, spacing: 4) { Text(calendar.events.first?.title ?? (calendar.connected ? "Nothing upcoming" : kind.title)).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    if let event = calendar.events.first { Text(event.isAllDay ? "All day" : event.startDate.formatted(date: .omitted, time: .shortened)).font(.system(size: 10)).foregroundStyle(.secondary) }
-                    else { Text(calendar.connected ? "Enjoy the breathing room" : "Connect your calendars").font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1) }
-                }
-            }
+            CalendarDockFace(calendar: kind == .googleCalendar ? kit.googleCalendar : kit.calendar,
+                             title: kind.title, color: model.color)
         case .weather:
             if kit.canRefreshWeather || kit.weatherSnapshot != nil {
                 HStack { VStack(alignment: .leading, spacing: 2) { Text(kit.weatherText == "Choose a city" ? "—°" : kit.weatherText).font(.system(size: 28, weight: .medium)); Text(kit.weatherSnapshot?.city ?? (kit.weatherCity.isEmpty ? "Choose a city" : kit.weatherCity)).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1); if kit.weatherSnapshot != nil { Label("Weather", systemImage: "apple.logo").font(.system(size: 8)).foregroundStyle(.secondary) } }; Spacer(); Image(systemName: kit.weatherSnapshot?.symbolName ?? "cloud.sun.fill").symbolRenderingMode(.hierarchical).foregroundStyle(model.color).font(.system(size: 27)) }
