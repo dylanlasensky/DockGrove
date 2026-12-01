@@ -122,7 +122,7 @@ struct UtilityView: View {
                     HStack {
                         VStack(alignment: .leading) {
                             Text(name)
-                            Text(clock(context.date, id)).font(.title3).monospacedDigit()
+                            Text(worldClockLabel(for: context.date, in: id, locale: locale)).font(.title3).monospacedDigit()
                         }
                         Spacer()
                         Button("Remove") { utility.zones.removeAll { $0 == id } }
@@ -176,7 +176,14 @@ struct UtilityView: View {
         utility.habits.append(Habit(title: name))
         title = ""
     }
-    private func clock(_ date: Date, _ zone: String) -> String { let f = DateFormatter(); f.timeZone = TimeZone(identifier: zone); f.dateFormat = "EEE HH:mm:ss"; return f.string(from: date) }
     private func launch(_ path: String) { if !effects(.open(URL(fileURLWithPath: path))) { utility.status = "This system app is unavailable on this Mac." } }
     private func openSettings(_ pane: String) { if let url = URL(string: "x-apple.systempreferences:" + pane) { effects(.open(url)) } }
+}
+
+func worldClockLabel(for date: Date, in identifier: String, locale: Locale) -> String {
+    guard let zone = TimeZone(identifier: identifier) else {
+        return String(localized: "Unknown time zone", locale: locale)
+    }
+    let style = Date.FormatStyle(locale: locale, timeZone: zone).weekday(.abbreviated).hour().minute().second()
+    return date.formatted(style)
 }

@@ -169,9 +169,12 @@ final class WidgetsUntitledReminder: EKReminder {
     func testProgressClocksAndDefault() {
         let progress = view(.progress)
         XCTAssertTrue(progress.has("Day") && progress.has("Year"))
-        utility.zones = ["America/New_York"]
+        utility.zones = ["America/New_York", "Retired/Example"]
         let clocks = view(.clocks)
         XCTAssertTrue(clocks.has("America/New York"))
+        XCTAssertTrue(clocks.has("Unknown time zone"))
+        clocks.press("Remove clock Retired/Example")
+        XCTAssertEqual(utility.zones, ["America/New_York"])
         clocks.press("Add clock")
         XCTAssertTrue(utility.zones.contains("America/Los_Angeles"))
         XCTAssertEqual(clocks.find("Remove clock America/New York").count, 1)
@@ -183,6 +186,34 @@ final class WidgetsUntitledReminder: EKReminder {
         utility.status = "Status line"
         let empty = view(.pet)
         XCTAssertTrue(empty.has("Status line"))
+    }
+
+    func testWorldClockLabelsFollowTheLocaleAndHourCycleOverride() throws {
+        let date = try Date.ISO8601FormatStyle().parse("2026-07-01T20:05:06Z")
+        func label(_ zone: String, _ locale: String) -> String {
+            worldClockLabel(for: date, in: zone, locale: Locale(identifier: locale))
+                .lowercased().split(whereSeparator: { $0.isWhitespace || $0 == "," }).joined(separator: " ")
+        }
+
+        XCTAssertEqual(label("America/New_York", "en_US"), "wed 4:05:06 pm")
+        XCTAssertEqual(label("America/New_York", "en_GB"), "wed 16:05:06")
+        XCTAssertEqual(label("America/New_York", "en-US-u-hc-h23"), "wed 16:05:06")
+        XCTAssertEqual(label("America/New_York", "en-GB-u-hc-h12"), "wed 4:05:06 pm")
+        XCTAssertEqual(label("Asia/Tokyo", "en_GB"), "thu 05:05:06")
+        XCTAssertEqual(label("Retired/Example", "en_US"), "unknown time zone")
+    }
+
+    func testWorldClockLabelsCrossDaylightSavingTransitions() throws {
+        let locale = Locale(identifier: "en_GB")
+        func expect(_ instant: String, _ zone: String, _ time: String, line: UInt = #line) throws {
+            let date = try Date.ISO8601FormatStyle().parse(instant)
+            let label = worldClockLabel(for: date, in: zone, locale: locale)
+            XCTAssertTrue(label.contains("Sun") && label.contains(time), label, line: line)
+        }
+        try expect("2026-03-08T06:59:59Z", "America/New_York", "01:59:59")
+        try expect("2026-03-08T07:00:00Z", "America/New_York", "03:00:00")
+        try expect("2026-10-25T00:59:59Z", "Europe/London", "01:59:59")
+        try expect("2026-10-25T01:00:00Z", "Europe/London", "01:00:00")
     }
 
     func testUnitConverterUsesTheMacsNumberFormat() {
