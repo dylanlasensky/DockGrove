@@ -225,7 +225,7 @@ struct SettingsView<Store: PurchaseStore>: View {
         case .renameCompanion:
             model.showCompanionPlayroom(editName: true)
         case .showWindows:
-            model.toolkit.windows.showOverview()
+            model.showWindowOverview()
         case .manageDocks:
             model.manageDocksAction?()
         case nil:

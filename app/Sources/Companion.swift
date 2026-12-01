@@ -159,6 +159,11 @@ struct CompanionView: View {
 /// Editing takes place in a regular key window, never in the Dock's nonactivating panel.
 /// The same window is reused so another click cannot discard an unfinished name edit.
 extension DockModel {
+    func updateCompanionAccent() {
+        guard let host = companionWindow?.contentView as? NSHostingView<CompanionPlayroomView> else { return }
+        if host.rootView.accent != color { host.rootView.accent = color }
+    }
+
     func showCompanionPlayroom(editName: Bool = false) {
         guard canAccess(.pet) else { settingsAction?(); return }
         if editName { toolkit.pet.nameEditRequested = true }
@@ -171,13 +176,20 @@ extension DockModel {
         window.isReleasedWhenClosed = false
         window.title = "Companion Playroom"
         window.collectionBehavior.insert(.fullScreenPrimary)
-        window.contentMinSize = CGSize(width: 760, height: 520)
+        window.contentMinSize = CGSize(width: 560, height: 320)
         let host = NSHostingView(rootView: CompanionPlayroomView(pet: toolkit.pet, accent: color,
-            fullscreen: { [weak window] in window?.toggleFullScreen(nil) }).preferredColorScheme(scheme))
-        host.sizingOptions = [.minSize]
+            fullscreen: { [weak window] in window?.toggleFullScreen(nil) }))
+        // AppKit fits the window to the selected display; the room adapts inside that viewport.
+        host.sizingOptions = []
+        host.autoresizingMask = [.width, .height]
         window.contentView = host
         companionWindow = window
+        window.appearance = windowAppearance
         window.center()
+        if let visibleFrame = selectedScreen?.visibleFrame {
+            let minimum = window.frameRect(forContentRect: CGRect(origin: .zero, size: window.contentMinSize)).size
+            window.fit(in: visibleFrame, minimum: minimum, centered: true)
+        }
         DockSystemEffect.handler(.present(window))
     }
 }
@@ -243,26 +255,44 @@ struct CompanionPlayroomView: View {
     @FocusState private var focusedStation: CompanionRoomStation?
 
     var body: some View {
-        VStack(spacing: 20) {
+        GeometryReader { viewport in contents(in: viewport.size) }
+            .background(Color(nsColor: .windowBackgroundColor))
+            .onAppear { restoreRestingPlace() }
+            .onChange(of: pet.nameEditRequested, initial: true) { _, requested in
+                if requested { showingDetails = true }
+            }
+            .onChange(of: pet.animal) { _, _ in
+                toss = nil
+                restoreRestingPlace()
+                feedback = "Make yourself at home, \(pet.displayName)."
+            }
+    }
+
+    private func contents(in size: CGSize) -> some View {
+        let compact = size.width < 712 || size.height < 472
+        let spacing: CGFloat = compact ? 10 : 20
+        return VStack(spacing: spacing) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(pet.displayName).font(.system(size: 25, weight: .semibold, design: .rounded))
+                    Text(pet.displayName).font(.system(size: compact ? 21 : 25, weight: .semibold, design: .rounded))
+                        .lineLimit(compact ? 1 : nil).help(pet.displayName)
                     Text(pet.state.mood).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button { showingDetails.toggle() } label: { Label("Details", systemImage: "slider.horizontal.3") }
+                Button(action: { showingDetails.toggle() }) { Label("Details", systemImage: "slider.horizontal.3") }
                     .accessibilityIdentifier("companion-details")
                 Button(action: fullscreen) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                     .help("Enter or leave full screen").accessibilityLabel("Toggle playroom full screen")
             }
-            HStack(alignment: .top, spacing: 20) {
+            HStack(alignment: .top, spacing: spacing) {
                 room
                 if showingDetails {
-                    CompanionDetailsView(pet: pet, accent: accent)
-                        .frame(width: 240).frame(maxHeight: .infinity, alignment: .top)
+                    CompanionDetailsView(pet: pet, accent: accent, compact: compact)
+                        .frame(width: compact ? min(208, size.width * 0.30) : 240)
+                        .frame(maxHeight: .infinity, alignment: .top)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            VStack(spacing: 12) {
+            VStack(spacing: compact ? 6 : 12) {
                 Text(feedback.isEmpty ? "Choose something in the room." : feedback).font(.callout).foregroundStyle(.secondary)
                     .accessibilityIdentifier("companion-feedback").accessibilityAddTraits(.updatesFrequently)
                 HStack(spacing: 12) {
@@ -275,17 +305,7 @@ struct CompanionPlayroomView: View {
                     Button(action: rest) { Label(pet.state.resting ? "Wake up" : "Rest", systemImage: pet.state.resting ? "sun.max" : "moon.zzz") }
                 }.buttonStyle(.bordered).controlSize(.large)
             }
-        }.padding(24).frame(minWidth: 712, minHeight: 472)
-            .background(Color(nsColor: .windowBackgroundColor))
-            .onAppear { restoreRestingPlace() }
-            .onChange(of: pet.nameEditRequested, initial: true) { _, requested in
-                if requested { showingDetails = true }
-            }
-            .onChange(of: pet.animal) { _, _ in
-                toss = nil
-                restoreRestingPlace()
-                feedback = "Make yourself at home, \(pet.displayName)."
-            }
+        }.padding(compact ? 14 : 24)
     }
 
     private var room: some View {
@@ -326,7 +346,7 @@ struct CompanionPlayroomView: View {
                 .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(accent.opacity(0.10)))
                 .accessibilityElement(children: .contain)
                 .accessibilityAction(named: Text("Explore the room")) { explore(nextSpot()) }
-        }.frame(minWidth: 380, minHeight: 270)
+        }
     }
     private func stationPoint(_ station: CompanionRoomStation, size: CGSize, lane: CompanionSceneGeometry) -> CGPoint {
         let width = station.width(in: size)
@@ -408,6 +428,7 @@ struct CompanionPlayroomView: View {
 struct CompanionDetailsView: View {
     @ObservedObject var pet: Companion
     var accent: Color
+    var compact = false
     @State private var name = ""
     @FocusState private var editingName: Bool
     var body: some View {
@@ -423,7 +444,14 @@ struct CompanionDetailsView: View {
                         .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("companion-rename")
                 }
-                CompanionSpeciesPicker(pet: pet)
+                if compact {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("Companion").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+                        CompanionSpeciesPicker(pet: pet).labelsHidden()
+                    }
+                } else {
+                    CompanionSpeciesPicker(pet: pet)
+                }
                 Divider()
                 meter("Fullness", pet.state.fullness)
                 meter("Energy", pet.state.energy)

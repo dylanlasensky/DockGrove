@@ -1812,8 +1812,10 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertNotNil(model.companionWindow, "Opening a separate playroom window does not require a mounted tile")
         begin()
         move(to: DockKeyboardNavigation.windows)
+        model.theme = "Graphite"
         key(36)
-        XCTAssertNotNil(model.toolkit.windows.overviewWindow)
+        let overview = try XCTUnwrap(model.toolkit.windows.overviewWindow)
+        XCTAssertEqual(overview.appearance?.name, .darkAqua)
         begin()
         move(to: "clock")
         key(36)
@@ -2302,7 +2304,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         let model = dockModel(widgets: [])
         defer { model.toolkit.windows.overviewWindow?.close() }
         for (size, appearance) in [(32.0, NSAppearance.Name.aqua), (48, .darkAqua), (64, .accessibilityHighContrastDarkAqua)] {
-            let view = WindowShelfButton(manager: model.toolkit.windows, enabled: true, dockIconSize: size).buttonStyle(.plain)
+            let view = WindowShelfButton(model: model, dockIconSize: size).buttonStyle(.plain)
             let harness = DockHarness(view, size: CGSize(width: 90, height: 70))
             defer { harness.close() }
             harness.window.appearance = NSAppearance(named: appearance)
@@ -2687,6 +2689,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertFalse(harness.has("Allow Accessibility"))
         window.orderOut(nil)
         model.theme = "Graphite"
+        XCTAssertEqual(window.appearance?.name, .darkAqua)
         model.showAppWindows(app)
         XCTAssertTrue(model.appPickerWindow === window, "Reopening the same app preserves its search and filters")
         XCTAssertEqual(window.appearance?.name, .darkAqua)

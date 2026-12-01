@@ -429,6 +429,7 @@ import ServiceManagement
         let model = DockModel(defaults: defaults)
         model.toolkit.pet.rename("Dracarys")
         model.toolkit.pet.animal = "Dragon"
+        model.theme = "Pearl"
         let state = model.toolkit.pet.state
         let originalHandler = DockSystemEffect.handler
         var presentations: [NSWindow] = []
@@ -436,12 +437,23 @@ import ServiceManagement
         defer { DockSystemEffect.handler = originalHandler; model.companionWindow?.close() }
         model.showCompanionPlayroom()
         let window = try XCTUnwrap(model.companionWindow)
+        XCTAssertEqual(window.appearance?.name, .aqua)
+        let screen = try XCTUnwrap(model.selectedScreen)
+        XCTAssertEqual(window.frame.midX, screen.visibleFrame.midX, accuracy: 1)
+        XCTAssertEqual(window.frame.midY, screen.visibleFrame.midY, accuracy: 1)
         XCTAssertTrue(window.canBecomeKey)
         XCTAssertFalse(window.styleMask.contains(.nonactivatingPanel))
         XCTAssertTrue(window.styleMask.contains(.resizable))
         XCTAssertTrue(window.collectionBehavior.contains(.fullScreenPrimary))
-        XCTAssertGreaterThanOrEqual(window.contentMinSize.width, 760)
+        XCTAssertEqual(window.contentMinSize, CGSize(width: 560, height: 320))
         model.showCompanionPlayroom()
+        let host = try XCTUnwrap(window.contentView as? NSHostingView<CompanionPlayroomView>)
+        model.theme = "Graphite"
+        model.accent = "Blue"
+        XCTAssertEqual(window.appearance?.name, .darkAqua)
+        XCTAssertEqual(host.rootView.accent, model.color)
+        model.theme = "System"
+        XCTAssertNil(window.appearance)
         model.showNotchWidgetControls(.pet)
         XCTAssertEqual(presentations.count, 3)
         XCTAssertTrue(presentations.allSatisfy { $0 === window })
@@ -786,6 +798,93 @@ import ServiceManagement
             XCTAssertTrue(harness.host.bounds.insetBy(dx: 23, dy: 23).contains(stageBounds()))
             XCTAssertEqual(stage.companionScene.size.width, stage.bounds.width, accuracy: 1)
         }
+    }
+
+    func testCompactPlayroomFitsItsDisplayAndKeepsTheNameEditorWhenResized() async throws {
+        let model = DockModel(defaults: IntegrationsUI.defaults(self))
+        widgetsIsolate(model)
+        let pet = model.toolkit.pet
+        pet.rename(String(repeating: "W", count: 24))
+        let previous = DockSystemEffect.handler
+        DockSystemEffect.handler = { _ in }
+        defer { DockSystemEffect.handler = previous; model.companionWindow?.close() }
+        model.showCompanionPlayroom()
+        let window = try XCTUnwrap(model.companionWindow)
+        let host = try XCTUnwrap(window.contentView)
+        let minimum = window.frameRect(forContentRect: CGRect(origin: .zero, size: window.contentMinSize)).size
+        WidgetHost.enableAccessibility()
+        func fit(_ size: CGSize) async throws -> CGRect {
+            let desktop = CGRect(origin: CGPoint(x: -12000, y: -12000), size: size)
+            window.setContentSize(CGSize(width: 980, height: 660))
+            window.fit(in: desktop, minimum: minimum, centered: true)
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(80))
+            host.layoutSubtreeIfNeeded()
+            XCTAssertTrue(desktop.insetBy(dx: 15, dy: 15).contains(window.frame),
+                          "Window \(window.frame) must fit in the simulated desktop \(desktop)")
+            return window.convertToScreen(window.contentLayoutRect)
+        }
+        func element(_ label: String) throws -> NSObject {
+            try XCTUnwrap(SettingsHarness.element(label, in: host), label)
+        }
+        func visibleButton(_ label: String, in viewport: CGRect) throws -> CGRect {
+            let button = try element(label)
+            let rect = try XCTUnwrap((DockHarness.get(button, "accessibilityFrame") as? NSValue)?.rectValue)
+            XCTAssertGreaterThan(rect.width, 0, label)
+            XCTAssertGreaterThan(rect.height, 0, label)
+            XCTAssertTrue(viewport.contains(rect), "\(label) falls outside the playroom at \(viewport.size)")
+            return rect
+        }
+        func press(_ label: String) throws {
+            _ = try element(label).perform(NSSelectorFromString("accessibilityPerformPress"))
+        }
+        func descendants(_ view: NSView) -> [NSView] {
+            view.subviews.flatMap { [$0] + descendants($0) }
+        }
+        let controls = ["Details", "Toggle playroom full screen", "Feed", "Water", "Play", "Rest"]
+        for size in [CGSize(width: 720, height: 480), CGSize(width: 640, height: 440)] {
+            let viewport = try await fit(size)
+            for label in controls { _ = try visibleButton(label, in: viewport) }
+            try press("Details")
+            try await Task.sleep(for: .milliseconds(70))
+            let field = try visibleButton("companion-name", in: viewport)
+            let stage = try XCTUnwrap(descendants(host).compactMap { $0 as? CompanionStage }.first)
+            XCTAssertFalse(stage.acceptsFirstResponder, "The animated canvas has no keyboard actions")
+            let room = window.convertToScreen(stage.convert(stage.bounds, to: nil))
+            XCTAssertTrue(viewport.contains(room))
+            XCTAssertLessThan(room.maxX, field.minX)
+            XCTAssertGreaterThan(room.width, viewport.width / 2)
+            XCTAssertGreaterThan(room.height, 160)
+            for label in controls + ["Food bowl", "Water bowl", "Pet bed", "Ribbon ball"] {
+                _ = try visibleButton(label, in: viewport)
+            }
+            try press("Details")
+            try await Task.sleep(for: .milliseconds(70))
+        }
+
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        model.showCompanionPlayroom(editName: true)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !(window.firstResponder is NSTextView) && .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        editor.selectAll(nil)
+        editor.insertText("Cloud paws", replacementRange: editor.selectedRange())
+        // AppKit constrains an ordered key window to a connected screen. Resize the editor
+        // here; the hidden-window checks above already exercised both simulated displays.
+        for size in [CGSize(width: 980, height: 660), CGSize(width: 608, height: 376)] {
+            window.setContentSize(size)
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(70))
+        }
+        XCTAssertTrue(window.firstResponder === editor)
+        XCTAssertEqual(editor.string, "Cloud paws")
+        let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        window.sendEvent(enter)
+        try await Task.sleep(for: .milliseconds(70))
+        XCTAssertEqual(pet.displayName, "Cloud paws")
     }
 
     func testPlayroomWalkingSpeedAndWingClockAreIndependentOfRoomWidth() throws {

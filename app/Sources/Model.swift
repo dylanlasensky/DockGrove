@@ -95,6 +95,7 @@ struct DockApp: Identifiable, Equatable {
             defaults.set(accent, forKey: "accent")
             if AccentPalette.rgb(oldValue) != nil { defaults.set(oldValue, forKey: "lastCustomAccent") }
             if AccentPalette.rgb(accent) != nil { defaults.set(accent, forKey: "lastCustomAccent") }
+            updateCompanionAccent()
         }
     }
     var lastCustomAccent: String? {
@@ -115,7 +116,12 @@ struct DockApp: Identifiable, Equatable {
     var canRestoreAppleDock: Bool { replacingDock || appleDockModified }
     @Published var visible = true { didSet { defaults.set(visible, forKey: "dockVisible") } }
     @Published var dockName: String { didSet { defaults.set(String(dockName.prefix(40)), forKey: "dockName") } }
-    @Published var theme: String { didSet { defaults.set(theme, forKey: "theme") } }
+    @Published var theme: String {
+        didSet {
+            defaults.set(theme, forKey: "theme")
+            updateOpenWindowAppearance()
+        }
+    }
     @Published var widthFraction: Double { didSet { defaults.set(widthFraction, forKey: "widthFraction") } }
     @Published var notchEnabled: Bool { didSet { defaults.set(notchEnabled, forKey: "notchEnabled") } }
     @Published var notchWidth: Double {

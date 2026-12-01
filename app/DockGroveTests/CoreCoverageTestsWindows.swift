@@ -960,7 +960,8 @@ private func winWakeAccessibility() async {
     }
 
     func testWindowShelfPermissionAndEmptyStates() async throws {
-        let manager = WindowManager()
+        let model = makeSettingsModel(self)
+        let manager = model.toolkit.windows
         fake.trusted = false
         var dismissed = 0
         let denied = host(WindowShelfView(manager: manager) { dismissed += 1 }, size: CGSize(width: 840, height: 620))
@@ -987,14 +988,22 @@ private func winWakeAccessibility() async {
         }
         XCTAssertGreaterThan(winPress(empty, "Mission Control"), 0)
         XCTAssertEqual(opened.map(\.path), ["/System/Applications/Mission Control.app"])
-        let button = host(WindowShelfButton(manager: manager, enabled: true))
+        model.theme = "Pearl"
+        let button = host(WindowShelfButton(model: model))
         await winSettle()
         XCTAssertGreaterThan(winPress(button, "Open and minimized windows"), 0)
         let overview = try XCTUnwrap(manager.overviewWindow)
+        XCTAssertEqual(overview.appearance?.name, .aqua)
+        let screen = try XCTUnwrap(model.selectedScreen)
+        XCTAssertEqual(overview.frame.midX, screen.visibleFrame.midX, accuracy: 1)
+        XCTAssertEqual(overview.frame.midY, screen.visibleFrame.midY, accuracy: 1)
         XCTAssertTrue(overview.canBecomeKey)
         XCTAssertTrue(overview.styleMask.contains(.resizable))
         XCTAssertTrue(overview.styleMask.contains(.miniaturizable))
-        manager.showOverview()
+        model.theme = "System"
+        XCTAssertNil(overview.appearance, "An already open overview follows the owning Dock's theme")
+        XCTAssertGreaterThan(winPress(button, "Open and minimized windows"), 0)
+        XCTAssertNil(overview.appearance, "A reopened window follows the current theme of its Dock")
         XCTAssertEqual(presented.count, 2)
         XCTAssertTrue(presented.allSatisfy { $0 === overview })
         overview.orderFrontRegardless()
@@ -1083,6 +1092,7 @@ private func winWakeAccessibility() async {
 
     func testSettingsSearchOpensWindowOverviewAndRestoresTheSelectedWindow() async throws {
         let model = makeSettingsModel(self)
+        model.theme = "Pearl"
         let manager = model.toolkit.windows
         let settings = SettingsView(model: model, section: .layouts, purchases: SettingsFakePurchaseStore(), terminate: { _ in })
             .environment(\.studioAccess, .fixed(tier: .plus))
@@ -1100,6 +1110,7 @@ private func winWakeAccessibility() async {
         try await studio.submitSettingsSearch("open windows", expecting: "Open and minimized windows")
         let denied = try XCTUnwrap(manager.overviewWindow)
         XCTAssertEqual(denied.title, "Your windows")
+        XCTAssertEqual(denied.appearance?.name, .aqua)
         XCTAssertEqual(fake.prompts, 0, "Finding the overview should leave the permission decision to the user")
         XCTAssertGreaterThan(winPress(try XCTUnwrap(denied.contentView), "Allow Accessibility"), 0)
         XCTAssertEqual(fake.prompts, 1)

@@ -39,6 +39,19 @@ extension ManagedWindow {
     }
 }
 extension DockModel {
+    var windowAppearance: NSAppearance? {
+        scheme.flatMap { NSAppearance(named: $0 == .dark ? .darkAqua : .aqua) }
+    }
+    func updateOpenWindowAppearance() {
+        let appearance = windowAppearance
+        toolkit.windows.overviewWindow?.appearance = appearance
+        appPickerWindow?.appearance = appearance
+        companionWindow?.appearance = appearance
+        updateCompanionAccent()
+    }
+    func showWindowOverview() {
+        toolkit.windows.showOverview(visibleFrame: selectedScreen?.visibleFrame, appearance: windowAppearance)
+    }
     func runningApplication(_ app: DockApp) -> NSRunningApplication? {
         let location = bundleLocation(app.url)
         return DockSystemEffect.runningApplications().first { $0.bundleURL.map(bundleLocation) == location }
@@ -52,7 +65,7 @@ extension DockModel {
             appPickerWindow?.close()
             manager = WindowManager(for: app)
         }
-        appPickerWindow = manager.showOverview(visibleFrame: selectedScreen?.visibleFrame, scheme: scheme)
+        appPickerWindow = manager.showOverview(visibleFrame: selectedScreen?.visibleFrame, appearance: windowAppearance)
     }
     func acceptFiles(_ providers: [NSItemProvider], for app: DockApp) -> Bool {
         guard canUseFeatures else { return false }
@@ -71,14 +84,13 @@ extension DockModel {
 
 /// A stable system control outside paged and removable Dock content.
 struct WindowShelfButton: View {
-    @ObservedObject var manager: WindowManager
-    var enabled: Bool
+    var model: DockModel
     var dockIconSize: CGFloat = 48
     @State private var hovered = false
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        Button { manager.showOverview() } label: {
+        Button(action: model.showWindowOverview) {
             Image(systemName: "macwindow.on.rectangle")
                 .symbolRenderingMode(.monochrome)
                 .font(.system(size: min(25, max(18, dockIconSize * 0.46)), weight: contrast == .increased ? .semibold : .medium))
@@ -86,7 +98,7 @@ struct WindowShelfButton: View {
                 .background(hovered ? Color.primary.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
         }
-        .disabled(!enabled)
+        .disabled(!model.canUseFeatures)
         .onHover { hovered = $0 }
         .help("Open and minimized windows")
         .accessibilityLabel("Open and minimized windows")
@@ -132,9 +144,8 @@ extension NSWindow {
 extension WindowManager {
     var overviewTitle: String { application.map { $0.name + " windows" } ?? "Your windows" }
 
-    @discardableResult func showOverview(visibleFrame: NSRect? = nil, scheme: ColorScheme? = nil) -> NSWindow {
+    @discardableResult func showOverview(visibleFrame: NSRect? = nil, appearance: NSAppearance? = nil) -> NSWindow {
         let visibleFrame = visibleFrame ?? NSScreen.main?.visibleFrame
-        let appearance = scheme.flatMap { NSAppearance(named: $0 == .dark ? .darkAqua : .aqua) }
         if let overviewWindow {
             overviewWindow.appearance = appearance
             overviewWindow.deminiaturize(nil)
