@@ -2216,23 +2216,24 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
             MainActor.assumeIsolated { if transferStarted { tookFocus = true } }
         }
         defer { NotificationCenter.default.removeObserver(keyObserver) }
-        var movedFocus: Timer?
+        var dismissMenu: Timer?
         let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
                                                               object: nil, queue: nil) { note in
             MainActor.assumeIsolated {
-                guard movedFocus == nil, let menu = note.object as? NSMenu else { return }
-                let transfer = Timer(timeInterval: 0, repeats: false) { _ in
-                    MainActor.assumeIsolated {
-                        transferStarted = true
-                        otherWindow.makeKeyAndOrderFront(nil)
-                        menu.cancelTrackingWithoutAnimation()
-                    }
+                guard !transferStarted, let menu = note.object as? NSMenu else { return }
+                // AppKit may finish tracking before a timer's first turn. Request
+                // the real focus change while the menu is known to be open.
+                transferStarted = true
+                otherWindow.makeKeyAndOrderFront(nil)
+                tookFocus = tookFocus || otherWindow.isKeyWindow
+                let dismiss = Timer(timeInterval: 0, repeats: false) { _ in
+                    MainActor.assumeIsolated { menu.cancelTrackingWithoutAnimation() }
                 }
-                movedFocus = transfer
-                RunLoop.main.add(transfer, forMode: .eventTracking)
+                dismissMenu = dismiss
+                RunLoop.main.add(dismiss, forMode: .eventTracking)
             }
         }
-        defer { movedFocus?.invalidate(); NotificationCenter.default.removeObserver(observer) }
+        defer { dismissMenu?.invalidate(); NotificationCenter.default.removeObserver(observer) }
         panel.systemProvidesMenuShortcut = false
         let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
@@ -2240,7 +2241,8 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertNotNil(model.keyboard.selection)
         panel.sendEvent(event)
         wait { tookFocus && !model.keyboard.active }
-        XCTAssertTrue(transferStarted && tookFocus, "The requested transfer must make the other window key")
+        XCTAssertTrue(transferStarted, "The shortcut must open a native tracking menu")
+        XCTAssertTrue(tookFocus, "The requested transfer must make the other window key")
         XCTAssertFalse(model.keyboard.active)
         XCTAssertNil(model.keyboard.selection)
 
@@ -2731,6 +2733,85 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
     }
 
     // MARK: Workspace, design and drag source
+
+    func testRemovedDocksCanBeRestoredByNameAfterRelaunch() throws {
+        let store = defaults()
+        let workspace = DockWorkspace(defaults: store, testing: true)
+        let first = UUID().uuidString, second = UUID().uuidString, third = UUID().uuidString
+        let original = [first, second, third]
+        for id in original { suites.append(workspace.prefix + id) }
+        store.set(["invalid", first, first, second, third], forKey: "additionalDocks")
+        workspace.restore()
+        workspace.restore()
+        XCTAssertEqual(workspace.docks.map(\.id), original)
+        let model = workspace.docks[1].model
+        model.dockName = "Study"
+        model.toolkit.note = "Review chapter four"
+        model.toolkit.edge = "Floating"
+        model.toolkit.enabled = ["note", "pet"]
+        model.setShown(false)
+        workspace.remove(first)
+        workspace.remove(second)
+        let relaunched = DockWorkspace(defaults: store, testing: true)
+        relaunched.restore()
+        XCTAssertEqual(relaunched.docks.map(\.id), [third])
+        XCTAssertEqual(relaunched.removedDocks.map(\.name), ["Dock 2", "Study"])
+        let view = WidgetHost(DockWorkspaceView(workspace: relaunched, primary: self.model()), width: 440, height: 250)
+        defer { view.close() }
+        let footer = try XCTUnwrap(view.center(of: "Add a Dock"))
+        XCTAssertTrue(view.host.bounds.contains(footer), "The footer stays visible at the minimum window size")
+        view.choose("Dock 2", in: "Restore a Dock")
+        view.press("Restore Study")
+        XCTAssertEqual(relaunched.docks.map(\.id), original, "Restoring out of removal order preserves Dock order")
+        let restored = try XCTUnwrap(relaunched.docks.first(where: { $0.id == second })?.model)
+        XCTAssertEqual(restored.toolkit.note, "Review chapter four")
+        XCTAssertEqual(restored.toolkit.enabled, ["note", "pet"])
+        XCTAssertEqual(restored.toolkit.edge, "Floating")
+        XCTAssertFalse(restored.visible)
+        XCTAssertTrue(relaunched.removedDocks.isEmpty)
+        relaunched.remove(first)
+        relaunched.add()
+        let newDock = try XCTUnwrap(relaunched.docks.last)
+        suites.append(relaunched.prefix + newDock.id)
+        XCTAssertEqual(newDock.model.dockName, "Dock 5")
+        relaunched.restoreRemovedDock(first)
+        relaunched.restoreRemovedDock("unknown")
+        XCTAssertEqual(relaunched.removedDocks.map(\.id), [first])
+        XCTAssertEqual(relaunched.docks.count, 3, "Restoring cannot displace a live Dock")
+    }
+
+    func testDockRecoveryKeepsPartiallyNamedDataAndDistinguishesDuplicates() throws {
+        let store = defaults()
+        let workspace = DockWorkspace(defaults: store, testing: true)
+        let ids = (0..<3).map { _ in UUID().uuidString }
+        for id in ids { suites.append(workspace.prefix + id) }
+        let first = UserDefaults(suiteName: workspace.prefix + ids[0])!
+        first.set(["note"], forKey: "widgets")
+        first.set("Handwritten plan", forKey: "quickNote")
+        first.set("Floating", forKey: "edge")
+        first.set(["/Volumes/Offline/Study.app"], forKey: "apps")
+        store.set(ids, forKey: "additionalDocks")
+        workspace.restore()
+        let recovered = try XCTUnwrap(workspace.docks.first?.model)
+        XCTAssertEqual(recovered.toolkit.enabled, ["note"])
+        XCTAssertEqual(recovered.apps.map(\.id), ["/Volumes/Offline/Study.app"])
+        XCTAssertEqual(recovered.toolkit.note, "Handwritten plan")
+        workspace.docks[1].model.dockName = "Study"
+        workspace.docks[2].model.dockName = " study "
+        for id in ids { workspace.remove(id) }
+        first.removeObject(forKey: "dockName")
+        let second = try XCTUnwrap(UserDefaults(suiteName: workspace.prefix + ids[1]))
+        second.removeObject(forKey: "edge")
+        let relaunched = DockWorkspace(defaults: store, testing: true)
+        relaunched.restore()
+        XCTAssertEqual(relaunched.removedDocks.map(\.name), ["Untitled Dock", "Study", "study"])
+        XCTAssertEqual(relaunched.removedDocks.map(relaunched.restoreLabel), ["Untitled Dock", "Study (Bottom, #2)", "study (Floating, #3)"])
+        relaunched.restoreRemovedDock(ids[0])
+        XCTAssertEqual(relaunched.docks.first?.model.toolkit.note, "Handwritten plan")
+        XCTAssertEqual(relaunched.docks.first?.model.toolkit.edge, "Floating")
+        relaunched.restoreRemovedDock(ids[1])
+        XCTAssertEqual(relaunched.docks.last?.model.toolkit.edge, "Bottom")
+    }
 
     func testDockWorkspaceLifecycle() throws {
         let store = defaults()

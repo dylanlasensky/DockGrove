@@ -47,7 +47,10 @@ export default function AccessibilityPage() {
         <ul className="my-4 list-disc space-y-2 pl-5 text-[var(--muted)]">
           <li>App tiles speak the app’s name and say when an app is unavailable.</li>
           <li>Dock page buttons and the settings button are named.</li>
-          <li>The companion tile speaks the companion’s name and mood.</li>
+          <li>
+            The companion tile reports its name and mood. In the Playroom, open Details to read
+            Fullness, Energy and Joy. Each meter has a name and a percentage that updates as you care for your companion.
+          </li>
           <li>Dock size controls in Settings report their current value.</li>
           <li>
             The file tray and AirDrop area offer named actions, such as removing a file or clearing a
@@ -95,7 +98,8 @@ export default function AccessibilityPage() {
           In the Library, press <strong>⌘F</strong>, type a widget name or task and choose <strong>Add to Dock</strong>.
           Select <strong>In my Dock</strong> to find its <strong>Remove from Dock</strong> button.
           In <strong>Arrange items on your Dock</strong>, select a tile and choose <strong>Move earlier</strong> or <strong>Move later</strong>.
-          In Settings, <strong>⌘K</strong> opens <strong>Find a setting</strong>. Return opens the first match and Escape goes back.
+          In Settings, <strong>⌘K</strong> opens <strong>Find a setting</strong>. Use the up and down arrows while typing
+          to choose a result. Return opens it and Escape goes back.
           Search “rename my pet” to open the name field in the companion’s Playroom. Press Return to save the name.
           The Windows widget also offers
           buttons to place a selected window on a screen edge.

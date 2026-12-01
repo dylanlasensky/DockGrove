@@ -14,6 +14,35 @@ private final class CoreOtherInstance: NSRunningApplication {
     override func activate(options: NSApplication.ActivationOptions = []) -> Bool { activated = true; return true }
 }
 
+/// Count requests that actually ask AppKit to display the window, including requests that AppKit rounds.
+private final class CoreLayoutPanel: DockPanel {
+    var displayRequests: [NSRect] = []
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        if flag { displayRequests.append(frameRect) }
+        super.setFrame(frameRect, display: flag)
+    }
+}
+
+private final class CoreDockContent: NSView {
+    var dockSize = NSSize(width: 223.75, height: 60.25)
+    override var fittingSize: NSSize { dockSize }
+}
+
+private final class CoreMeasuredDockHost: NSHostingView<DockView> {
+    var measurements = 0
+
+    override var fittingSize: NSSize {
+        measurements += 1
+        return super.fittingSize
+    }
+}
+
+private final class CoreLayoutScreen: NSScreen {
+    var scale: CGFloat = 1
+    override var backingScaleFactor: CGFloat { scale }
+}
+
 @MainActor private func coreSleep(_ seconds: TimeInterval) async {
     try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
 }
@@ -90,6 +119,121 @@ private final class CoreOtherInstance: NSRunningApplication {
 
     private func launch(_ delegate: AppDelegate) {
         delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    }
+
+    func testDockLayoutOnlySetsAWindowFrameWhenPlacementChanges() throws {
+        let app = delegate()
+        let dock = DockModel(defaults: suite())
+        let screen = try XCTUnwrap(dock.selectedScreen)
+        let panel = CoreLayoutPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let content = CoreDockContent()
+        panel.contentView = content
+        panel.displayRequests.removeAll()
+        dock.toolkit.edge = "Floating"
+        dock.alignment = 0.371
+        dock.elevation = 0.423
+
+        func expected() -> NSRect {
+            DockGeometry.frame(size: content.fittingSize, screen: screen.frame, visible: screen.visibleFrame,
+                               edge: dock.effectiveEdge, alignment: dock.alignment,
+                               elevation: dock.elevation, replacing: dock.replacingDock)
+        }
+        func checkChange(file: StaticString = #filePath, line: UInt = #line) {
+            let count = panel.displayRequests.count
+            app.layout(panel, model: dock)
+            XCTAssertEqual(panel.displayRequests.count, count + 1, file: file, line: line)
+            XCTAssertEqual(panel.displayRequests.last, expected(), file: file, line: line)
+            let placed = panel.frame
+            app.layout(panel, model: dock)
+            XCTAssertEqual(panel.displayRequests.count, count + 1, file: file, line: line)
+            XCTAssertEqual(panel.frame, placed, file: file, line: line)
+        }
+
+        checkChange()
+        for index in 0..<20 {
+            dock.dockName = "Desk \(index)"
+            app.layout(panel, model: dock)
+        }
+        XCTAssertEqual(panel.displayRequests.count, 1, "Naming or refreshing a Dock must not place its window again")
+
+        content.dockSize.width += 63
+        checkChange()
+        content.dockSize.height += 10
+        checkChange()
+        dock.alignment = 0.85
+        checkChange()
+        dock.elevation = 0.1
+        checkChange()
+        dock.toolkit.edge = "Top"
+        checkChange()
+        dock.toolkit.edge = "Bottom"
+        checkChange()
+
+        let intended = panel.frame
+        panel.setFrame(intended.offsetBy(dx: -25, dy: 35), display: false)
+        checkChange()
+        XCTAssertEqual(panel.frame, intended, "A system-initiated move must be corrected even if the requested layout is unchanged")
+    }
+
+    func testNoteEditsKeepTheHostedDockInPlaceAndWidthControlsStillResizeIt() async throws {
+        let preferences = suite()
+        preferences.set(true, forKey: "hasLaunched02")
+        preferences.set(false, forKey: "dockVisible")
+        preferences.set(false, forKey: "showRunning")
+        preferences.set(false, forKey: "fitToolbarToContent")
+        preferences.set(0.45, forKey: "widthFraction")
+        preferences.set(["notes"], forKey: "widgets")
+        preferences.set([], forKey: "apps")
+        let app = delegate(["DockGrove", "--ui-test"], preferences: preferences)
+        app.purchasesEnabled = false
+        app.windowList = { [] }
+        launch(app)
+        let original = try XCTUnwrap(app.panel)
+        defer { original.orderOut(nil) }
+        let panel = CoreLayoutPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let host = CoreMeasuredDockHost(rootView: DockView(model: app.model))
+        panel.contentView = host
+        app.panel = panel
+        app.layoutDock()
+        let narrow = panel.frame.width
+        let screen = try XCTUnwrap(app.model.selectedScreen)
+
+        app.model.toolkit.note = "Review designs"
+        app.model.widthFraction = 0.9
+        // SwiftUI can grow the window first. DockGrove then centers the new width.
+        let widened = await coreAppWait { panel.frame.width > narrow && abs(panel.frame.midX - screen.frame.midX) <= 1 }
+        XCTAssertTrue(widened, "A real sizing control must resize and reposition the hosted Dock")
+        let placements = panel.displayRequests.count
+        let measurements = host.measurements
+        app.model.toolkit.note = "Review the revised designs"
+        let remeasured = await coreAppWait { host.measurements > measurements }
+        XCTAssertTrue(remeasured, "The edited widget must still participate in the layout pass")
+        XCTAssertEqual(panel.displayRequests.count, placements, "Updating a widget can redraw its own view without re-placing the window")
+    }
+
+    func testDockPlacementRechecksEachPanelAndDisplayScale() {
+        let first = CoreLayoutPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let second = CoreLayoutPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let left = CoreLayoutScreen(), right = CoreLayoutScreen()
+        let target = NSRect(x: -100.75, y: 83.25, width: 215.75, height: 62.125)
+        first.displayRequests.removeAll()
+        second.displayRequests.removeAll()
+
+        first.applyDockFrame(target, on: left)
+        first.applyDockFrame(target, on: left)
+        second.applyDockFrame(target, on: left)
+        XCTAssertEqual(first.displayRequests, [target])
+        XCTAssertEqual(second.displayRequests, [target], "A secondary Dock needs its own placement")
+        left.scale = 2
+        first.applyDockFrame(target, on: left)
+        first.applyDockFrame(target, on: left)
+        XCTAssertEqual(first.displayRequests, [target, target])
+        right.scale = 2
+        first.applyDockFrame(target, on: right)
+        first.applyDockFrame(target, on: right)
+        XCTAssertEqual(first.displayRequests, [target, target, target], "A different display can share coordinates and scale")
+        second.applyDockFrame(target, on: left)
+        XCTAssertEqual(second.displayRequests, [target, target])
     }
 
     func testOverlappingOrdinaryWindowsHideEveryDockAndReleaseMouseInput() throws {
@@ -479,6 +623,32 @@ private final class CoreOtherInstance: NSRunningApplication {
         }
     }
 
+    func testVisibilityPollingFollowsTheLastEnabledDock() async throws {
+        let defaults = suite()
+        defaults.set(false, forKey: "dockVisible")
+        let app = delegate(["DockGrove", "--ui-test"], preferences: defaults)
+        var reads = 0
+        app.windowList = { reads += 1; return [] }
+        launch(app)
+        XCTAssertNil(app.visibilityTimer)
+        XCTAssertEqual(reads, 0)
+        app.workspace.add()
+        let extra = try XCTUnwrap(app.workspace.docks.first)
+        suites.append(app.workspace.prefix + extra.id)
+        let resumed = await coreAppWait { app.visibilityTimer?.isValid == true }
+        XCTAssertTrue(resumed)
+        XCTAssertGreaterThan(reads, 0)
+        app.workspace.remove(extra.id)
+        let stopped = await coreAppWait { app.visibilityTimer == nil }
+        XCTAssertTrue(stopped)
+        let hiddenReads = reads
+        await coreSleep(0.45)
+        XCTAssertEqual(reads, hiddenReads)
+        app.model.setShown(true)
+        XCTAssertTrue(app.visibilityTimer?.isValid == true)
+        XCTAssertGreaterThan(reads, hiddenReads)
+    }
+
     func testRemovingExtraDockClosesAndReleasesFullWidgetControls() throws {
         let delegate = delegate(["DockGrove", "--ui-test"])
         launch(delegate)
@@ -593,7 +763,22 @@ private final class CoreOtherInstance: NSRunningApplication {
         delegate.toggleVisibility()
         var snapshotReads = 0
         delegate.windowList = { snapshotReads += 1; return [] }
+        model.setShown(false)
+        dock.model.setShown(false)
+        XCTAssertNil(delegate.visibilityTimer)
+        snapshotReads = 0
+        for _ in 0..<5 { delegate.checkAutoHide() }
+        XCTAssertEqual(snapshotReads, 0, "Manually hidden Docks and the notch do not need window snapshots")
+        dock.model.setShown(true)
+        XCTAssertTrue(delegate.visibilityTimer?.isValid == true)
+        XCTAssertEqual(snapshotReads, 1, "A visible secondary Dock still checks for overlap and full screen")
+        delegate.toggleVisibility()
+        XCTAssertEqual(snapshotReads, 2, "Showing the primary Dock shares one snapshot with other Docks")
+        delegate.toggleHiding()
+        XCTAssertEqual(snapshotReads, 3, "The hiding shortcut performs one visibility update")
+        snapshotReads = 0
         delegate.sessionResigned()
+        XCTAssertNil(delegate.visibilityTimer)
         delegate.checkAutoHide()
         XCTAssertEqual(snapshotReads, 0, "locked sessions do not inspect windows")
         delegate.screenSlept()
@@ -601,6 +786,7 @@ private final class CoreOtherInstance: NSRunningApplication {
         delegate.checkAutoHide()
         XCTAssertEqual(snapshotReads, 0, "sleeping displays do not inspect windows")
         delegate.screenWoke()
+        XCTAssertTrue(delegate.visibilityTimer?.isValid == true)
         delegate.checkAutoHide()
         XCTAssertGreaterThan(snapshotReads, 0, "window inspection resumes after wake")
         delegate.spaceChanged()
