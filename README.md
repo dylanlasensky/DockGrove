@@ -82,7 +82,7 @@ The **Development** configuration builds a universal, ad-hoc-signed app with a s
 4. Open **Appearance → Theme & Color** to follow your Mac’s appearance or choose a finish and accent. **Size & Position** controls the bar’s size and placement. **Widgets** controls card style and individual widget shapes. You can also right-click the bar and choose **Dock Appearance…**.
 5. In **Behavior**, choose a display, automatic hiding, hide-on-overlap, and window snapping. Enable **Use DockGrove as my Dock** for replacement mode. Your original Apple Dock preferences return when you turn replacement off or quit.
 6. Open **Saved layouts** in the sidebar to save or apply a layout. When a name is already in use, choose the layout to update or save a numbered copy. Export saves all your layouts together. Import adds every layout in the backup and keeps your existing layouts. Each backup supports up to 5,000 layouts and 16 MiB. Use **Manage docks…** to manage extra bars.
-7. In the direct-license build, use **Access** to activate your license or deactivate this Mac. In the StoreKit build, **Purchases** contains the Plus and Full Access offers and Restore Purchases.
+7. In the direct-license build, choose **Activate DockGrove** on a locked Dock to open **Access** and enter your license key. You can also deactivate this Mac in **Access**. In the StoreKit build, **Purchases** contains the Plus and Full Access offers and Restore Purchases.
 
 In Settings, choose **Find a setting** (⌘K) to jump straight to a control. Search “move widgets” or “reorder apps” to arrange the Dock. Search “open windows” or “minimized windows” to open the window overview. Use the arrow keys to choose a window and press Return to bring it forward. Choose **Set up…** on a pinned account widget to open its connection settings.
 
@@ -150,7 +150,7 @@ See [AI connection instructions](docs/AI-CONNECTIONS.md) for setup, privacy, and
 - **Calculator:** offline arithmetic with parentheses, powers, percentages and explicit invalid-expression/division-by-zero errors.
 - **Currency:** daily reference rates for 15 currencies, swap direction, editable amount and rate date. Refresh sends only the selected currency pair to [Frankfurter](https://frankfurter.dev/); amounts remain local. These are reference rates, not transaction quotes.
 - **Voice memos:** explicit microphone permission, record, pause/resume, stop/save, playback inside DockGrove, export and Finder reveal. Audio stays in `~/Library/Application Support/DockGrove/Voice Memos`; quitting stops recording. Nothing is uploaded.
-- **Audio:** select an output device and adjust system output volume where the device supports it. External devices with fixed volume expose a clear explanation.
+- **Audio** lets you choose headphones or speakers. The output list follows device changes while the controls are open. Use the slider to adjust a supported device’s volume.
 - **App groups:** create named collections of pinned apps, launch from a compact grid, and remove groups without touching installed apps.
 - **Web search:** query DuckDuckGo, Google or Bing in your browser.
 

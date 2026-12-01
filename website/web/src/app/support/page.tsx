@@ -268,14 +268,15 @@ export default function SupportPage() {
         <h2 id="troubleshooting">Troubleshooting</h2>
         <h3 className={subheading}>The Dock is not showing</h3>
         <ol className={steps}>
-          <li>Press ⌥⌘D. This turns hiding off, or brings back a Dock that was switched off.</li>
+          <li>If your primary Dock was switched off, press ⌥⌘D to bring it back.</li>
           <li>
             If hiding is on, move the pointer to the screen edge and pause for a moment. The Dock
             hides again shortly after you move away.
           </li>
           <li>
-            Open the DockGrove icon in the menu bar and choose <strong>Show DockGrove</strong> or{" "}
-            <strong>Turn Hiding Off</strong>.
+            For your primary Dock, open the DockGrove menu bar icon and choose <strong>Show DockGrove</strong> or{" "}
+            <strong>Turn Hiding Off</strong>. For an additional Dock, choose <strong>Settings → Manage docks…</strong>,
+            then turn on <strong>Show</strong> beside its name.
           </li>
           <li>
             In <strong>Settings → Behavior</strong>, check the selected display, and turn off{" "}
@@ -303,7 +304,7 @@ export default function SupportPage() {
         </p>
         <h3 className={subheading}>Hiding and showing with ⌥⌘D</h3>
         <p>
-          ⌥⌘D turns hiding on or off from any app. If you switched DockGrove off completely, it
+          ⌥⌘D turns hiding on or off for your primary Dock from any app. If you switched that Dock off completely, it
           brings the Dock back with hiding off. <strong>Turn Hiding On</strong> and{" "}
           <strong>Turn Hiding Off</strong> are also in the menu bar, and the same setting is{" "}
           <strong>Automatically hide and show the Dock</strong> in Behavior.
@@ -337,8 +338,12 @@ export default function SupportPage() {
             or country if several places share the same name.
           </li>
           <li>
-            <strong>Currency:</strong> updates only when you choose Refresh rate. It shows daily
-            reference rates.
+            Choose <strong>Refresh rate</strong> in the Currency widget after selecting a new pair.
+            Enter the amount with the decimal separator you use on your Mac. The rate is a daily reference rate.
+          </li>
+          <li>
+            Open <strong>Audio</strong> to choose headphones or speakers. The list updates while the
+            controls are open. If an output controls its own volume, use the volume control on that device.
           </li>
           <li>
             <strong>GitHub:</strong> choose Refresh GitHub, or turn on Refresh every five minutes.

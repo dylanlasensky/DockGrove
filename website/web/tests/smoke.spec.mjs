@@ -518,6 +518,22 @@ test('launcher search can pin and replace apps without duplicate pins', async ()
   });
 });
 
+test('the launcher preview finds a Mac app from partial words in either order', async () => {
+  await withHome({width: 390, height: 844}, async page => {
+    const launcher = page.getByRole('group', {name: 'App launcher preview with sample apps'});
+    const search = launcher.getByRole('searchbox');
+    for (const query of ['vis cod', 'code vis', 'VS Code']) {
+      await search.fill(query);
+      assert.equal(await launcher.getByRole('button', {name: 'Pin Visual Studio Code', exact: true}).count(), 1, query);
+    }
+    await search.fill('vis vis');
+    assert.equal(await launcher.getByText('No applications match “vis vis”.').count(), 1);
+    await search.fill('code vis');
+    await search.press('Enter');
+    assert.match(await launcher.getByRole('status').innerText(), /Visual Studio Code added/);
+  });
+});
+
 test('larger text keeps the launcher search and pin choices readable', async () => {
   await withHome({width: 320, height: 640}, async page => {
     const launcher = page.getByRole('group', {name: 'App launcher preview with sample apps'});

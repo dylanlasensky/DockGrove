@@ -186,7 +186,8 @@ struct DockView: View {
         }
         .onReceive(keyboard.open) { id in
             showSelectedPage(id, in: keyboardPages)
-            if id == DockKeyboardNavigation.settings || id == DockKeyboardNavigation.activation { model.settingsAction?() }
+            if id == DockKeyboardNavigation.activation { model.openStudioSection(.purchases) }
+            else if id == DockKeyboardNavigation.settings { model.settingsAction?() }
             else if id == DockKeyboardNavigation.windows, model.canUseFeatures { model.toolkit.windows.showOverview() }
             else if id == ToolKind.pet.rawValue, model.toolkit.enabled.contains(id) { model.showCompanionPlayroom() }
             else if case .app(let app) = entries.first(where: { $0.id == id }) { model.activateFromDock(app) }
@@ -357,7 +358,8 @@ struct DockBarMenu: View {
         DockAddCommands(model: model)
         Button("Dock Appearance…") { model.openStudioSection(.appearance) }
         Divider()
-        Button(model.hidingMenuTitle) { model.toggleHiding() }.keyboardShortcut("d", modifiers: [.option, .command])
+        Button(model.hidingMenuTitle) { model.toggleHiding() }
+            .keyboardShortcut(model.isAdditionalDock ? nil : KeyboardShortcut("d", modifiers: [.option, .command]))
         Menu("Position on Screen") {
             ForEach(["Bottom", "Top", "Floating"], id: \.self) { edge in
                 Toggle(edge, isOn: Binding(get: { model.effectiveEdge == edge }, set: { _ in kit.edge = edge }))
@@ -376,7 +378,7 @@ struct DockActivateButton: View {
     @ObservedObject var model: DockModel
     let locked: Bool
     var body: some View {
-        if locked { Button("Activate DockGrove") { model.settingsAction?() } }
+        if locked { Button("Activate DockGrove") { model.openStudioSection(.purchases) } }
     }
 }
 

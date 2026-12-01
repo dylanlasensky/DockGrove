@@ -494,6 +494,62 @@ import SwiftUI
         XCTAssertEqual(closed, 1)
     }
 
+    func testChooserKeepsTheKeyboardChoiceWhenARefreshReordersMatches() throws {
+        let model = model(apps: 3)
+        let kit = model.toolkit, state = AppsChooserState()
+        let host = DockHarness(AppsLauncherView(model: model, kit: kit, state: state) {}, size: AppsLauncher.panelSize)
+        defer { host.close() }
+        func isSelected(_ name: String) throws -> Bool {
+            let button = try XCTUnwrap(host.node(name))
+            guard button.responds(to: NSSelectorFromString("isAccessibilitySelected")) else { return false }
+            return try XCTUnwrap(button.value(forKey: "accessibilitySelected") as? NSNumber).boolValue
+        }
+        host.enter("Sample")
+        let selected = try XCTUnwrap(kit.appIndex.search("Sample 01").first)
+        XCTAssertTrue(state.handleKey(key(125)))
+        host.spin()
+        XCTAssertTrue(try isSelected("Sample 01"))
+
+        // A scanner refresh can reorder results without changing their count.
+        let moved = try XCTUnwrap(kit.appIndex.search("Sample 02").first)
+        let earlier = moved.url.deletingLastPathComponent().appendingPathComponent("Sample 00A.app")
+        try FileManager.default.moveItem(at: moved.url, to: earlier)
+        kit.scanApplications(force: true)
+        let deadline = Date().addingTimeInterval(5)
+        while kit.scanningApps, Date() < deadline { host.spin(0.02) }
+        host.spin()
+        XCTAssertFalse(kit.scanningApps)
+        XCTAssertEqual(state.count, 3)
+        XCTAssertEqual(state.results(in: kit.appIndex).map(\.name), ["Sample 00", "Sample 00A", "Sample 01"])
+        XCTAssertTrue(try isSelected("Sample 01"), "Assistive technology keeps the user's selected app")
+        XCTAssertFalse(try isSelected("Sample 00A"))
+        let field = try XCTUnwrap(host.textFields().first)
+        NSApp.sendAction(try XCTUnwrap(field.action), to: field.target, from: field)
+        XCTAssertEqual(launched.last?.path, selected.url.path, "Return opens the app that was highlighted before refresh")
+        host.spin()
+        host.click(try XCTUnwrap(host.center("Sample 01")))
+        XCTAssertEqual(launched.map(\.path), [selected.url.path, selected.url.path])
+
+        host.enter("Sample 00")
+        XCTAssertEqual(state.selection, 0, "A new search starts at its top result")
+        XCTAssertTrue(state.handleKey(key(125)))
+        kit.applications = [try XCTUnwrap(kit.appIndex.search("Sample 00").first)]
+        host.spin()
+        XCTAssertEqual(state.count, 1)
+        XCTAssertEqual(state.selection, 0, "If the chosen app disappears keep the selection in bounds")
+        kit.applications = []
+        host.spin()
+        XCTAssertEqual(state.count, 0)
+        XCTAssertEqual(state.selection, 0)
+        model.apps = [DockApp(url: earlier)]
+        host.spin()
+        XCTAssertEqual(state.count, 1, "An available pin outside the current catalog still appears")
+        try FileManager.default.removeItem(at: earlier)
+        model.objectWillChange.send()
+        host.spin()
+        XCTAssertEqual(state.count, 0, "A disconnected pin is removed even when the catalog revision stays the same")
+    }
+
     func testLauncherHoverHighlightsThePointedAppAndClearsOnExit() throws {
         let model = model(apps: 3)
         model.theme = "Graphite"

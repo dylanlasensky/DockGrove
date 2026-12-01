@@ -76,6 +76,40 @@ struct WidgetsContentsHost: View {
         weatherTile.press(ToolKind.weather.title)
     }
 
+    func testTaskMenuOpensTaskControlsWithSavedLayoutsPreviouslySelected() throws {
+        let settings = SettingsHarness(SettingsView(model: model, section: .layouts, purchases: SettingsFakePurchaseStore(), terminate: { _ in })
+            .environment(\.studioAccess, .fixed(tier: .full)), width: 960, height: 690)
+        defer { settings.close() }
+        XCTAssertNotNil(settings.textFields().first { $0.placeholderString == "Name this layout…" })
+        var settingsOpened = 0
+        model.settingsAction = { settingsOpened += 1; settings.window.orderFront(nil) }
+        kit.widgetShapes["tasks"] = "square"
+        let host = tile(.tasks)
+        defer { host.close() }
+        let label = try XCTUnwrap(host.label(prefix: ToolKind.tasks.title + ": "))
+        let previous = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
+        host.contextPick("Open Tasks", on: label)
+        XCTAssertEqual(settingsOpened, 0, "A widget command must not reopen the previously selected Settings section")
+
+        func taskField(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.placeholderString == "Add a task…" { return field }
+            return view.subviews.lazy.compactMap { taskField(in: $0) }.first
+        }
+        func taskPanel() -> NSWindow? {
+            NSApp.windows.first { window in
+                window.isVisible && !previous.contains(ObjectIdentifier(window)) && window.contentView.flatMap(taskField(in:)) != nil
+            }
+        }
+        let deadline = Date().addingTimeInterval(1)
+        while taskPanel() == nil, Date() < deadline { host.pump(0.02) }
+        let panel = try XCTUnwrap(taskPanel(), "The Tasks command should show the actual task editor")
+        host.contextPick("Open Tasks", on: label)
+        host.pump(0.15)
+        XCTAssertTrue(panel.isVisible, "Choosing Open Tasks again should keep the editor open")
+        XCTAssertEqual(settingsOpened, 0)
+        panel.orderOut(nil)
+    }
+
     func testShapedAndRichTilesOpenAndMenu() {
         populate()
         kit.richWidgets = true
@@ -107,21 +141,18 @@ struct WidgetsContentsHost: View {
         XCTAssertEqual(kit.enabled, ["focus", "tasks", "notes"])
         host.contextPick("Square", on: label)
         XCTAssertEqual(kit.widgetShapes["tasks"], "square")
-        // Widget Settings… opens Settings, or the Connections page for widgets that sign in.
+        // Widgets that use a service open that service’s own connection settings.
         var settings = 0
         model.settingsAction = { settings += 1 }
-        host.contextPick("Widget Settings…", on: label)
-        XCTAssertEqual(settings, 1)
-        XCTAssertNil(model.connectionSettingsKind)
         XCTAssertTrue(ToolKind.spotify.hasConnectionSettings); XCTAssertTrue(ToolKind.claudeCodeUsage.hasConnectionSettings); XCTAssertFalse(ToolKind.tasks.hasConnectionSettings)
         host.contextPick("Remove from Dock", on: label)
         XCTAssertFalse(kit.enabled.contains("tasks"))
         kit.widgetShapes["spotify"] = "square"
         let spotify = tile(.spotify)
         if let spotifyLabel = spotify.label(prefix: ToolKind.spotify.title + ": ") {
-            spotify.contextPick("Widget Settings…", on: spotifyLabel)
+            spotify.contextPick("Connection Settings…", on: spotifyLabel)
             XCTAssertEqual(model.connectionSettingsKind, .spotify)
-            XCTAssertEqual(settings, 2)
+            XCTAssertEqual(settings, 1)
         } else { XCTFail("No Spotify tile: \(spotify.labels())") }
     }
 

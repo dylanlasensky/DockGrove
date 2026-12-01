@@ -70,7 +70,7 @@ export default function AccessibilityPage() {
             visible while you navigate.
           </li>
           <li>
-            <strong>⌥⌘D</strong> turns Dock hiding on or off from anywhere, the same shortcut as
+            <strong>⌥⌘D</strong> turns hiding on or off for your primary Dock from anywhere, the same shortcut as
             Apple’s Dock. It needs no Accessibility permission.
           </li>
           <li>

@@ -3,6 +3,7 @@ import SwiftUI
 import EventKit
 import ServiceManagement
 import UniformTypeIdentifiers
+import RegexBuilder
 
 struct Bookmark: Codable, Identifiable, Equatable {
     var id = UUID()
@@ -28,6 +29,15 @@ struct Habit: Codable, Identifiable {
         else { completedDays.append(day); completedDays = Array(completedDays.suffix(366)) }
     }
 }
+/// Parse the complete field, including the Mac’s decimal and grouping separators.
+func localizedAmount(_ text: String, locale: Locale) -> Double? {
+    let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let format = FloatingPointFormatStyle<Double>.number.locale(locale)
+    let localized = input.wholeMatch(of: format)?.output
+    guard let value = localized ?? Double(input), value.isFinite else { return nil }
+    return value
+}
+
 struct UnitConversion {
     enum Category: String, CaseIterable { case length = "Length", mass = "Mass", temperature = "Temperature", data = "Data" }
     static func units(_ category: Category) -> [String] {
@@ -40,12 +50,14 @@ struct UnitConversion {
     }
     static func convert(_ value: Double, from: String, to: String, category: Category) -> Double? {
         guard value.isFinite, units(category).contains(from), units(category).contains(to) else { return nil }
+        if from == to { return value }
         if category == .temperature {
-            let c = from == "°F" ? (value - 32) * 5 / 9 : from == "K" ? value - 273.15 : value
-            return to == "°F" ? c * 9 / 5 + 32 : to == "K" ? c + 273.15 : c
+            let celsius = from == "°F" ? (value - 32) * (5.0 / 9) : from == "K" ? value - 273.15 : value
+            let result = to == "°F" ? celsius * (9.0 / 5) + 32 : to == "K" ? celsius + 273.15 : celsius
+            return result.isFinite ? result : nil
         }
         let factors: [String: Double] = ["m": 1, "km": 1000, "cm": 0.01, "in": 0.0254, "ft": 0.3048, "mi": 1609.344, "kg": 1, "g": 0.001, "lb": 0.45359237, "oz": 0.028349523125, "B": 1, "KB": 1000, "MB": 1e6, "GB": 1e9, "KiB": 1024, "MiB": 1048576, "GiB": 1073741824]
-        let result = value * factors[from]! / factors[to]!
+        let result = value * (factors[from]! / factors[to]!)
         return result.isFinite ? result : nil
     }
 }

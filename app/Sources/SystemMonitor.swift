@@ -98,6 +98,7 @@ protocol AudioHardware {
     func hasOutput(_ device: AudioDeviceID) -> Bool
     func name(_ device: AudioDeviceID) -> String?
     func defaultOutput() -> AudioDeviceID?
+    func observeOutputChanges(_ changed: @escaping @MainActor () -> Void) -> () -> Void
     func volume(_ device: AudioDeviceID) -> (value: Float, settable: Bool)
     func setVolume(_ value: Float, device: AudioDeviceID) -> Bool
     func setDefaultOutput(_ device: AudioDeviceID) -> Bool
@@ -125,6 +126,23 @@ struct CoreAudioHardware: AudioHardware {
         guard AudioObjectGetPropertyData(system, &deviceKey, 0, nil, &deviceSize, &device) == noErr else { return nil }
         return device
     }
+    func observeOutputChanges(_ changed: @escaping @MainActor () -> Void) -> () -> Void {
+        let listener = Self.routeListener(changed)
+        let selectors = [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice]
+        let registered = selectors.filter { selector in
+            var address = AudioControl.address(selector)
+            return AudioObjectAddPropertyListenerBlock(system, &address, .main, listener) == noErr
+        }
+        return {
+            for selector in registered {
+                var address = AudioControl.address(selector)
+                AudioObjectRemovePropertyListenerBlock(system, &address, .main, listener)
+            }
+        }
+    }
+    static func routeListener(_ changed: @escaping @MainActor () -> Void) -> AudioObjectPropertyListenerBlock {
+        { _, _ in Task { @MainActor in changed() } }
+    }
     func volume(_ device: AudioDeviceID) -> (value: Float, settable: Bool) {
         var volumeKey = AudioControl.address(kAudioDevicePropertyVolumeScalar, scope: kAudioDevicePropertyScopeOutput), volumeSize = UInt32(MemoryLayout<Float>.size), value: Float = 0, writable: DarwinBoolean = false
         let settable = AudioObjectGetPropertyData(device, &volumeKey, 0, nil, &volumeSize, &value) == noErr && AudioObjectIsPropertySettable(device, &volumeKey, &writable) == noErr && writable.boolValue
@@ -147,24 +165,61 @@ struct CoreAudioHardware: AudioHardware {
     @Published var status = ""
     let hardware: AudioHardware
     init(hardware: AudioHardware = CoreAudioHardware()) { self.hardware = hardware }
+    private var readers = Set<UUID>()
+    private var stopObserving: (() -> Void)?
+
+    func beginReading(_ id: UUID) {
+        readers.insert(id)
+        if stopObserving == nil {
+            stopObserving = hardware.observeOutputChanges { [weak self] in
+                guard let self, !readers.isEmpty else { return }
+                refresh()
+            }
+        }
+        refresh()
+    }
+    func endReading(_ id: UUID) {
+        readers.remove(id)
+        if readers.isEmpty {
+            stopObserving?()
+            stopObserving = nil
+        }
+    }
+    deinit { stopObserving?() }
+
     nonisolated static func address(_ selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
     }
     func refresh() {
-        guard let ids = hardware.devices() else { status = "Audio outputs unavailable."; return }
+        guard let ids = hardware.devices() else {
+            outputs = []
+            clearSelection("Audio outputs unavailable.")
+            return
+        }
         outputs = ids.compactMap { id in
             guard hardware.hasOutput(id), let name = hardware.name(id) else { return nil }
             return AudioOutput(id: id, name: name)
         }
-        guard let device = hardware.defaultOutput() else { return }
+        guard let device = hardware.defaultOutput(), outputs.contains(where: { $0.id == device }) else {
+            clearSelection(outputs.isEmpty ? "No audio outputs available." : "Choose an audio output.")
+            return
+        }
         selected = device
         let reading = hardware.volume(device)
         adjustable = reading.settable
         volume = reading.value
         status = adjustable ? "System output volume" : "This output uses its own volume controls."
     }
+    private func clearSelection(_ message: String) {
+        selected = kAudioObjectUnknown
+        adjustable = false
+        volume = 0
+        status = message
+    }
     func setVolume(_ value: Float) {
         guard adjustable else { return }
+        // A route can change between the pointer event and Core Audio’s notification.
+        guard hardware.defaultOutput() == selected else { refresh(); return }
         let v = min(1, max(0, value))
         if hardware.setVolume(v, device: selected) { volume = v } else { status = "The output refused the volume change." }
     }
@@ -173,14 +228,13 @@ struct CoreAudioHardware: AudioHardware {
         if hardware.setDefaultOutput(id) { refresh() } else { status = "Could not change the audio output." }
     }
 }
-/// AppKit retains a closed popover. Unmount the live reader when the presentation
-/// closes even if the System tile keeps its popover host for the next opening.
-struct PresentedSystemDetails: View {
-    let kit: Toolkit
+/// AppKit keeps a closed popover host. Unmount its live readings until the next opening.
+struct PresentedWidgetDetails<Content: View>: View {
     @ObservedObject var interaction: TileInteraction
+    @ViewBuilder var content: () -> Content
 
     var body: some View {
-        if interaction.expanded { SystemDetailView(kit: kit) }
+        if interaction.expanded { content() }
     }
 }
 
@@ -212,12 +266,18 @@ struct SystemDetailView: View {
 }
 struct AudioControlView: View {
     @ObservedObject var audio: AudioControl
+    @State private var readerID = UUID()
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Picker("Output", selection: Binding(get: { audio.selected }, set: { audio.select($0) })) { ForEach(audio.outputs) { Text($0.name).tag($0.id) } }
+            Picker("Output", selection: Binding(get: { audio.selected }, set: { audio.select($0) })) {
+                if audio.selected == kAudioObjectUnknown { Text("Select an output").tag(AudioDeviceID(kAudioObjectUnknown)) }
+                ForEach(audio.outputs) { Text($0.name).tag($0.id) }
+            }.disabled(audio.outputs.isEmpty)
             HStack { Image(systemName: "speaker.fill"); Slider(value: Binding(get: { audio.volume }, set: { audio.setVolume($0) }), in: 0...1).disabled(!audio.adjustable); Image(systemName: "speaker.wave.3.fill") }
             Text(audio.status).font(.caption).foregroundStyle(.secondary)
             Button("Refresh outputs", action: audio.refresh)
-        }.onAppear(perform: audio.refresh)
+        }.onAppear { audio.beginReading(readerID) }
+        .onDisappear { audio.endReading(readerID) }
     }
 }

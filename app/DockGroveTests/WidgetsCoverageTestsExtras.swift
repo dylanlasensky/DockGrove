@@ -22,6 +22,8 @@ final class WidgetsFakePlayer: AVAudioPlayer {
 }
 @MainActor final class WidgetsFakeMemoDevice: VoiceMemoDevice {
     var allowed = true
+    var deferPermission = false
+    var permissionReply: CheckedContinuation<Bool, Never>?
     var recordResult = true
     var resumeResult = true
     var recorderError: Error?
@@ -29,8 +31,12 @@ final class WidgetsFakePlayer: AVAudioPlayer {
     var playerError: Error?
     var destination: URL?
     var recorders: [WidgetsFakeRecorder] = []
+    var players: [WidgetsFakePlayer] = []
     nonisolated init() {}
-    func requestMicrophone() async -> Bool { allowed }
+    func requestMicrophone() async -> Bool {
+        guard deferPermission else { return allowed }
+        return await withCheckedContinuation { permissionReply = $0 }
+    }
     nonisolated func recorder(url: URL, settings: [String: Any]) throws -> AVAudioRecorder {
         try MainActor.assumeIsolated {
             if let recorderError { throw recorderError }
@@ -43,7 +49,7 @@ final class WidgetsFakePlayer: AVAudioPlayer {
         try MainActor.assumeIsolated {
             if let playerError { throw playerError }
             let player = try WidgetsFakePlayer(data: widgetsWAV())
-            player.playResult = playResult; return player
+            player.playResult = playResult; players.append(player); return player
         }
     }
     func exportDestination() -> URL? { destination }
@@ -111,6 +117,52 @@ final class WidgetsFakePlayer: AVAudioPlayer {
         widget.base = "XXX"; widget.refresh(); XCTAssertNil(widget.report)
         _ = CurrencyWidget()
     }
+    func testChangingCurrencyPairsLetsTheNewPairRefreshImmediately() async throws {
+        let widget = CurrencyWidget()
+        var pending: [String: CheckedContinuation<ExchangeRate, Error>] = [:]
+        let euroStarted = expectation(description: "First currency request")
+        let poundStarted = expectation(description: "Replacement currency request")
+        widget.requestRate = { _, to in
+            try await withCheckedThrowingContinuation { continuation in
+                pending[to] = continuation
+                (to == "EUR" ? euroStarted : poundStarted).fulfill()
+            }
+        }
+        defer { for request in pending.values { request.resume(throwing: CancellationError()) } }
+        widget.refresh()
+        let first = try XCTUnwrap(widget.refreshTask)
+        await fulfillment(of: [euroStarted], timeout: 3)
+        widget.quote = "GBP"
+        XCTAssertFalse(widget.loading)
+        XCTAssertEqual(widget.status, "Refresh to load a daily reference rate.")
+        widget.refresh()
+        let second = try XCTUnwrap(widget.refreshTask)
+        await fulfillment(of: [poundStarted], timeout: 3)
+        try XCTUnwrap(pending.removeValue(forKey: "EUR")).resume(throwing: URLError(.timedOut))
+        await first.value
+        XCTAssertTrue(widget.loading)
+        XCTAssertEqual(widget.status, "Refreshing USD → GBP…")
+        let rate = ExchangeRate(date: "2026-10-30", base: "USD", quote: "GBP", rate: 0.8)
+        try XCTUnwrap(pending.removeValue(forKey: "GBP")).resume(returning: rate)
+        await second.value
+        XCTAssertEqual(widget.report?.quote, "GBP")
+        XCTAssertEqual(widget.converted, 80)
+        XCTAssertEqual(widget.status, "Reference rate · 2026-10-30")
+    }
+
+    func testLocalizedAmountsInTheCurrencyWidget() {
+        let widget = CurrencyWidget(configuration: WidgetsStubProtocol.configuration(), locale: Locale(identifier: "fr_FR"))
+        widget.report = ExchangeRate(date: "2026-10-30", base: "USD", quote: "EUR", rate: 2)
+        let host = WidgetHost(CurrencyView(widget: widget))
+        host.type("1\u{202F}234,50")
+        XCTAssertEqual(widget.converted, 2469)
+        XCTAssertTrue(host.contains("2\u{202F}469,00 EUR"))
+        host.type("12,5oops")
+        XCTAssertNil(widget.converted)
+        XCTAssertFalse(host.contains("2\u{202F}469,00 EUR"))
+        XCTAssertTrue(host.contains("Enter a valid amount."))
+    }
+
     func testCurrencyViewControls() {
         let widget = CurrencyWidget(configuration: WidgetsStubProtocol.configuration())
         WidgetsStubProtocol.stubs["api.frankfurter.dev/v2/rate/eur/usd"] = .init(body: rateJSON("EUR", "USD", 2))
@@ -153,9 +205,10 @@ final class WidgetsFakePlayer: AVAudioPlayer {
         memo.selectMemo(newer); XCTAssertFalse(memo.playing)
         memo.play(); memo.play(); XCTAssertEqual(memo.status, "Playback stopped.")
         memo.play()
-        memo.audioPlayerDidFinishPlaying(try AVAudioPlayer(data: widgetsWAV()), successfully: true)
+        memo.audioPlayerDidFinishPlaying(try XCTUnwrap(device.players.last), successfully: true)
         XCTAssertTrue(widgetsWait { memo.status == "Playback complete." })
-        memo.audioPlayerDidFinishPlaying(try AVAudioPlayer(data: widgetsWAV()), successfully: false)
+        memo.play()
+        memo.audioPlayerDidFinishPlaying(try XCTUnwrap(device.players.last), successfully: false)
         XCTAssertTrue(widgetsWait { memo.status == "Playback could not finish." })
         device.playResult = false; memo.play(); XCTAssertEqual(memo.status, "Could not play this recording.")
         device.playerError = UsageError.service; memo.play(); XCTAssertFalse(memo.playing)
@@ -182,8 +235,11 @@ final class WidgetsFakePlayer: AVAudioPlayer {
         memo.togglePause(); XCTAssertTrue(memo.paused) // resume refused
         device.recorders.last?.resumeResult = true
         memo.togglePause(); XCTAssertFalse(memo.paused)
+        try widgetsWAV().write(to: XCTUnwrap(device.recorders.last).url)
         memo.stop(); XCTAssertFalse(memo.recording); XCTAssertEqual(memo.status, "Memo saved on this Mac.")
         memo.togglePause()
+        memo.start()
+        XCTAssertTrue(widgetsWait { memo.recording })
         memo.audioRecorderEncodeErrorDidOccur(device.recorders.last!, error: nil)
         XCTAssertTrue(widgetsWait { memo.status.hasPrefix("Recording stopped because") })
 
@@ -209,6 +265,96 @@ final class WidgetsFakePlayer: AVAudioPlayer {
         XCTAssertFalse(recorder.isRecording)
         _ = VoiceMemo()
     }
+    func testMemoSelectionTracksSavedFilesAcrossRecordingAndFinderMoves() throws {
+        let (older, newer) = try makeLibrary()
+        let device = WidgetsFakeMemoDevice()
+        let memo = VoiceMemo(library: directory, device: device)
+        let host = WidgetHost(VoiceMemoView(memo: memo).environment(\.widgetEffects, log.handler))
+        memo.selectMemo(older)
+        host.press("Record new memo")
+        XCTAssertTrue(widgetsWait { memo.recording })
+        XCTAssertEqual(memo.file, older, "An unfinished recording cannot be the saved picker's selection")
+        let first = try XCTUnwrap(device.recorders.last?.url)
+        try widgetsWAV().write(to: first)
+        host.press("Stop & save")
+        XCTAssertEqual(memo.file, first)
+        XCTAssertTrue(memo.recordings.contains(first))
+        try FileManager.default.moveItem(at: first, to: directory.appendingPathComponent("Archived.m4a"))
+        host.press("Play")
+        XCTAssertTrue(device.players.isEmpty, "Clicking a moved file must not start another memo")
+        XCTAssertEqual(memo.file, newer)
+        try FileManager.default.removeItem(at: newer)
+        host.press("Show in Finder")
+        XCTAssertTrue(log.names.isEmpty)
+        XCTAssertEqual(memo.file, older)
+        try FileManager.default.removeItem(at: older)
+        host.press("Export…")
+        XCTAssertNil(memo.file)
+        XCTAssertTrue(memo.recordings.isEmpty)
+        XCTAssertFalse(host.has("Play"))
+        XCTAssertFalse(host.has("Export…"))
+        try widgetsWAV().write(to: older)
+        memo.loadLibrary()
+        memo.play()
+        try FileManager.default.removeItem(at: older)
+        let reopened = WidgetHost(VoiceMemoView(memo: memo).environment(\.widgetEffects, log.handler))
+        XCTAssertFalse(memo.playing, "Reopening the widget reconciles changes made in Finder")
+        XCTAssertTrue(reopened.has("This recording was moved or removed."))
+    }
+
+    func testLateMemoCallbacksCannotInterruptAnotherSession() throws {
+        let (older, _) = try makeLibrary()
+        let device = WidgetsFakeMemoDevice()
+        let memo = VoiceMemo(library: directory, device: device)
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
+        memo.play()
+        let firstPlayer = try XCTUnwrap(device.players.last)
+        memo.selectMemo(older)
+        memo.play()
+        memo.audioPlayerDidFinishPlaying(firstPlayer, successfully: false)
+        settle()
+        XCTAssertTrue(memo.playing)
+        XCTAssertEqual(memo.status, "Playing locally in DockGrove.")
+        let currentPlayer = try XCTUnwrap(device.players.last)
+        memo.start()
+        memo.play()
+        XCTAssertTrue(widgetsWait { memo.recording })
+        XCTAssertFalse(memo.playing, "An outstanding microphone request cannot start a competing player")
+        memo.audioPlayerDidFinishPlaying(currentPlayer, successfully: true)
+        settle()
+        XCTAssertEqual(memo.status, "Recording · saved locally")
+        let firstRecorder = try XCTUnwrap(device.recorders.last)
+        memo.stop()
+        memo.start()
+        XCTAssertTrue(widgetsWait { memo.recording })
+        memo.audioRecorderEncodeErrorDidOccur(firstRecorder, error: nil)
+        settle()
+        XCTAssertTrue(memo.recording)
+        memo.stop()
+        let count = device.recorders.count
+        memo.start()
+        memo.stop()
+        settle()
+        XCTAssertFalse(memo.recording, "Closing a Dock while its microphone request is pending must leave it stopped")
+        XCTAssertEqual(device.recorders.count, count)
+
+        device.deferPermission = true
+        memo.start()
+        XCTAssertTrue(widgetsWait { device.permissionReply != nil })
+        let latePermission = try XCTUnwrap(device.permissionReply)
+        memo.stop()
+        device.deferPermission = false
+        memo.start()
+        XCTAssertTrue(widgetsWait { memo.recording })
+        latePermission.resume(returning: true)
+        settle()
+        XCTAssertEqual(device.recorders.count, count + 1, "Approval from the closed session cannot create a second recorder")
+        memo.stop()
+        memo.play()
+        memo.stop()
+        XCTAssertFalse(memo.playing)
+    }
+
     func testVoiceMemoViewStates() throws {
         let (older, _) = try makeLibrary()
         let device = WidgetsFakeMemoDevice()
@@ -232,6 +378,8 @@ final class WidgetsFakePlayer: AVAudioPlayer {
         device.recorders.last?.resumeResult = true
         host.press("Resume"); XCTAssertFalse(memo.paused)
         host.press("Stop & save"); XCTAssertFalse(memo.recording)
+        XCTAssertEqual(memo.file, older, "A recorder that produced no output preserves the saved selection")
+        XCTAssertTrue(memo.status.contains("could not be saved"))
         let blocked = VoiceMemo(library: older.appendingPathComponent("sub"), device: device)
         let failing = WidgetHost(VoiceMemoView(memo: blocked).environment(\.widgetEffects, log.handler))
         failing.press("All recordings in Finder")
