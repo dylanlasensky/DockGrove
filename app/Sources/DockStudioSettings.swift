@@ -95,7 +95,7 @@ struct SettingsView<Store: PurchaseStore>: View {
     @State private var appearancePane = StudioAppearance.Pane.theme
     @State private var libraryTab = StudioLibraryTab.widgets
     @State private var focusLibrarySearch = false
-    @State private var widgetSearch = ""
+    @State private var librarySearch = ""
     @State private var behaviorAnchor: BehaviorAnchor?
     private let terminate: (Any?) -> Void
     init(model: DockModel, section: StudioSection, purchases: Store, terminate: @escaping (Any?) -> Void, showQuickStart: Bool = false) {
@@ -113,7 +113,7 @@ struct SettingsView<Store: PurchaseStore>: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(findingSetting ? "Find a setting" : section == .library ? "Build your Dock" : section.title(storeKit: access.purchasesEnabled)).font(.system(size: 27, weight: .bold, design: .rounded))
-                        Text(findingSetting ? "Search by what you want to change." : section.subtitle).font(.callout).foregroundStyle(.secondary)
+                        Text(findingSetting ? "Find a setting, widget, or app for your Dock." : section.subtitle).font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button(findingSetting ? "Back" : "Done") {
@@ -126,9 +126,9 @@ struct SettingsView<Store: PurchaseStore>: View {
                     .accessibilityHidden(findingSetting)
                     .overlay(alignment: .topLeading) {
                         if findingSetting {
-                            StudioSettingsSearch(model: model, choose: goToSetting, searchWidgets: { query in
-                                navigate(to: .library)
-                                widgetSearch = query
+                            StudioSettingsSearch(model: model, choose: goToSetting, dismiss: { findingSetting = false }, searchLibrary: { tab, query in
+                                navigate(to: .library, library: tab, focusSearch: true)
+                                librarySearch = query
                             })
                         }
                     }
@@ -189,7 +189,7 @@ struct SettingsView<Store: PurchaseStore>: View {
         showLayoutEditor = false
         libraryTab = library
         focusLibrarySearch = focusSearch
-        widgetSearch = ""
+        librarySearch = ""
         appearancePane = .theme
         behaviorAnchor = nil
         section = destination
@@ -203,6 +203,8 @@ struct SettingsView<Store: PurchaseStore>: View {
             model.showCompanionPlayroom(editName: true)
         case .showWindows:
             model.toolkit.windows.showOverview()
+        case .manageDocks:
+            model.manageDocksAction?()
         case nil:
             navigate(to: task.section, library: task.library)
             appearancePane = task.appearance
@@ -213,7 +215,7 @@ struct SettingsView<Store: PurchaseStore>: View {
 
     @ViewBuilder private var sectionContent: some View {
         switch section {
-        case .library: StudioLibrary(model: model, initialTab: libraryTab, initialWidgetQuery: widgetSearch, focusSearchOnOpen: focusLibrarySearch, openPurchases: { section = .purchases })
+        case .library: StudioLibrary(model: model, initialTab: libraryTab, initialQuery: librarySearch, focusSearchOnOpen: focusLibrarySearch, openPurchases: { section = .purchases })
         case .appearance: StudioAppearance(model: model, pane: appearancePane)
         case .layouts: StudioSavedLayouts(model: model, kit: model.toolkit)
         case .behavior: StudioBehavior(model: model)
@@ -280,13 +282,14 @@ struct StudioSettingsTask: Identifiable {
     var arrange = false
     var anchor: BehaviorAnchor?
     var primaryOnly = false
-    enum Command { case renameCompanion, showWindows }
+    enum Command { case renameCompanion, showWindows, manageDocks }
     var command: Command?
     var id: String { title }
     var icon: String {
         switch command {
         case .renameCompanion: "pawprint"
         case .showWindows: "macwindow.on.rectangle"
+        case .manageDocks: "dock.rectangle"
         case nil: section.icon
         }
     }
@@ -294,6 +297,7 @@ struct StudioSettingsTask: Identifiable {
         switch command {
         case .renameCompanion: "Playroom"
         case .showWindows: "Window overview"
+        case .manageDocks: "Your Docks"
         case nil: section.title(storeKit: storeKit)
         }
     }
@@ -301,9 +305,10 @@ struct StudioSettingsTask: Identifiable {
     static let all = [
         Self(title: "Size & position", section: .appearance, keywords: "resize dock height width length fit icon size edge floating alignment position", appearance: .position),
         Self(title: "Theme & color", section: .appearance, keywords: "light dark mode appearance automatic accent colours colors glass graphite pearl palette"),
+        Self(title: "Manage docks", section: .behavior, keywords: "create add new another extra additional multiple second third fourth independent hide show remove rename", command: .manageDocks),
         Self(title: "Choose apps", section: .library, keywords: "add pin unpin remove installed applications bulk favorites favourites manage", library: .apps),
         Self(title: "Arrange Dock items", section: .library, keywords: "reorder move rearrange drag remove tile order undo redo layout", arrange: true),
-        Self(title: "Rename companion", section: .library, keywords: "edit pet name nickname animal playroom cream black white tuxedo orange cat kitten golden retriever dog fox dragon rabbit cow husky", command: .renameCompanion),
+        Self(title: "Rename companion", section: .library, keywords: "edit name nickname animal playroom " + ToolKind.pet.libraryDetails.aliases, command: .renameCompanion),
         Self(title: "Open and minimized windows", section: .library, keywords: "show all overview switch between restore find minimised running app windows", command: .showWindows),
         Self(title: "Saved layouts", section: .layouts, keywords: "save switch restore undo import export backup layout profiles"),
         Self(title: "Widget shapes", section: .appearance, keywords: "square round circle pill rich cards album art colors style", appearance: .widgets),
@@ -315,7 +320,7 @@ struct StudioSettingsTask: Identifiable {
         Self(title: "License & access", section: .purchases, keywords: "activate activation purchase paid purchases restore upgrade unlock license licence")
     ]
 
-    static func matches(_ query: String, primary: Bool, activated: Bool, companionAccess: Bool = true) -> [Self] {
+    static func matches(_ query: String, primary: Bool, activated: Bool, companionAccess: Bool = true, companionName: String = "") -> [Self] {
         let words = AppSearchIndex.fold(query).split { !$0.isLetter && !$0.isNumber }
         let filler: Set<Substring> = ["a", "an", "can", "change", "do", "dock", "dockgrove", "how", "i", "in", "my", "of", "on", "set", "the", "to", "turn"]
         let terms = words.filter { !filler.contains($0) }
@@ -323,13 +328,18 @@ struct StudioSettingsTask: Identifiable {
         let arranging = terms.contains { ["move", "reorder", "rearrange", "arrange", "sort", "order", "drag"].contains($0) }
         let windows = terms.contains { ["window", "windows"].contains($0) }
         let overview = terms.contains { ["open", "show", "overview", "switch", "restore", "minimized", "minimised", "find"].contains($0) }
+        let extraDock = terms.contains { ["new", "another", "extra", "additional", "second", "third", "fourth"].contains($0) }
+        let dockAction = terms.count == 1 && terms.contains { ["manage", "add", "create", "rename", "remove"].contains($0) }
+        let multipleDocks = words.contains("docks") || (words.contains("dock") && (extraDock || dockAction))
         return all.filter { task in
             guard (primary || !task.primaryOnly) && (activated || task.section == .purchases) else { return false }
             if task.command == .renameCompanion && (!companionAccess || (!terms.isEmpty && !naming)) { return false }
             if task.command == .showWindows && !terms.isEmpty && !(windows && overview) { return false }
+            if task.command == .manageDocks && !terms.isEmpty && !multipleDocks { return false }
             // Plain “apps” and widget names should still lead to their existing search results.
             let items = task.arrange && arranging ? " widgets apps applications icons pinned positions sort" : ""
-            let text = AppSearchIndex.fold(task.title + " " + task.section.rawValue + " " + task.keywords + items)
+            let pet = task.command == .renameCompanion ? " " + companionName : ""
+            let text = AppSearchIndex.fold(task.title + " " + task.section.rawValue + " " + task.keywords + items + pet)
             // “Move an app” and “remove an app” lead to different controls.
             if terms.contains("move") && !text.split(separator: " ").contains("move") { return false }
             return terms.allSatisfy { text.contains($0) }
@@ -337,57 +347,197 @@ struct StudioSettingsTask: Identifiable {
     }
 }
 
+extension AppSearchIndex {
+    struct SettingsAppMatch {
+        let query: String
+        let first: DockApp?
+        let title: String
+    }
+
+    func settingsMatch(_ input: String, includingPins pins: [DockApp]) -> SettingsAppMatch? {
+        let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return nil }
+        func match(_ name: String) -> SettingsAppMatch? {
+            let apps = search(name, includingPins: pins, availableOnly: false)
+            guard let first = apps.first else { return nil }
+            let title = apps.count == 1 ? "Show \(first.name) in Apps" : "Show apps matching “\(name)”"
+            return SettingsAppMatch(query: name, first: first, title: title)
+        }
+        // Try the literal name first. Apps can have names like “Pin It” or “Add to Dock”.
+        if let literal = match(query) { return literal }
+        var words = query.split(whereSeparator: \.isWhitespace)
+        guard words.count > 1, ["pin", "add", "remove", "unpin"].contains(words[0].lowercased()) else { return nil }
+        words.removeFirst()
+        if words.last?.lowercased() == "dock",
+           let preposition = words.lastIndex(where: { ["to", "from"].contains($0.lowercased()) }) {
+            let suffix = words[preposition...].dropFirst().dropLast().map { $0.lowercased() }
+            if suffix.isEmpty || suffix == ["my"] || suffix == ["the"] {
+                words.removeSubrange(preposition...)
+            }
+        }
+        guard !words.isEmpty else { return nil }
+        let name = words.joined(separator: " ")
+        // On first launch the catalog may still be arriving. Keep an explicit
+        // pin request actionable and let the Apps library finish finding it.
+        return SettingsAppMatch(query: name, first: match(name)?.first, title: "Find “\(name)” in Apps")
+    }
+}
+
 private struct StudioSettingsSearch: View {
+    private enum Result: Identifiable {
+        case task(StudioSettingsTask)
+        case widgets(String)
+        case apps(AppSearchIndex.SettingsAppMatch)
+
+        enum ID: Hashable { case task(String), widgets(String), apps(String) }
+        var title: String {
+            switch self {
+            case .task(let task): task.title
+            case .widgets(let query): "Search widgets for “\(query)”"
+            case .apps(let match): match.title
+            }
+        }
+        var id: ID {
+            switch self {
+            case .task(let task): .task(task.id)
+            case .widgets(let query): .widgets(query)
+            case .apps(let match): .apps(match.query)
+            }
+        }
+    }
+
     @ObservedObject var model: DockModel
     let choose: (StudioSettingsTask) -> Void
-    let searchWidgets: (String) -> Void
+    let dismiss: () -> Void
+    let searchLibrary: (StudioLibraryTab, String) -> Void
     @Environment(\.studioAccess) private var access
     @State private var query = ""
+    @State private var appIndex = AppSearchIndex()
+    @State private var selection: Result.ID?
     @FocusState private var focused: Bool
 
-    var body: some View {
+    private func results() -> [Result] {
         let activated = access.canUseFeatures(model)
-        let matches = StudioSettingsTask.matches(query, primary: !model.isAdditionalDock, activated: activated,
-                                                companionAccess: access.canAccess(model, .pet))
-        let offersLibrary = activated && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !StudioLibraryWidget.search(query, category: "All").isEmpty
+        let tasks = StudioSettingsTask.matches(query, primary: !model.isAdditionalDock, activated: activated,
+                                              companionAccess: access.canAccess(model, .pet), companionName: model.toolkit.pet.displayName)
+        var rows = tasks.map(Result.task)
+        guard activated, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return rows }
+        if !StudioLibraryWidget.search(query, category: "All").isEmpty { rows.append(.widgets(query)) }
+        if let apps = appIndex.settingsMatch(query, includingPins: model.apps) { rows.append(.apps(apps)) }
+        return rows
+    }
+
+    private func selected(in rows: [Result]) -> Result? {
+        rows.first { $0.id == selection } ?? rows.first
+    }
+
+    private func open(_ row: Result) {
+        switch row {
+        case .task(let task): choose(task)
+        case .widgets(let text): searchLibrary(.widgets, text)
+        case .apps(let match): searchLibrary(.apps, match.query)
+        }
+    }
+
+    private func edit(_ text: String) {
+        guard text != query else { return }
+        selection = nil
+        query = text
+    }
+
+    private func handleKey(_ press: KeyPress) -> KeyPress.Result {
+        guard press.modifiers.intersection([.shift, .control, .option, .command]).isEmpty,
+              (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return .ignored }
+        if press.key == .escape { dismiss(); return .handled }
+        let rows = results()
+        guard !rows.isEmpty else { return .ignored }
+        let current = rows.firstIndex { $0.id == selection } ?? 0
+        let index = min(rows.count - 1, max(0, current + (press.key == .downArrow ? 1 : -1)))
+        selection = rows[index].id
+        return .handled
+    }
+
+    var body: some View {
+        let rows = results()
+        let active = selected(in: rows)?.id
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("Search settings", text: $query).textFieldStyle(.plain).focused($focused)
-                    .onSubmit {
-                        if let first = matches.first { choose(first) }
-                        else if offersLibrary { searchWidgets(query) }
-                    }
+                TextField("Search settings", text: Binding(get: { query }, set: edit)).textFieldStyle(.plain).focused($focused)
+                    .onKeyPress(keys: [.upArrow, .downArrow, .escape], phases: [.down, .repeat], action: handleKey)
+                    .onSubmit { if let row = selected(in: results()) { open(row) } }
+                    .accessibilityHint("Use the arrow keys to choose a result and Return to open it.")
                 if !query.isEmpty {
-                    Button { query = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
+                    Button { edit(""); focused = true } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).accessibilityLabel("Clear settings search")
                 }
             }.padding(10).background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
-            ScrollView {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(matches) { task in
-                        Button { choose(task) } label: {
-                            HStack {
-                                Label(task.title, systemImage: task.icon)
-                                Spacer()
-                                Text(task.destination(storeKit: access.purchasesEnabled))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }.padding(10).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityLabel(task.title)
-                    }
-                    if offersLibrary {
-                        Button("Search widgets for “\(query)”") { searchWidgets(query) }
-                            .buttonStyle(.link).padding(10)
-                    } else if matches.isEmpty {
-                        ContentUnavailableView.search(text: query)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(rows) { row in
+                            Button { open(row) } label: {
+                                label(for: row).padding(10).contentShape(Rectangle())
+                            }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(row.title)
+                                .background(row.id == active ? Color.accentColor.opacity(0.14) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 8))
+                                .overlay(alignment: .leading) {
+                                    if row.id == active {
+                                        Capsule().fill(Color.accentColor).frame(width: 3, height: 18)
+                                            .allowsHitTesting(false).accessibilityHidden(true)
+                                    }
+                                }
+                                .accessibilityAddTraits(row.id == active ? .isSelected : [])
+                                .id(row.id)
+                        }
+                        if rows.isEmpty { ContentUnavailableView.search(text: query) }
                     }
                 }
+                .onChange(of: active) { _, id in if let id { scroll.scrollTo(id) } }
+                .onChange(of: rows.map(\.id)) { _, ids in
+                    if let selection, !ids.contains(selection) { self.selection = nil }
+                }
             }
-        }.task {
-            // The search overlay must join the window before it can accept the next keystroke.
+            if rows.count > 1 {
+                Text("↑↓ to choose  ·  Return to open").font(.caption).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+        }.onReceive(model.toolkit.$appIndex) { appIndex = $0 }
+        .task {
             await Task.yield()
-            if !Task.isCancelled { focused = true }
+            if !Task.isCancelled {
+                focused = true
+                if access.canUseFeatures(model) { model.toolkit.scanApplications() }
+            }
+        }
+    }
+
+    @ViewBuilder private func label(for result: Result) -> some View {
+        switch result {
+        case .task(let task):
+            HStack {
+                Label(task.title, systemImage: task.icon)
+                Spacer()
+                Text(task.destination(storeKit: access.purchasesEnabled)).font(.caption).foregroundStyle(.secondary)
+            }
+        case .widgets:
+            HStack {
+                Label(result.title, systemImage: "square.grid.2x2")
+                Spacer()
+                Text("Widgets").font(.caption).foregroundStyle(.secondary)
+            }
+        case .apps(let match):
+            HStack {
+                Group {
+                    if let app = match.first { Image(nsImage: app.icon).resizable() }
+                    else { Image(systemName: "square.grid.2x2").resizable().scaledToFit() }
+                }.frame(width: 24, height: 24).accessibilityHidden(true)
+                Text(match.title)
+                Spacer()
+                Text("Apps").font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 }
@@ -467,11 +617,12 @@ private struct StudioLibrary: View {
     @State private var dockAppsOnly = false
     @State private var compactToolbar = false
 
-    init(model: DockModel, initialTab: StudioLibraryTab, initialWidgetQuery: String, focusSearchOnOpen: Bool, openPurchases: @escaping () -> Void) {
+    init(model: DockModel, initialTab: StudioLibraryTab, initialQuery: String, focusSearchOnOpen: Bool, openPurchases: @escaping () -> Void) {
         self.model = model; kit = model.toolkit; self.openPurchases = openPurchases
         self.focusSearchOnOpen = focusSearchOnOpen
         _library = State(initialValue: initialTab)
-        _widgetQuery = State(initialValue: initialWidgetQuery)
+        _widgetQuery = State(initialValue: initialTab == .widgets ? initialQuery : "")
+        _appQuery = State(initialValue: initialTab == .apps ? initialQuery : "")
     }
 
     private func browseWidgets() {

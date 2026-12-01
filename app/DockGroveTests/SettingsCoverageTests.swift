@@ -260,6 +260,192 @@ import AppKit
         harness.type("add apps", into: try searchField(), submit: true)
         XCTAssertNotNil(harness.textFields().first { $0.placeholderString == "Find an app" })
         XCTAssertNotNil(harness.element("Browse for an app"))
+        var openedDocks = 0
+        model.manageDocksAction = { openedDocks += 1 }
+        harness.press("Find a setting")
+        harness.type("add a second dock", into: try searchField(), submit: true)
+        XCTAssertEqual(openedDocks, 1)
+        XCTAssertTrue(model.apps.isEmpty, "Opening the Dock manager does not pin or change anything")
+    }
+
+    func testSettingsSearchChoosesResultsWithoutLeavingTheField() async throws {
+        let model = makeSettingsModel(self)
+        model.toolkit.appIndexStore = AppIndexStore(url: nil)
+        model.toolkit.applicationRoots = []
+        var closed = false
+        model.closeSettingsAction = { closed = true }
+        let view = SettingsView(model: model, section: .layouts, purchases: store, terminate: { _ in })
+            .environment(\.studioAccess, .fixed(tier: .full))
+        let studio = SettingsHarness(view, width: 735, height: 520, keyWindow: true)
+        defer { studio.close() }
+
+        let search = try await studio.beginSettingsSearch()
+        search.insertText("color", replacementRange: search.selectedRange())
+        studio.settle()
+        XCTAssertNotNil(studio.element("Theme & color"))
+        XCTAssertNotNil(studio.element("Widget shapes"))
+        studio.window.sendEvent(try studio.key(125, "\u{f701}", in: studio.window))
+        XCTAssertTrue(studio.window.firstResponder === search)
+        studio.window.sendEvent(try studio.key(36, "\r", in: studio.window))
+        studio.settle()
+        let pane = try XCTUnwrap(studio.segments().first { $0.label(forSegment: 0) == "Theme & Color" })
+        XCTAssertEqual(pane.label(forSegment: pane.selectedSegment), "Widgets")
+
+        let reopened = try await studio.beginSettingsSearch()
+        reopened.insertText("color", replacementRange: reopened.selectedRange())
+        studio.settle()
+        studio.window.sendEvent(try studio.key(125, "\u{f701}", in: studio.window))
+        studio.window.sendEvent(try studio.key(126, "\u{f700}", in: studio.window))
+        studio.window.sendEvent(try studio.key(126, "\u{f700}", in: studio.window))
+        reopened.setMarkedText("color", selectedRange: NSRange(location: 5, length: 0),
+                               replacementRange: NSRange(location: 0, length: 5))
+        XCTAssertTrue(reopened.hasMarkedText())
+        studio.window.sendEvent(try studio.key(125, "\u{f701}", in: studio.window))
+        reopened.unmarkText()
+        studio.window.sendEvent(try studio.key(125, "\u{f701}", in: studio.window, modifiers: .shift))
+        studio.window.sendEvent(try studio.key(36, "\r", in: studio.window))
+        studio.settle()
+        let theme = try XCTUnwrap(studio.segments().first { $0.label(forSegment: 0) == "Theme & Color" })
+        XCTAssertEqual(theme.label(forSegment: theme.selectedSegment), "Theme & Color")
+
+        let dismissed = try await studio.beginSettingsSearch()
+        dismissed.insertText("no-result-4721", replacementRange: dismissed.selectedRange())
+        studio.settle()
+        studio.window.sendEvent(try studio.key(125, "\u{f701}", in: studio.window))
+        studio.window.sendEvent(try studio.key(36, "\r", in: studio.window))
+        XCTAssertNotNil(studio.textFields().first { $0.placeholderString == "Search settings" })
+        studio.window.sendEvent(try studio.key(53, "\u{1b}", in: studio.window))
+        studio.settle()
+        XCTAssertFalse(studio.textFields().contains { $0.placeholderString == "Search settings" })
+        XCTAssertFalse(closed)
+        XCTAssertEqual(theme.label(forSegment: theme.selectedSegment), "Theme & Color")
+    }
+
+    func testSettingsSearchScrollsSelectionAndRestartsAtTheBestMatchWhenEditing() async throws {
+        let model = makeSettingsModel(self)
+        model.toolkit.appIndexStore = AppIndexStore(url: nil)
+        model.toolkit.applicationRoots = []
+        let view = SettingsView(model: model, section: .layouts, purchases: store, terminate: { _ in })
+            .environment(\.studioAccess, .fixed(tier: .full))
+        let studio = SettingsHarness(view, width: 735, height: 520, keyWindow: true)
+        defer { studio.close() }
+        let editor = try await studio.beginSettingsSearch()
+        func isSelected(_ title: String) throws -> Bool {
+            WidgetHost.axBool(try XCTUnwrap(studio.element(title)), "isAccessibilitySelected")
+        }
+        let matches = StudioSettingsTask.matches("", primary: true, activated: true)
+        for _ in matches.dropFirst() {
+            studio.window.sendEvent(try studio.key(125, "\u{f701}", in: studio.window))
+        }
+        studio.settle()
+        XCTAssertTrue(try isSelected("License & access"))
+        XCTAssertTrue(studio.views(NSScrollView.self).contains { $0.contentView.bounds.minY > 0 })
+        XCTAssertTrue(studio.window.firstResponder === editor)
+
+        editor.insertText("color", replacementRange: editor.selectedRange())
+        studio.settle()
+        XCTAssertTrue(try isSelected("Theme & color"))
+        studio.window.sendEvent(try studio.key(125, "\u{f701}", in: studio.window))
+        studio.settle()
+        XCTAssertTrue(try isSelected("Widget shapes"))
+        editor.insertText("COLOR", replacementRange: NSRange(location: 0, length: 5))
+        studio.settle()
+        XCTAssertTrue(try isSelected("Theme & color"))
+    }
+
+    func testSettingsSearchKeepsTheChosenDestinationWhenAppsRefresh() async throws {
+        let model = makeSettingsModel(self)
+        let first = DockApp(url: try tempApp("Focus Planner"))
+        let second = DockApp(url: try tempApp("Focus Clock"))
+        model.toolkit.appIndexStore = AppIndexStore(url: nil)
+        model.toolkit.applicationRoots = [first.url.deletingLastPathComponent().path]
+        let view = SettingsView(model: model, section: .layouts, purchases: store, terminate: { _ in })
+            .environment(\.studioAccess, .fixed(tier: .full))
+        let studio = SettingsHarness(view, width: 735, height: 520, keyWindow: true)
+        defer { studio.close() }
+        func scan(_ roots: [URL]) async throws {
+            model.toolkit.applicationRoots = roots.map { $0.deletingLastPathComponent().path }
+            model.toolkit.scanApplications(force: true)
+            let deadline = ContinuousClock.now + .seconds(8)
+            while model.toolkit.scanningApps && .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertFalse(model.toolkit.scanningApps)
+            studio.settle()
+        }
+
+        let editor = try await studio.beginSettingsSearch()
+        editor.insertText("focus", replacementRange: editor.selectedRange())
+        try await scan([first.url])
+        XCTAssertNotNil(studio.element("Search widgets for “focus”"))
+        XCTAssertNotNil(studio.element("Show Focus Planner in Apps"))
+        studio.window.sendEvent(try studio.key(125, "\u{f701}", in: studio.window))
+        studio.window.sendEvent(try studio.key(125, "\u{f701}", in: studio.window))
+        try await scan([first.url, second.url])
+        XCTAssertNotNil(studio.element("Show apps matching “focus”"))
+        XCTAssertTrue(studio.window.firstResponder === editor)
+        studio.window.sendEvent(try studio.key(36, "\r", in: studio.window))
+        studio.settle()
+        let apps = try XCTUnwrap(studio.textFields().first { $0.placeholderString == "Find an app" })
+        XCTAssertEqual(apps.stringValue, "focus")
+        XCTAssertTrue(model.apps.isEmpty)
+
+        let reopened = try await studio.beginSettingsSearch()
+        reopened.insertText("focus", replacementRange: reopened.selectedRange())
+        studio.settle()
+        studio.window.sendEvent(try studio.key(125, "\u{f701}", in: studio.window))
+        try await scan([])
+        studio.window.sendEvent(try studio.key(36, "\r", in: studio.window))
+        studio.settle()
+        let widgets = try XCTUnwrap(studio.textFields().first { $0.placeholderString == "Search widgets or tasks" })
+        XCTAssertEqual(widgets.stringValue, "focus")
+    }
+
+    func testSettingsSearchFindsNamedAppsBeforeOpeningTheLibrary() async throws {
+        let model = makeSettingsModel(self)
+        let app = DockApp(url: try tempApp("Spruce Editor"))
+        model.toolkit.appIndexStore = AppIndexStore(url: nil)
+        model.toolkit.applicationRoots = [app.url.deletingLastPathComponent().path]
+        let view = SettingsView(model: model, section: .appearance, purchases: store, terminate: { _ in })
+            .environment(\.studioAccess, .fixed(tier: .full))
+        let studio = SettingsHarness(view, width: 735, height: 520, keyWindow: true)
+        defer { studio.close() }
+        func field(_ placeholder: String) throws -> NSTextField {
+            try XCTUnwrap(studio.textFields().first { $0.placeholderString == placeholder })
+        }
+        try await studio.submitSettingsSearch("pin Spruce Editor to my Dock", expecting: "Find “Spruce Editor” in Apps")
+        XCTAssertEqual(try field("Find an app").stringValue, "Spruce Editor")
+        XCTAssertTrue(model.apps.isEmpty)
+        let deadline = Date().addingTimeInterval(5)
+        while studio.element("Add Spruce Editor to Dock") == nil && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        studio.press("Add Spruce Editor to Dock")
+        XCTAssertEqual(model.apps, [app])
+        studio.press("Find a setting")
+        studio.type("unpin Spruce Editor", into: try field("Search settings"))
+        studio.press("Find “Spruce Editor” in Apps")
+        studio.press("Remove Spruce Editor from Dock")
+        XCTAssertTrue(model.apps.isEmpty)
+    }
+
+    func testSettingsAppSearchKeepsLiteralNamesAliasesAndDisconnectedPins() throws {
+        let first = DockApp(url: try tempApp("Pin It"))
+        let second = DockApp(url: try tempApp("Spruce Editor"))
+        let third = DockApp(url: try tempApp("Spruce Tools"))
+        let index = AppSearchIndex([first, second, third].map { app in
+            .init(path: app.id, name: app.name, bundleIdentifier: nil, modified: nil,
+                  aliases: app == second ? ["writer"] : [])
+        })
+        let pin = DockApp(url: URL(fileURLWithPath: "/Volumes/Disconnected/Remote Tool.app"))
+        func find(_ text: String) -> AppSearchIndex.SettingsAppMatch? { index.settingsMatch(text, includingPins: [pin]) }
+        XCTAssertEqual(find("  Pin It ")?.query, "Pin It")
+        XCTAssertEqual(find(" ADD writer TO THE DOCK ")?.first, second)
+        XCTAssertEqual(find("remove Remote Tool from Dock")?.first, pin)
+        XCTAssertEqual(find("Spruce")?.title, "Show apps matching “Spruce”")
+        XCTAssertNil(find("pin to my dock"))
+        XCTAssertNil(find("rename Spruce"))
+        XCTAssertNil(find("  "))
+        XCTAssertEqual(find("pin App On Another Drive")?.query, "App On Another Drive")
+        XCTAssertNil(find("pin App On Another Drive")?.first)
     }
 
     func testFindAndRenameCompanionEntirelyFromTheKeyboard() async throws {
@@ -331,10 +517,20 @@ import AppKit
             XCTAssertFalse(tasks.contains { $0.command == .showWindows || $0.arrange }, query)
         }
         XCTAssertEqual(StudioSettingsTask.matches("pin apps", primary: true, activated: true).first?.title, "Choose apps")
+        for query in ["manage docks", "add a dock", "create another dock", "rename my dock", "hide an extra dock"] {
+            XCTAssertEqual(StudioSettingsTask.matches(query, primary: false, activated: true).first?.title, "Manage docks", query)
+        }
+        XCTAssertFalse(StudioSettingsTask.matches("remove app from my dock", primary: true, activated: true).contains { $0.command == .manageDocks })
+        XCTAssertTrue(StudioSettingsTask.matches("manage docks", primary: true, activated: false).isEmpty)
         XCTAssertEqual(StudioSettingsTask.matches("snap windows", primary: true, activated: true).first?.title, "Window snapping")
         XCTAssertTrue(StudioSettingsTask.matches("rename pet", primary: true, activated: true, companionAccess: false).isEmpty)
         XCTAssertEqual(StudioSettingsTask.matches("how can I rename my cat", primary: false, activated: true).map(\.title), ["Rename companion"])
         XCTAssertEqual(StudioSettingsTask.matches("edit tuxedo cat name", primary: true, activated: true).map(\.title), ["Rename companion"])
+        for animal in Companion.animals {
+            XCTAssertEqual(StudioSettingsTask.matches("rename " + Companion.displayName(animal), primary: true, activated: true).map(\.title), ["Rename companion"])
+        }
+        XCTAssertEqual(StudioSettingsTask.matches("rename Mochi", primary: true, activated: true, companionName: "Mochi").map(\.title), ["Rename companion"])
+        XCTAssertTrue(StudioSettingsTask.matches("Mochi", primary: true, activated: true, companionName: "Mochi").isEmpty)
         XCTAssertTrue(StudioSettingsTask.matches("pet", primary: true, activated: true).isEmpty, "A generic pet search should still take Return to the widget library")
         XCTAssertEqual(StudioSettingsTask.matches("dark mode", primary: true, activated: true).first?.title, "Theme & color")
         XCTAssertEqual(StudioSettingsTask.matches("log in", primary: true, activated: true).first?.title, "Display & login")
