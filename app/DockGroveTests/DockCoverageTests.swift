@@ -2216,23 +2216,24 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
             MainActor.assumeIsolated { if transferStarted { tookFocus = true } }
         }
         defer { NotificationCenter.default.removeObserver(keyObserver) }
-        var movedFocus: Timer?
+        var dismissMenu: Timer?
         let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
                                                               object: nil, queue: nil) { note in
             MainActor.assumeIsolated {
-                guard movedFocus == nil, let menu = note.object as? NSMenu else { return }
-                let transfer = Timer(timeInterval: 0, repeats: false) { _ in
-                    MainActor.assumeIsolated {
-                        transferStarted = true
-                        otherWindow.makeKeyAndOrderFront(nil)
-                        menu.cancelTrackingWithoutAnimation()
-                    }
+                guard !transferStarted, let menu = note.object as? NSMenu else { return }
+                // AppKit may finish tracking before a timer's first turn. Request
+                // the real focus change while the menu is known to be open.
+                transferStarted = true
+                otherWindow.makeKeyAndOrderFront(nil)
+                tookFocus = tookFocus || otherWindow.isKeyWindow
+                let dismiss = Timer(timeInterval: 0, repeats: false) { _ in
+                    MainActor.assumeIsolated { menu.cancelTrackingWithoutAnimation() }
                 }
-                movedFocus = transfer
-                RunLoop.main.add(transfer, forMode: .eventTracking)
+                dismissMenu = dismiss
+                RunLoop.main.add(dismiss, forMode: .eventTracking)
             }
         }
-        defer { movedFocus?.invalidate(); NotificationCenter.default.removeObserver(observer) }
+        defer { dismissMenu?.invalidate(); NotificationCenter.default.removeObserver(observer) }
         panel.systemProvidesMenuShortcut = false
         let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
@@ -2240,7 +2241,8 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertNotNil(model.keyboard.selection)
         panel.sendEvent(event)
         wait { tookFocus && !model.keyboard.active }
-        XCTAssertTrue(transferStarted && tookFocus, "The requested transfer must make the other window key")
+        XCTAssertTrue(transferStarted, "The shortcut must open a native tracking menu")
+        XCTAssertTrue(tookFocus, "The requested transfer must make the other window key")
         XCTAssertFalse(model.keyboard.active)
         XCTAssertNil(model.keyboard.selection)
 
@@ -2798,13 +2800,17 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         workspace.docks[2].model.dockName = " study "
         for id in ids { workspace.remove(id) }
         first.removeObject(forKey: "dockName")
+        let second = try XCTUnwrap(UserDefaults(suiteName: workspace.prefix + ids[1]))
+        second.removeObject(forKey: "edge")
         let relaunched = DockWorkspace(defaults: store, testing: true)
         relaunched.restore()
         XCTAssertEqual(relaunched.removedDocks.map(\.name), ["Untitled Dock", "Study", "study"])
-        XCTAssertEqual(relaunched.removedDocks.map(relaunched.restoreLabel), ["Untitled Dock", "Study (Floating, #2)", "study (Floating, #3)"])
+        XCTAssertEqual(relaunched.removedDocks.map(relaunched.restoreLabel), ["Untitled Dock", "Study (Bottom, #2)", "study (Floating, #3)"])
         relaunched.restoreRemovedDock(ids[0])
         XCTAssertEqual(relaunched.docks.first?.model.toolkit.note, "Handwritten plan")
         XCTAssertEqual(relaunched.docks.first?.model.toolkit.edge, "Floating")
+        relaunched.restoreRemovedDock(ids[1])
+        XCTAssertEqual(relaunched.docks.last?.model.toolkit.edge, "Bottom")
     }
 
     func testDockWorkspaceLifecycle() throws {
