@@ -417,12 +417,20 @@ extension Binding: IntegrationsAnyBinding {
         let widget = AIUsageWidget(.cursor)
         var requests = 0
         widget.makeTransport = { ({ _ in requests += 1; return (Data(#"{"data":[]}"#.utf8), 200) }, {}) }
-        widget.timer?.fire(); try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertNil(widget.timer)
         XCTAssertEqual(requests, 0)
         widget.autoRefresh = true
-        widget.timer?.fire()
+        let timer = try XCTUnwrap(widget.timer)
+        XCTAssertEqual(timer.timeInterval, 3600)
+        XCTAssertGreaterThan(timer.tolerance, 0)
+        widget.autoRefresh = true
+        XCTAssertIdentical(widget.timer, timer)
+        timer.fire()
         let refreshed = await IntegrationsUI.settle { requests == 1 && !widget.busy }
         XCTAssertTrue(refreshed)
+        widget.autoRefresh = false
+        XCTAssertFalse(timer.isValid)
+        XCTAssertNil(widget.timer)
     }
 
     func testUsageViewStatesAndActions() throws {

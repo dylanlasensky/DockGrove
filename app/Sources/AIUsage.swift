@@ -169,7 +169,13 @@ enum UsageKeychain {
     @Published var snapshot: AIUsageSnapshot?
     @Published var busy = false
     @Published var status = ""
-    @Published var autoRefresh = false
+    @Published var autoRefresh = false {
+        didSet {
+            guard autoRefresh != oldValue else { return }
+            timer?.invalidate()
+            timer = autoRefresh ? .widgetRefresh(every: 3600) { [weak self] in self?.refresh() } : nil
+        }
+    }
     private var generation = 0
     private var started = false
     /// Whether `start()` may read a saved key. Off in test hosts, so rendering never reads the real Keychain.
@@ -187,7 +193,6 @@ enum UsageKeychain {
     }
     init(_ provider: AIProvider) {
         self.provider = provider
-        timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in Task { @MainActor in if self?.autoRefresh == true { self?.refresh() } } }
     }
     deinit { timer?.invalidate() }
     func connect(_ raw: String) {

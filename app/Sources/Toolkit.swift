@@ -7,6 +7,16 @@ import Combine
 import EventKit
 import IOKit.ps
 
+extension Timer {
+    @MainActor static func widgetRefresh(every interval: TimeInterval, perform: @escaping @MainActor () -> Void) -> Timer {
+        let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
+            MainActor.assumeIsolated { perform() }
+        }
+        timer.tolerance = interval * 0.1
+        return timer
+    }
+}
+
 /// A bookmark follows Finder moves. The file number distinguishes an original from a
 /// different document that later takes the same name.
 struct ShelfFileReference: Codable, Equatable, Sendable, Transferable {
@@ -369,6 +379,7 @@ struct DockProfile: Codable, Identifiable {
         if maintenanceDue {
             sampleSystemIfNeeded()
             pet.tick()
+            utilities.updateWater()
         }
         if capturesClipboard && canAccess(.clipboard) && pasteboard.changeCount != pasteboardChange {
             pasteboardChange = pasteboard.changeCount

@@ -135,7 +135,6 @@ struct FolderContents: Sendable {
     var setLoginItem: (Bool) throws -> Void = LoginService.set
     var loginStatus: () -> SMAppService.Status = LoginService.status
     var chime: () -> Void = Utilities.playChime
-    private(set) var timer: Timer?
     var nextDrink = Date().addingTimeInterval(3600)
     private var waterDay = ""
     init(store: UserDefaults) {
@@ -148,14 +147,15 @@ struct FolderContents: Sendable {
         waterDay = store.string(forKey: "waterDay") ?? ""
         water = store.integer(forKey: "waterCount")
         refreshDay()
-        timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in Task { @MainActor in
-            guard let self else { return }; self.refreshDay()
-            if self.waterReminder && Date() >= self.nextDrink {
-                self.waterDue = true; self.nextDrink = Date().addingTimeInterval(3600); self.chime()
-            }
-        } }
     }
-    deinit { timer?.invalidate(); folderLoad?.task.cancel() }
+    deinit { folderLoad?.task.cancel() }
+    func updateWater(now: Date = Date()) {
+        refreshDay(now: now)
+        guard waterReminder && now >= nextDrink else { return }
+        waterDue = true
+        nextDrink = now.addingTimeInterval(3600)
+        chime()
+    }
     private static func read<T: Decodable>(_ t: T.Type, _ store: UserDefaults, _ key: String) -> T? { store.data(forKey: key).flatMap { try? JSONDecoder().decode(t, from: $0) } }
     private func save<T: Encodable>(_ value: T, _ key: String) { if let data = try? JSONEncoder().encode(value) { store.set(data, forKey: key) } }
     func refreshDay(now: Date = Date()) {
