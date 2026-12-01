@@ -27,7 +27,7 @@ final class IntegrationsUntitledReminder: EKReminder {
 
 /// Event and reminder access backed by unsaved fixture objects; no real store is read or written.
 final class IntegrationsEventAccess: EventStoreAccess {
-    let store = EKEventStore()
+    lazy var store = EKEventStore()
     var allowEvents: Result<Bool, Error> = .success(true)
     var allowReminders: Result<Bool, Error> = .success(true)
     var delay: UInt64 = 0
@@ -87,6 +87,48 @@ final class IntegrationsEventAccess: EventStoreAccess {
         return (widget, access, { opened })
     }
 
+    func testCalendarAndRemindersUseOneSystemStoreAcrossDocks() {
+        let first = IntegrationsUI.defaults(self), second = IntegrationsUI.defaults(self)
+        let calendar = CalendarWidget(store: first)
+        let google = CalendarWidget(store: second, google: true)
+        let reminders = Utilities(store: second)
+        XCTAssertIdentical(calendar.access, google.access)
+        XCTAssertIdentical(calendar.access, reminders.reminderStore)
+        XCTAssertFalse(calendar.connected)
+        XCTAssertFalse(google.connected)
+
+        let fake = IntegrationsEventAccess()
+        let injected = CalendarWidget(store: first, access: fake)
+        reminders.reminderStore = fake
+        XCTAssertIdentical(injected.access, fake)
+        XCTAssertIdentical(reminders.reminderStore, fake)
+        XCTAssertFalse(calendar.access === fake)
+    }
+
+    func testCalendarChangeRefreshesOnlyConnectedWidgetsUsingThatProvider() {
+        let (calendar, shared, _) = widget()
+        let google = CalendarWidget(store: IntegrationsUI.defaults(self), google: true, access: shared)
+        let (other, separate, _) = widget()
+        shared.calendars = [shared.calendar("Shared")]
+        separate.calendars = [separate.calendar("Separate")]
+        calendar.connected = true
+        google.connected = true
+        other.connected = true
+        defer { calendar.disconnect(); google.disconnect(); other.disconnect() }
+
+        NotificationCenter.default.post(name: .EKEventStoreChanged, object: shared)
+        XCTAssertTrue(IntegrationsUI.wait { calendar.calendars.count == 1 && google.calendars.count == 1 })
+        XCTAssertTrue(other.calendars.isEmpty)
+        calendar.disconnect()
+        google.calendars = []
+        NotificationCenter.default.post(name: .EKEventStoreChanged, object: shared)
+        XCTAssertTrue(IntegrationsUI.wait { google.calendars.count == 1 })
+        XCTAssertTrue(calendar.calendars.isEmpty)
+        XCTAssertTrue(other.calendars.isEmpty)
+        NotificationCenter.default.post(name: .EKEventStoreChanged, object: separate)
+        XCTAssertTrue(IntegrationsUI.wait { other.calendars.count == 1 })
+    }
+
     func testConnectOutcomes() {
         let (widget, access, _) = widget()
         access.allowEvents = .success(false)
@@ -140,6 +182,15 @@ final class IntegrationsEventAccess: EventStoreAccess {
         google.connected = true
         google.refreshIfAuthorized()
         XCTAssertTrue(google.status.hasPrefix("Select the calendars from your Google account"))
+        for (model, provider) in [(widget, access), (google, googleAccess)] {
+            let queries = provider.queriedCalendars.count
+            provider.calendars = []
+            model.selected = ["removed-account"]
+            XCTAssertEqual(model.agendaStatus, .noAccounts)
+            XCTAssertEqual(model.agendaStatus.copy.card, "Add a calendar account")
+            XCTAssertTrue(model.events.isEmpty)
+            XCTAssertEqual(provider.queriedCalendars.count, queries)
+        }
     }
 
     func testStoreChangesAndTimerRefreshOnlyWhileConnected() {
@@ -148,7 +199,7 @@ final class IntegrationsEventAccess: EventStoreAccess {
             let home = access.calendar("Home")
             access.calendars = [home]
             XCTAssertNil(widget.timer)
-            NotificationCenter.default.post(name: .EKEventStoreChanged, object: widget.eventStore)
+            NotificationCenter.default.post(name: .EKEventStoreChanged, object: access)
             widget.connect()
             XCTAssertTrue(IntegrationsUI.wait { widget.connected && !widget.loading })
             let timer = widget.timer
@@ -159,7 +210,7 @@ final class IntegrationsEventAccess: EventStoreAccess {
             XCTAssertIdentical(widget.timer, timer, "Refresh reuses the existing schedule")
 
             widget.calendars = []
-            NotificationCenter.default.post(name: .EKEventStoreChanged, object: widget.eventStore)
+            NotificationCenter.default.post(name: .EKEventStoreChanged, object: access)
             XCTAssertTrue(IntegrationsUI.wait { widget.calendars.count == 1 })
             widget.calendars = []
             timer?.fire()
@@ -168,7 +219,7 @@ final class IntegrationsEventAccess: EventStoreAccess {
             widget.disconnect()
             XCTAssertNil(widget.timer)
             XCTAssertFalse(timer?.isValid ?? true)
-            NotificationCenter.default.post(name: .EKEventStoreChanged, object: widget.eventStore)
+            NotificationCenter.default.post(name: .EKEventStoreChanged, object: access)
             IntegrationsUI.spin(0.05)
             XCTAssertTrue(widget.calendars.isEmpty)
             widget.connect()

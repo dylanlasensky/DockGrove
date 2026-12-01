@@ -128,7 +128,7 @@ struct FolderContents: Sendable {
     @Published var loginEnabled = LoginService.status() == .enabled
     @Published var busy = false
     /// System services. Tests replace these with fakes; the defaults are the real macOS services.
-    var reminderStore: EventStoreAccess = EKEventStore()
+    lazy var reminderStore: EventStoreAccess = EKEventStore.dockGroveStore
     var chooseDirectory: () -> URL? = SystemPicker.chooseFolder
     var sampleColor: (@escaping (NSColor?) -> Void) -> Void = SystemPicker.sampleColor
     var capture: @Sendable () -> Int32? = Utilities.interactiveCapture

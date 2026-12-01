@@ -473,6 +473,71 @@ struct WidgetsContentsHost: View {
         event.title = title; event.startDate = Date().addingTimeInterval(3600); event.endDate = Date().addingTimeInterval(7200); event.isAllDay = allDay
         return event
     }
+    func testCalendarCardDatesFutureAndOngoingEvents() throws {
+        func spokenButton(in host: WidgetHost, containing title: String) throws -> String {
+            let buttons = host.elements().filter { WidgetHost.role($0) == "AXButton" }
+            let names = buttons.flatMap { button in
+                [WidgetHost.ax(button, "accessibilityLabel") as String?,
+                 WidgetHost.ax(button, "accessibilityTitle") as String?].compactMap { $0 }
+            }
+            return try XCTUnwrap(names.first { $0.contains(title) }, "Calendar buttons: \(host.labels())")
+        }
+        let access = IntegrationsEventAccess()
+        let fixture = access.calendar("Test calendar")
+        let today = Date()
+        let later = Calendar.current.date(byAdding: .day, value: 4, to: today)!
+        let timed = access.event("Design review", start: later, calendar: fixture)
+        kit.calendar.events = [timed]
+        let panel = card(.calendar)
+        let spokenDate = Date.FormatStyle().weekday(.wide).month(.wide).day()
+        let upcoming = try spokenButton(in: panel, containing: "Design review")
+        XCTAssertTrue(upcoming.contains(later.formatted(spokenDate)), upcoming)
+        XCTAssertTrue(upcoming.contains(later.formatted(date: .omitted, time: .shortened)), upcoming)
+        XCTAssertFalse(upcoming.contains(today.formatted(spokenDate)), upcoming)
+
+        let ongoing = access.event(nil, start: today.addingTimeInterval(-1800), calendar: fixture)
+        kit.calendar.events = [ongoing]
+        panel.pump()
+        let current = try spokenButton(in: panel, containing: "Untitled event")
+        XCTAssertTrue(current.contains("In progress"), current)
+        XCTAssertTrue(current.contains(today.formatted(spokenDate)), current)
+        XCTAssertFalse(current.contains(later.formatted(spokenDate)), current)
+        XCTAssertFalse(panel.contains("Design review"))
+        let holiday = access.event("Holiday", start: later, allDay: true, calendar: fixture)
+        kit.googleCalendar.events = [holiday]
+        let google = card(.googleCalendar)
+        let allDay = try spokenButton(in: google, containing: "Holiday")
+        XCTAssertTrue(allDay.contains("All day"), allDay)
+        XCTAssertTrue(allDay.contains(holiday.startDate.formatted(spokenDate)), allDay)
+    }
+
+    func testCalendarCardDistinguishesAnEmptyWeekFromSetupAndRevokedAccess() {
+        let access = IntegrationsEventAccess()
+        let widget = CalendarWidget(store: defaults, access: access)
+        let panel = WidgetHost(CalendarDockFace(calendar: widget, title: "Calendar", color: .blue))
+        XCTAssertTrue(panel.has("Connect your calendars"))
+        widget.connect()
+        XCTAssertTrue(IntegrationsUI.wait { !widget.loading })
+        panel.pump()
+        XCTAssertTrue(panel.has("Add a calendar account"))
+        XCTAssertFalse(panel.has("Nothing upcoming"))
+
+        access.calendars = [access.calendar("Work")]
+        widget.refreshIfAuthorized()
+        panel.pump()
+        XCTAssertTrue(panel.has("Nothing upcoming"))
+        XCTAssertTrue(panel.has("Next seven days"))
+        widget.selected = ["calendar-no-longer-available"]
+        panel.pump()
+        XCTAssertTrue(panel.has("Choose another calendar"))
+        XCTAssertFalse(panel.has("Nothing upcoming"))
+
+        access.authorized = false
+        widget.refreshIfAuthorized()
+        panel.pump()
+        XCTAssertTrue(panel.has("Reconnect your calendar"))
+        XCTAssertFalse(panel.has("Nothing upcoming"))
+    }
     func testClaudeCardsShowEveryLimitWindow() {
         let soon = Date().addingTimeInterval(600)
         XCTAssertEqual(["5-hour window", "Weekly · all models", "Weekly · Fable", "Other"].map { LocalAIWindow(name: $0, used: 1, resets: nil).shortName }, ["5h", "Week", "Fable", "Other"])

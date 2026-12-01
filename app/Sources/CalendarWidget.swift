@@ -14,6 +14,7 @@ protocol EventStoreAccess: AnyObject {
     func saveReminder(_ reminder: EKReminder) throws
 }
 extension EKEventStore: EventStoreAccess {
+    @MainActor static let dockGroveStore = EKEventStore()
     func requestEventAccess() async throws -> Bool { try await requestFullAccessToEvents() }
     func requestReminderAccess() async throws -> Bool { try await requestFullAccessToReminders() }
     func eventsAuthorized() -> Bool { EKEventStore.authorizationStatus(for: .event) == .fullAccess }
@@ -22,16 +23,36 @@ extension EKEventStore: EventStoreAccess {
     func incompleteReminders(_ completion: @escaping ([EKReminder]?) -> Void) { _ = fetchReminders(matching: predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: nil), completion: completion) }
     func saveReminder(_ reminder: EKReminder) throws { try save(reminder, commit: true) }
 }
+enum CalendarAgendaStatus {
+    case initial, disconnected, denied, failed, revoked, noAccounts, chooseGoogle, unavailableSelection, emptyWeek, loaded
+
+    var copy: (detail: String, card: String) {
+        switch self {
+        case .initial: return ("Connect to read calendars configured on this Mac.", "Connect your calendars")
+        case .disconnected: return ("Disconnected.", "Connect your calendars")
+        case .denied: return ("Calendar access was denied. Enable it in Privacy & Security > Calendars.", "Calendar access denied")
+        case .failed: return ("Calendar access failed. Check macOS permissions and retry.", "Check calendar access")
+        case .revoked: return ("Calendar permission was removed. Connect again when ready.", "Reconnect your calendar")
+        case .noAccounts: return ("No calendars configured. Add an account in macOS Internet Accounts.", "Add a calendar account")
+        case .chooseGoogle: return ("Select the calendars from your Google account below. Add the account in Internet Accounts if it is missing.", "Choose Google calendars")
+        case .unavailableSelection: return ("Selected calendars are unavailable. Select another calendar.", "Choose another calendar")
+        case .emptyWeek: return ("No events in the next seven days.", "Next seven days")
+        case .loaded: return ("Next seven days · Syncs through macOS Calendar", "Next seven days")
+        }
+    }
+}
+
 @MainActor final class CalendarWidget: ObservableObject {
-    let eventStore = EKEventStore()
-    let access: EventStoreAccess
+    private let suppliedAccess: EventStoreAccess?
+    var access: EventStoreAccess { suppliedAccess ?? EKEventStore.dockGroveStore }
     /// Opens system URLs and apps. Tests record the requested URL instead.
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     private let store: UserDefaults
     @Published var calendars: [EKCalendar] = []
     @Published var events: [EKEvent] = []
     @Published var selected: Set<String> { didSet { store.set(Array(selected), forKey: key); refreshIfAuthorized() } }
-    @Published var status = "Connect to read calendars configured on this Mac."
+    @Published private(set) var agendaStatus: CalendarAgendaStatus = .initial
+    var status: String { agendaStatus.copy.detail }
     @Published var connected = false {
         didSet {
             if connected != oldValue { updateMonitoring() }
@@ -45,7 +66,7 @@ extension EKEventStore: EventStoreAccess {
     private var generation = 0
     init(store: UserDefaults, google: Bool = false, access: EventStoreAccess? = nil) {
         self.store = store; self.google = google
-        self.access = access ?? eventStore
+        suppliedAccess = access
         key = google ? "googleCalendarSelection" : "calendarSelection"
         selected = Set(store.stringArray(forKey: key) ?? [])
     }
@@ -62,7 +83,7 @@ extension EKEventStore: EventStoreAccess {
             observer = nil
             return
         }
-        observer = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: eventStore, queue: .main) { [weak self] _ in
+        observer = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: access, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.refreshIfAuthorized() }
         }
         // The seven-day agenda also changes as time passes without an EventKit notification.
@@ -81,30 +102,34 @@ extension EKEventStore: EventStoreAccess {
             do {
                 let allowed = try await access.requestEventAccess()
                 guard requestID == generation else { return }
-                guard allowed else { disconnect(); status = "Calendar access was denied. Enable it in Privacy & Security > Calendars."; return }
+                guard allowed else { disconnect(); agendaStatus = .denied; return }
                 connected = true; refreshIfAuthorized(justAuthorized: true)
-            } catch { guard requestID == generation else { return }; disconnect(); status = "Calendar access failed. Check macOS permissions and retry." }
+            } catch { guard requestID == generation else { return }; disconnect(); agendaStatus = .failed }
         }
     }
-    func disconnect() { generation += 1; loading = false; connected = false; events = []; calendars = []; status = "Disconnected." }
+    func disconnect() { generation += 1; loading = false; connected = false; events = []; calendars = []; agendaStatus = .disconnected }
     func refreshIfAuthorized(justAuthorized: Bool = false) {
         guard connected else { return }
-        guard justAuthorized || access.eventsAuthorized() else { disconnect(); status = "Calendar permission was removed. Connect again when ready."; return }
+        guard justAuthorized || access.eventsAuthorized() else { disconnect(); agendaStatus = .revoked; return }
         calendars = access.eventCalendars().sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        guard !calendars.isEmpty else {
+            events = []
+            agendaStatus = .noAccounts
+            return
+        }
         let chosen = calendars.filter { selected.contains($0.calendarIdentifier) }
         if selected.isEmpty && !google {
             // Empty selection means all calendars only for the general Calendar widget.
             load(calendars)
         } else if chosen.isEmpty {
-            events = []; status = google ? "Select the calendars from your Google account below. Add the account in Internet Accounts if it is missing." : "Selected calendars are unavailable. Select another calendar."
+            events = []; agendaStatus = google ? .chooseGoogle : .unavailableSelection
         } else { load(chosen) }
     }
     private func load(_ calendars: [EKCalendar]) {
-        guard !calendars.isEmpty else { events = []; status = "No calendars configured. Add an account in macOS Internet Accounts."; return }
         let now = Date()
         let end = Calendar.current.date(byAdding: .day, value: 7, to: now)!
         events = access.events(from: now, to: end, in: calendars).sorted { $0.startDate < $1.startDate }
-        status = events.isEmpty ? "No events in the next seven days." : "Next seven days · Syncs through macOS Calendar"
+        agendaStatus = events.isEmpty ? .emptyWeek : .loaded
     }
     func select(_ calendar: EKCalendar, enabled: Bool) { if enabled { selected.insert(calendar.calendarIdentifier) } else { selected.remove(calendar.calendarIdentifier) } }
 }
