@@ -41,7 +41,7 @@ jobs:
       - name: Require 100% coverage outside the reviewed allowlist
         run: swift app/Scripts/CheckCoverage.swift "app/.build/DockGrove-Tests-${{ matrix.validation-pass }}.xcresult"
       - name: Build universal app
-        run: xcodebuild build -project "$PROJECT" -scheme DockGrove -configuration Development -derivedDataPath app/.build/xcode
+        run: bash .github/scripts/build-development.sh
       - name: Verify bundle
         run: |
           codesign --verify --strict "$PRODUCTS/DockGrove.app"
@@ -86,9 +86,8 @@ jobs:
           xcodebuild -version
       - name: Build Development and CommercialQA
         run: |
-          for config in Development CommercialQA; do
-            xcodebuild build -project "$PROJECT" -scheme DockGrove -configuration "$config" -derivedDataPath app/.build/xcode
-          done
+          bash .github/scripts/build-development.sh
+          xcodebuild build -project "$PROJECT" -scheme DockGrove -configuration CommercialQA -derivedDataPath app/.build/xcode
       - name: Validate commercial license configuration
         id: commercial
         run: |
@@ -112,7 +111,8 @@ jobs:
             products="app/.build/xcode/Build/Products/$config"
             [ -d "$products/DockGrove.app" ] || continue
             codesign --verify --strict "$products/DockGrove.app"
-            lipo "$products/DockGrove.app/Contents/MacOS/DockGrove" -verify_arch arm64 x86_64
+            lipo "$products/DockGrove.app/Contents/MacOS/DockGrove" -verify_arch arm64
+            lipo "$products/DockGrove.app/Contents/MacOS/DockGrove" -verify_arch x86_64
             ditto -c -k --sequesterRsrc --keepParent "$products/DockGrove.app" "$OUT/DockGrove-$config-$version.zip"
             ditto -c -k --sequesterRsrc --keepParent "$products/DockGrove.app.dSYM" "$OUT/DockGrove-$config-$version.dSYM.zip"
           done

@@ -683,6 +683,16 @@ private final class CoreLayoutScreen: NSScreen {
         XCTAssertFalse(delegate.model.defaults.bool(forKey: "hasLaunched02"), "native tests don't record first launch")
     }
 
+    func testAboutOnlyIdentifiesFullReviewRevisions() {
+        let first = "59fe65f335627358e2a592f66f53d3d2b15d4300"
+        let second = "e452fa625ee5c81cf02cabbbada42cba1a2a63d1"
+        XCTAssertEqual(AppDelegate.reviewCredit(for: first)?.string, "Review revision 59fe65f33562")
+        XCTAssertEqual(AppDelegate.reviewCredit(for: second)?.string, "Review revision e452fa625ee5")
+        let invalid: [Any?] = [nil, 11, "", UUID().uuidString, String(first.prefix(12)), first + "\n",
+                               String(first.dropLast()) + "g", first + "0", "$(DOCKGROVE_REVIEW_REVISION)"]
+        for value in invalid { XCTAssertNil(AppDelegate.reviewCredit(for: value)) }
+    }
+
     func testHelpMenuFindsTheRunningCopyAndShowsNativeAbout() async throws {
         let app = delegate()
         launch(app)
@@ -727,6 +737,11 @@ private final class CoreLayoutScreen: NSScreen {
         for key in ["CFBundleDisplayName", "CFBundleShortVersionString", "CFBundleVersion"] {
             let value = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: key) as? String)
             XCTAssertTrue(content.contains(value), "About should show \(key) from this copy. Saw \(content)")
+        }
+        if let review = AppDelegate.reviewCredit(for: Bundle.main.object(forInfoDictionaryKey: "DockGroveReviewRevision")) {
+            XCTAssertTrue(content.contains(review.string), "About should show the running review build")
+        } else {
+            XCTAssertFalse(content.contains("Review revision"))
         }
         try choose("About DockGrove")
         XCTAssertTrue(newlyOpened() === panel, "About reuses the same window")

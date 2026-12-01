@@ -191,6 +191,7 @@ test('the release guide takes keyboard visitors from availability to first setup
       assert.equal(await alertNote.getByRole('link', {name: 'About Mac app security alerts'}).getAttribute('href'), 'https://support.apple.com/en-us/102445');
       const runningCopy = page.getByText('To check which copy opened', {exact: false});
       assert.match(await runningCopy.innerText(), /menu bar icon and open Help\. Choose About DockGrove to see its version or Show Running Copy in Finder to locate the app you opened\./);
+      assert.match(await runningCopy.innerText(), /If About shows a Review revision, include it when reporting a problem\./);
       const access = page.getByText('The Development review build opens', {exact: false});
       assert.match(await access.innerText(), /needs no license key/);
       assert.match(await access.innerText(), /Activate DockGrove.*In Access, paste the key into License key and choose Activate\./s);

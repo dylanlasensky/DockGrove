@@ -519,8 +519,14 @@ class DockPanel: NSPanel {
     @objc func showAbout() {
         var options: [NSApplication.AboutPanelOptionKey: Any] = [:]
         options[.applicationName] = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName")
+        options[.credits] = Self.reviewCredit(for: Bundle.main.object(forInfoDictionaryKey: "DockGroveReviewRevision"))
         NSApp.activate()
         NSApp.orderFrontStandardAboutPanel(options: options)
+    }
+    static func reviewCredit(for value: Any?) -> NSAttributedString? {
+        guard let revision = value as? String,
+              revision.range(of: #"\A[0-9a-f]{40}\z"#, options: .regularExpression) != nil else { return nil }
+        return NSAttributedString(string: "Review revision \(revision.prefix(12))")
     }
     @objc func quit() { terminate(nil) }
     func setReplacement(_ enabled: Bool) {
