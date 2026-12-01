@@ -3,6 +3,7 @@ import SwiftUI
 import AppKit
 import EventKit
 import CoreLocation
+import WeatherKit
 import MapKit
 import Contacts
 import ServiceManagement
@@ -1170,24 +1171,64 @@ final class IntegrationsCodexUsageTests: XCTestCase {
 
     func testFetchNamesPlacesAndRejectsMissingCities() async throws {
         let reading = reading
-        let snapshot = try await AppleWeatherClient.fetch(city: "cupertino", geocode: { _ in [self.place(["city": "Cupertino", "state": "CA", "country": "United States"])] }, current: { _ in reading })
+        let snapshot = try await AppleWeatherClient.fetch(city: "cupertino", enabled: true, geocode: { _ in [self.place(["city": "Cupertino", "state": "CA", "country": "United States"])] }, current: { _ in reading })
         XCTAssertEqual(snapshot.city, "Cupertino, CA, United States")
         XCTAssertEqual(snapshot.condition, "Clear"); XCTAssertEqual(snapshot.darkMarkURL.lastPathComponent, "dark.png")
-        let deduplicated = try await AppleWeatherClient.fetch(city: "x", geocode: { _ in [self.place(["city": "Singapore", "state": "Singapore", "country": "Singapore"])] }, current: { _ in reading })
+        let deduplicated = try await AppleWeatherClient.fetch(city: "x", enabled: true, geocode: { _ in [self.place(["city": "Singapore", "state": "Singapore", "country": "Singapore"])] }, current: { _ in reading })
         XCTAssertEqual(deduplicated.city, "Singapore")
-        let unnamed = try await AppleWeatherClient.fetch(city: "typed city", geocode: { _ in [self.place([:])] }, current: { _ in reading })
+        let unnamed = try await AppleWeatherClient.fetch(city: "typed city", enabled: true, geocode: { _ in [self.place([:])] }, current: { _ in reading })
         XCTAssertFalse(unnamed.city.isEmpty)
-        do { _ = try await AppleWeatherClient.fetch(city: "nowhere", geocode: { _ in [] }, current: { _ in reading }); XCTFail("Missing city accepted") }
+        do { _ = try await AppleWeatherClient.fetch(city: "nowhere", enabled: true, geocode: { _ in [] }, current: { _ in reading }); XCTFail("Missing city accepted") }
         catch { XCTAssertTrue(error is WeatherLookupError) }
 
-        do { _ = try await AppleWeatherClient.fetch(city: "nowhere", geocode: { _ in throw CLError(.geocodeFoundNoResult) }, current: { _ in reading }); XCTFail("Geocoder missing city accepted") }
+        do { _ = try await AppleWeatherClient.fetch(city: "nowhere", enabled: true, geocode: { _ in throw CLError(.geocodeFoundNoResult) }, current: { _ in reading }); XCTFail("Geocoder missing city accepted") }
         catch { XCTAssertTrue(error is WeatherLookupError) }
+    }
+
+    func testAppleWeatherChecksTheSignedCapabilityBeforeSharingTheCity() async throws {
+        let reading = reading
         let geocode = AppleWeatherClient.geocode, current = AppleWeatherClient.current
         defer { AppleWeatherClient.geocode = geocode; AppleWeatherClient.current = current }
-        AppleWeatherClient.geocode = { city in XCTAssertEqual(city, "Paris"); return [self.place(["city": "Paris", "country": "France"])] }
-        AppleWeatherClient.current = { _ in reading }
-        let paris = try await AppleWeatherClient.fetch(city: "Paris")
-        XCTAssertEqual(paris.city, "Paris, France")
+        var cities: [String] = [], forecasts = 0
+        AppleWeatherClient.geocode = { city in
+            cities.append(city)
+            return [self.place(["city": "Cupertino", "state": "CA"])]
+        }
+        AppleWeatherClient.current = { _ in forecasts += 1; return reading }
+        let suite = "WeatherCapabilityTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let kit = Toolkit(store: defaults)
+        kit.weatherCity = "  Cupertino  "
+        XCTAssertEqual(kit.canRefreshWeather, AppleWeatherClient.hasEntitlement)
+        await kit.loadWeather()
+        if AppleWeatherClient.hasEntitlement {
+            XCTAssertEqual(cities, ["Cupertino"])
+            XCTAssertEqual(forecasts, 1)
+            XCTAssertEqual(kit.weatherSnapshot?.city, "Cupertino, CA")
+        } else {
+            XCTAssertEqual(cities, [])
+            XCTAssertEqual(forecasts, 0)
+            XCTAssertEqual(kit.weatherText, "Unavailable")
+            XCTAssertEqual(kit.weatherDetail, AppleWeatherClient.unavailableMessage)
+        }
+        XCTAssertFalse(kit.weatherLoading)
+
+        cities = []; forecasts = 0
+        do {
+            _ = try await AppleWeatherClient.fetch(city: "Cupertino", enabled: false)
+            XCTFail("An unavailable Apple Weather build must stop before geocoding")
+        } catch WeatherError.permissionDenied {}
+        XCTAssertTrue(cities.isEmpty)
+        XCTAssertEqual(forecasts, 0)
+
+        // A configured provider can still return data with no Apple Weather entitlement.
+        kit.weatherFetch = { try await AppleWeatherClient.fetch(city: $0, enabled: true) }
+        XCTAssertTrue(kit.canRefreshWeather)
+        await kit.loadWeather()
+        XCTAssertEqual(cities, ["Cupertino"])
+        XCTAssertEqual(forecasts, 1)
+        XCTAssertEqual(kit.weatherSnapshot?.city, "Cupertino, CA")
     }
 }
 

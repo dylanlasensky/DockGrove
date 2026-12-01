@@ -678,7 +678,8 @@
 }
 .noResults {
   overflow-wrap: anywhere;
-  grid-column: 1 / -1;
+  min-height: 206px;
+  margin: 0;
   text-align: center;
   font-size: 0.8125rem;
   color: #9aa6b8;
@@ -2040,3 +2041,8 @@
   padding: 4px 0;
 }
 .appGrid li > button:hover { background: #ffffff12; }
+.appGrid[hidden] { display: none; }
+.launcher:has(.search input:focus) .appGrid [aria-selected="true"] {
+  outline: 2px solid #89baff;
+  outline-offset: -2px;
+}

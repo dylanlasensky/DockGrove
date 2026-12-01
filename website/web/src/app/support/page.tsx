@@ -43,6 +43,9 @@ export default function SupportPage() {
             <a href="#contact">Contact support</a>
           </li>
           <li>
+            <a href="#release-and-setup">Availability and review setup</a>
+          </li>
+          <li>
             <a href="#getting-started">Getting started</a>
           </li>
           <li>
@@ -80,7 +83,30 @@ export default function SupportPage() {
           attach them.
         </p>
 
-        <h2 id="getting-started">Getting started</h2>
+        <h2 id="release-and-setup" tabIndex={-1}>Availability and review setup</h2>
+        <p>
+          DockGrove 1.0 is in development. Public downloads and purchases haven’t opened yet.
+          You can <Link href="/#launcher">try the interactive Dock preview</Link> in your browser.
+        </p>
+        <h3 className={subheading}>If you received a review ZIP</h3>
+        <ol className={steps}>
+          <li>If DockGrove is running, click its menu bar icon and choose <strong>Quit DockGrove</strong>.</li>
+          <li>In Finder, double-click the ZIP to expand it. If you already have a copy in <strong>Applications</strong>, create a folder there for the review copy.</li>
+          <li>Move <strong>DockGrove.app</strong> into Applications or that folder, then open it from its new location.</li>
+        </ol>
+        <p>
+          Development review builds are unnotarized. If macOS says it cannot verify DockGrove,
+          close the alert and ask the person who sent the ZIP for a notarized copy.{" "}
+          <a href="https://support.apple.com/en-us/102445">About Mac app security alerts</a>.
+        </p>
+        <p>
+          The <strong>Development</strong> review build opens with full access and needs no license key.
+          If you received a <strong>commercial test build</strong> and a private test key, choose <strong>Activate DockGrove</strong> on the locked Dock.
+          In <strong>Access</strong>, paste the key into <strong>License key</strong> and choose <strong>Activate</strong>.
+        </p>
+        <p><a href="#getting-started">Set up your Dock</a></p>
+
+        <h2 id="getting-started" tabIndex={-1}>Getting started</h2>
         <h3 className={subheading}>System requirements</h3>
         <ul className={list}>
           <li>macOS 14 Sonoma or newer.</li>
@@ -90,10 +116,6 @@ export default function SupportPage() {
             other widgets work without them.
           </li>
         </ul>
-        <p>
-          DockGrove 1.0 is in development. See <Link href="/#download">release details</Link> for
-          public availability.
-        </p>
         <h3 className={subheading}>First setup</h3>
         <ol className={steps}>
           <li>
@@ -113,7 +135,7 @@ export default function SupportPage() {
             Search for something you want to do, like “set a timer” or “check memory.” Read the
             widget description and select <strong>Add to Dock</strong>. Turn on{" "}
             <strong>In my Dock</strong> to see what you’ve already added.
-            A pinned widget that uses an account or Mac permission has a <strong>Set up…</strong> link.
+            Pinned cards such as Calendar offer <strong>Set up…</strong> for connections, and Voice memo asks for microphone access the first time you choose <strong>Record new memo</strong>.
             On the Music card, select <strong>Spotify</strong> or <strong>Apple Music</strong>.
           </li>
           <li>
@@ -361,7 +383,8 @@ export default function SupportPage() {
           <li>
             <strong>Weather:</strong> updates only when you refresh it. It uses the first city that
             matches your search and displays temperatures in your Mac’s preferred units. Add a state
-            or country if several places share the same name.
+            or country if several places share the same name. If the widget says Apple Weather
+            is unavailable in this build, use a version of DockGrove with Apple Weather enabled.
           </li>
           <li>
             Choose <strong>Refresh rate</strong> in the Currency widget after selecting a new pair.

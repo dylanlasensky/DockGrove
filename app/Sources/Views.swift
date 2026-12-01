@@ -449,7 +449,11 @@ struct AppTileMenu: View {
         if running != nil {
             let location = model.bundleLocation(app.url)
             let open = windows.windows.filter { $0.owner.bundleURL.map(model.bundleLocation) == location }
-            ForEach(open) { window in Button(window.menuTitle + (window.isMinimized ? " — Minimized" : "")) { windows.selectedID = window.id; Task { await windows.focus() } } }
+            ForEach(open) { window in
+                Button(window.menuTitle + (window.isMinimized ? " — Minimized" : "")) {
+                    windows.perform(.focus, on: window.id)
+                }
+            }
             if !open.isEmpty { Divider() }
         }
         Menu("Options") {

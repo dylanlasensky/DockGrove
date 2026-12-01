@@ -1355,6 +1355,127 @@ private func winWakeAccessibility() async {
         XCTAssertEqual(manager.selectedID, window.id)
     }
 
+    func testWindowCommandRetainsItsClickedTargetAcrossSelectionAndDiscoveryChanges() async throws {
+        let manager = WindowManager()
+        let intended = try managed(72920, frame: nil), other = try managed(72921, frame: nil)
+        manager.windows = [intended, other]
+        let actions = WidgetHost(WindowShelfActions(manager: manager, window: intended))
+        defer { actions.close() }
+        func press(_ title: String, then changeSelection: () -> Void = {}) async throws {
+            // SwiftUI may still be displaying a disabled control after the model finishes.
+            var enabledButton: NSObject?
+            await winWait {
+                enabledButton = actions.find(title).first { WidgetHost.axBool($0, "isAccessibilityEnabled") }
+                return enabledButton != nil
+            }
+            let button = try XCTUnwrap(enabledButton, "\(title) did not become available. Status: \(manager.status)")
+            XCTAssertTrue(WidgetHost.axBool(button, "accessibilityPerformPress"), "\(title) must accept the press")
+            changeSelection() // Same main-actor turn as the press, before its queued command starts.
+        }
+        fake.put(intended.element, kAXMinimizedAttribute, kCFBooleanFalse)
+        fake.put(other.element, kAXMinimizedAttribute, kCFBooleanFalse)
+        try await press("Minimize window") { manager.selectedID = other.id }
+        await winWait { manager.status == "Window minimized." }
+        XCTAssertEqual(fake.get(intended.element, kAXMinimizedAttribute) as? Bool, true)
+        XCTAssertEqual(fake.get(other.element, kAXMinimizedAttribute) as? Bool, false)
+        XCTAssertEqual(manager.selectedID, other.id)
+
+        fake.put(intended.element, kAXMinimizedAttribute, kCFBooleanTrue)
+        fake.put(other.element, kAXMinimizedAttribute, kCFBooleanTrue)
+        try await press("Bring forward") { manager.selectedID = other.id }
+        await winWait { manager.status == "Window brought forward." }
+        XCTAssertEqual(fake.get(intended.element, kAXMinimizedAttribute) as? Bool, false)
+        XCTAssertEqual(fake.get(other.element, kAXMinimizedAttribute) as? Bool, true)
+        XCTAssertEqual(manager.selectedID, other.id)
+
+        let activations = fake.activations
+        try await press("Bring forward") {
+            manager.windows = [other]
+            manager.selectedID = other.id
+        }
+        await winWait { manager.status.contains("no longer available") }
+        XCTAssertEqual(fake.activations, activations, "A replacement selection must never get the closed window’s command")
+        XCTAssertEqual(fake.get(other.element, kAXMinimizedAttribute) as? Bool, true)
+        XCTAssertEqual(manager.selectedID, other.id)
+        XCTAssertTrue(manager.status.contains("no longer available"))
+
+        // The app may still appear in the last scan after the Window Server invalidates its window.
+        manager.windows = [intended, other]
+        fake.queue(kAXMinimizedAttribute, [.invalidUIElement])
+        manager.status = "Checking the unavailable window"
+        try await press("Bring forward")
+        await winWait { manager.status.contains("no longer available") }
+        XCTAssertEqual(fake.activations, activations)
+        XCTAssertTrue(manager.status.contains("no longer available"))
+    }
+
+    func testWindowWidgetCommandsCaptureThePickerSelectionAtClick() async throws {
+        let model = model(), manager = model.toolkit.windows
+        let controls = host(WindowManagerView(manager: manager, model: model))
+        await winWait { !manager.loading }
+        let intended = try managed(72922, frame: nil), other = try managed(72923, frame: nil)
+        manager.windows = [intended, other]; manager.selectedID = intended.id
+        fake.put(intended.element, kAXMinimizedAttribute, kCFBooleanFalse)
+        fake.put(other.element, kAXMinimizedAttribute, kCFBooleanFalse)
+        await winSettle()
+        XCTAssertEqual(winPress(controls, "Minimize"), 1)
+        manager.selectedID = other.id
+        await winWait { manager.status == "Window minimized." }
+        XCTAssertEqual(fake.get(intended.element, kAXMinimizedAttribute) as? Bool, true)
+        XCTAssertEqual(fake.get(other.element, kAXMinimizedAttribute) as? Bool, false)
+        XCTAssertEqual(manager.selectedID, other.id)
+        manager.selectedID = intended.id
+        fake.put(other.element, kAXMinimizedAttribute, kCFBooleanTrue)
+        await winSettle()
+        XCTAssertEqual(winPress(controls, "Focus"), 1)
+        manager.windows = [other]; manager.selectedID = other.id
+        await winSettle()
+        XCTAssertEqual(fake.activations, 0)
+        XCTAssertEqual(fake.get(other.element, kAXMinimizedAttribute) as? Bool, true)
+        XCTAssertEqual(manager.selectedID, other.id)
+        XCTAssertTrue(manager.status.contains("no longer available"))
+    }
+
+    func testAppMenuAndOverviewCommandsKeepTheirWindowIdentity() async throws {
+        let model = model(), manager = model.toolkit.windows
+        let app = DockApp(url: Bundle.main.bundleURL)
+        let intended = ManagedWindow(id: "intended", owner: .current, element: winElement(72924), title: "First document", isMinimized: true)
+        let other = ManagedWindow(id: "other", owner: .current, element: winElement(72925), title: "Second document", isMinimized: true)
+        let tile = DockHarness(AppTile(app: app, model: model), size: CGSize(width: 80, height: 80))
+        defer { tile.close() }
+        manager.windows = [intended, other]
+        for window in manager.windows { fake.put(window.element, kAXMinimizedAttribute, kCFBooleanTrue) }
+        tile.spin()
+        let menu = try XCTUnwrap(tile.menu(at: CGPoint(x: 40, y: 45)))
+        let item = try XCTUnwrap(menu.item(withTitle: "First document — Minimized"))
+        menu.performActionForItem(at: menu.index(of: item))
+        manager.selectedID = other.id
+        await winWait { manager.status == "Window brought forward." }
+        XCTAssertEqual(fake.get(intended.element, kAXMinimizedAttribute) as? Bool, false)
+        XCTAssertEqual(fake.get(other.element, kAXMinimizedAttribute) as? Bool, true)
+        XCTAssertEqual(manager.selectedID, other.id)
+
+        var dismissals = 0
+        let overview = host(WindowShelfView(manager: manager) { dismissals += 1 })
+        await winWait { !manager.loading }
+        manager.windows = [intended, other]; manager.selectedID = other.id
+        fake.put(intended.element, kAXMinimizedAttribute, kCFBooleanTrue)
+        await winSettle()
+        let currentActivations = fake.activations
+        XCTAssertEqual(winPress(overview, "First document, minimized. Restore window"), 1)
+        manager.windows = [other]; manager.selectedID = other.id
+        await winSettle()
+        XCTAssertEqual(fake.activations, currentActivations)
+        XCTAssertEqual(fake.get(other.element, kAXMinimizedAttribute) as? Bool, true)
+        XCTAssertEqual(dismissals, 0)
+        XCTAssertEqual(manager.selectedID, other.id)
+        XCTAssertTrue(manager.status.contains("no longer available"))
+        XCTAssertEqual(winPress(overview, "Second document, minimized. Restore window"), 1)
+        await winWait { dismissals == 1 }
+        XCTAssertEqual(manager.status, "Window brought forward.")
+        XCTAssertEqual(fake.get(other.element, kAXMinimizedAttribute) as? Bool, false)
+    }
+
     func testFrameWriterApply() {
         let window = winElement(73001), pid: pid_t = 73999
         let app = winElement(pid)

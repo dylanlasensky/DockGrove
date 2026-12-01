@@ -329,11 +329,7 @@ struct WindowShelfView: View {
         if let target = current.first(where: { $0.id == selectedResult }) ?? current.first { restore(target) }
     }
     private func restore(_ window: ManagedWindow) {
-        Task {
-            guard !manager.acting else { return }
-            manager.selectedID = window.id
-            if await manager.focus() { dismiss() }
-        }
+        manager.perform(.focus, on: window.id, afterFocus: dismiss)
     }
 }
 
@@ -374,13 +370,11 @@ struct WindowShelfActions: View {
     var body: some View {
         Group {
             Button(window.isMinimized ? "Restore window" : "Bring forward") {
-                manager.selectedID = window.id
-                Task { await manager.focus() }
+                manager.perform(.focus, on: window.id)
             }
             if !window.isMinimized {
                 Button("Minimize window") {
-                    manager.selectedID = window.id
-                    Task { await manager.minimize() }
+                    manager.perform(.minimize, on: window.id)
                 }
             }
         }.disabled(manager.acting)
