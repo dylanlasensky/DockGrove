@@ -351,7 +351,11 @@ private final class CoreLayoutScreen: NSScreen {
         XCTAssertEqual(HotKey.toggleHiding, HotKey(keyCode: 2, modifiers: UInt32(256 | 2048)), "D with Command and Option")
 
         let items = try XCTUnwrap(delegate.status.menu?.items)
-        XCTAssertEqual(items.map(\.title), ["Focus DockGrove", "Settings…", "Turn Hiding On", "Hide DockGrove", "Refresh usage", "Restore Apple Dock", "Quit DockGrove"])
+        XCTAssertEqual(items.filter { !$0.isSeparator }.map(\.title), [
+            "Focus DockGrove", "Settings…", "Turn Hiding On", "Hide DockGrove",
+            "Refresh usage", "Restore Apple Dock", "Help", "Quit DockGrove"
+        ])
+        XCTAssertTrue(items.dropLast().last?.isSeparator == true, "Quit is separated from the Help menu")
         let hiding = items[2], visibility = items[3]
         XCTAssertEqual(hiding.keyEquivalent, "d"); XCTAssertEqual(hiding.keyEquivalentModifierMask, [.option, .command], "⌥⌘D shown in the menu")
         XCTAssertEqual(visibility.keyEquivalent, "d"); XCTAssertEqual(visibility.keyEquivalentModifierMask, [.command])
