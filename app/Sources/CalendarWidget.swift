@@ -112,6 +112,11 @@ enum CalendarAgendaStatus {
         guard connected else { return }
         guard justAuthorized || access.eventsAuthorized() else { disconnect(); agendaStatus = .revoked; return }
         calendars = access.eventCalendars().sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        guard !calendars.isEmpty else {
+            events = []
+            agendaStatus = .noAccounts
+            return
+        }
         let chosen = calendars.filter { selected.contains($0.calendarIdentifier) }
         if selected.isEmpty && !google {
             // Empty selection means all calendars only for the general Calendar widget.
@@ -121,7 +126,6 @@ enum CalendarAgendaStatus {
         } else { load(chosen) }
     }
     private func load(_ calendars: [EKCalendar]) {
-        guard !calendars.isEmpty else { events = []; agendaStatus = .noAccounts; return }
         let now = Date()
         let end = Calendar.current.date(byAdding: .day, value: 7, to: now)!
         events = access.events(from: now, to: end, in: calendars).sorted { $0.startDate < $1.startDate }

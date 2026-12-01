@@ -182,6 +182,15 @@ final class IntegrationsEventAccess: EventStoreAccess {
         google.connected = true
         google.refreshIfAuthorized()
         XCTAssertTrue(google.status.hasPrefix("Select the calendars from your Google account"))
+        for (model, provider) in [(widget, access), (google, googleAccess)] {
+            let queries = provider.queriedCalendars.count
+            provider.calendars = []
+            model.selected = ["removed-account"]
+            XCTAssertEqual(model.agendaStatus, .noAccounts)
+            XCTAssertEqual(model.agendaStatus.copy.card, "Add a calendar account")
+            XCTAssertTrue(model.events.isEmpty)
+            XCTAssertEqual(provider.queriedCalendars.count, queries)
+        }
     }
 
     func testStoreChangesAndTimerRefreshOnlyWhileConnected() {
