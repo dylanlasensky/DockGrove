@@ -42,11 +42,18 @@ final class WidgetsUntitledReminder: EKReminder {
         host.type("example.com", field: 1)
         host.press("Add bookmark")
         XCTAssertEqual(utility.bookmarks.map(\.title), ["Example"])
+        let firstID = utility.bookmarks.first?.id
+        host.type("Reading list", field: 0); host.type("reading.example.org", field: 1)
+        host.press("Add bookmark")
+        XCTAssertEqual(host.find("Remove bookmark Example").count, 1)
+        host.press("Remove bookmark Reading list")
+        XCTAssertEqual(utility.bookmarks.map(\.title), ["Example"])
+        XCTAssertEqual(utility.bookmarks.first?.id, firstID)
         utility.bookmarks.append(Bookmark(title: "Broken", address: "not a url"))
         host.pump()
         XCTAssertTrue(host.has("Example"))
-        host.press("Remove", index: 1)
-        host.press("Remove")
+        host.press("Remove bookmark Broken")
+        host.press("Remove bookmark Example")
         XCTAssertTrue(utility.bookmarks.isEmpty)
     }
 
@@ -127,9 +134,17 @@ final class WidgetsUntitledReminder: EKReminder {
     }
 
     func testWaterDrinkAndReminder() {
+        utility.waterReminder = true
         utility.waterDue = true
         let host = view(.water)
         XCTAssertTrue(host.has("Time for a water break"))
+        host.press("Hourly reminder while DockGrove is open")
+        XCTAssertFalse(utility.waterReminder)
+        XCTAssertFalse(host.has("Time for a water break"))
+        host.press("Hourly reminder while DockGrove is open")
+        XCTAssertTrue(utility.waterReminder)
+        XCTAssertGreaterThan(utility.nextDrink, Date())
+        XCTAssertFalse(utility.waterDue)
         host.press("Drank a glass"); host.press("Drank a glass"); host.press("−1")
         XCTAssertEqual(utility.water, 1)
         XCTAssertFalse(utility.waterDue)
@@ -137,26 +152,31 @@ final class WidgetsUntitledReminder: EKReminder {
 
     func testHabitsAddToggleRemove() {
         let host = view(.habits)
-        host.press("Add")
+        host.submit("  ")
         XCTAssertTrue(utility.habits.isEmpty)
         host.type("Stretch"); host.press("Add")
-        XCTAssertEqual(utility.habits.map(\.title), ["Stretch"])
-        host.press("Mark done today")
-        XCTAssertEqual(utility.habits[0].completedDays.count, 1)
-        XCTAssertTrue(host.has("1 recorded days"))
-        host.press("Remove")
-        XCTAssertTrue(utility.habits.isEmpty)
+        host.submit(" Read ")
+        XCTAssertEqual(utility.habits.map(\.title), ["Stretch", "Read"])
+        host.press("Mark Read as complete today")
+        XCTAssertEqual(utility.habits.map(\.completedDays.count), [0, 1])
+        XCTAssertTrue(host.has("1 recorded day"))
+        host.press("Mark Read as incomplete today")
+        XCTAssertEqual(utility.habits.map(\.completedDays.count), [0, 0])
+        host.press("Remove habit Stretch")
+        XCTAssertEqual(utility.habits.map(\.title), ["Read"])
     }
 
     func testProgressClocksAndDefault() {
         let progress = view(.progress)
         XCTAssertTrue(progress.has("Day") && progress.has("Year"))
+        utility.zones = ["America/New_York"]
         let clocks = view(.clocks)
         XCTAssertTrue(clocks.has("America/New York"))
         clocks.press("Add clock")
         XCTAssertTrue(utility.zones.contains("America/Los_Angeles"))
-        clocks.press("Remove")
-        XCTAssertFalse(utility.zones.contains("America/New_York"))
+        XCTAssertEqual(clocks.find("Remove clock America/New York").count, 1)
+        clocks.press("Remove clock America/Los Angeles")
+        XCTAssertEqual(utility.zones, ["America/New_York"])
         clocks.choose("Europe/Paris", in: "America/Los_Angeles")
         clocks.press("Add clock")
         XCTAssertTrue(utility.zones.contains("Europe/Paris"))

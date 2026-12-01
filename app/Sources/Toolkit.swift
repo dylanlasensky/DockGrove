@@ -351,6 +351,12 @@ struct DockProfile: Codable, Identifiable {
         RunLoop.main.add(timer, forMode: .default)
     }
 
+    func clearClipboardHistory() {
+        // A copy made before Clear may still be waiting for the next poll.
+        if capturesClipboard { pasteboardChange = pasteboard.changeCount }
+        clipboard.removeAll()
+    }
+
     func tickNow() {
         let now = uptime()
         let maintenanceDue = now >= nextMaintenance

@@ -348,10 +348,13 @@ struct ToolTileContents: View {
             ScrollView { VStack(alignment: .leading, spacing: 12) {
                 ForEach(kit.tasks) { task in
                     HStack {
-                        Button { if let i = kit.tasks.firstIndex(where: { $0.id == task.id }) { kit.tasks[i].done.toggle() } } label: { Image(systemName: task.done ? "checkmark.circle.fill" : "circle") }.accessibilityLabel(task.done ? "Mark not done" : "Mark done").buttonStyle(.plain).foregroundStyle(model.color)
+                        Button { if let i = kit.tasks.firstIndex(where: { $0.id == task.id }) { kit.tasks[i].done.toggle() } } label: { Image(systemName: task.done ? "checkmark.circle.fill" : "circle") }
+                            .accessibilityLabel(task.done ? "Mark \(task.title) as incomplete" : "Mark \(task.title) as complete")
+                            .buttonStyle(.plain).foregroundStyle(model.color)
                         Text(task.title).strikethrough(task.done).foregroundStyle(task.done ? .secondary : .primary)
                         Spacer()
-                        Button { kit.tasks.removeAll { $0.id == task.id } } label: { Image(systemName: "xmark") }.buttonStyle(.plain).help("Remove task")
+                        Button { kit.tasks.removeAll { $0.id == task.id } } label: { Image(systemName: "xmark") }
+                            .accessibilityLabel("Remove task \(task.title)").buttonStyle(.plain).help("Remove task")
                     }
                 }
                 if kit.tasks.isEmpty { Text("A little space for what comes next.").foregroundStyle(.secondary) }
@@ -399,7 +402,7 @@ struct ToolTileContents: View {
             ScrollView { VStack(spacing: 8) { ForEach(kit.clipboard, id: \.self) { text in
                 Button { effects(.copy(text)) } label: { Text(text).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading).padding(8) }.buttonStyle(.bordered)
             } }}.frame(maxHeight: 250)
-            Button("Clear history") { kit.clipboard = [] }
+            Button("Clear history", action: kit.clearClipboardHistory)
         }
     }
 }
