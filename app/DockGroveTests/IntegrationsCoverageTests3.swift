@@ -34,13 +34,13 @@ import os
         utility.waterGoal = 6; XCTAssertEqual(utility.store.integer(forKey: "waterGoal"), 6)
         var chimes = 0
         utility.chime = { chimes += 1 }
-        utility.timer?.fire(); IntegrationsUI.spin(0.05)
+        utility.updateWater()
         XCTAssertFalse(utility.waterDue)
         utility.waterReminder = true
         XCTAssertTrue(utility.store.bool(forKey: "waterReminder"))
         utility.nextDrink = Date().addingTimeInterval(-1)
-        utility.timer?.fire()
-        XCTAssertTrue(IntegrationsUI.wait { utility.waterDue })
+        utility.updateWater()
+        XCTAssertTrue(utility.waterDue)
         XCTAssertEqual(chimes, 1)
         XCTAssertGreaterThan(utility.nextDrink, Date())
         Utilities.playChime()

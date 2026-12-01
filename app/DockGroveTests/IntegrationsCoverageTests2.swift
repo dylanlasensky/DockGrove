@@ -1013,6 +1013,9 @@ final class IntegrationsAudio: AudioHardware {
         }
         store.set(true, forKey: "githubAutoRefresh")
         let widget = GitHubWidget(store: store, fetch: fetch)
+        let firstTimer = try XCTUnwrap(widget.timer)
+        XCTAssertEqual(firstTimer.timeInterval, 300)
+        XCTAssertGreaterThan(firstTimer.tolerance, 0)
         XCTAssertTrue(widget.loading)
         widget.refresh() // Ignored while loading.
         await IntegrationsUI.settle { !widget.loading }
@@ -1022,6 +1025,8 @@ final class IntegrationsAudio: AudioHardware {
         XCTAssertNil(widget.snapshot); XCTAssertTrue(store.bool(forKey: "githubUseCLI"))
         widget.useCLI = true
         widget.autoRefresh = false; XCTAssertFalse(store.bool(forKey: "githubAutoRefresh"))
+        XCTAssertFalse(firstTimer.isValid)
+        XCTAssertNil(widget.timer)
         outcome = .failure(GitHubReadError.rateLimited)
         widget.refresh(); await IntegrationsUI.settle { !widget.loading }
         XCTAssertEqual(widget.error, GitHubReadError.rateLimited.localizedDescription)
@@ -1047,7 +1052,10 @@ final class IntegrationsAudio: AudioHardware {
         widget.timer?.fire(); try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(calls.count, before)
         widget.autoRefresh = true
-        widget.timer?.fire()
+        let newTimer = try XCTUnwrap(widget.timer)
+        widget.autoRefresh = true
+        XCTAssertIdentical(widget.timer, newTimer)
+        newTimer.fire()
         let polled = await IntegrationsUI.settle { calls.count == before + 1 }
         XCTAssertTrue(polled)
     }

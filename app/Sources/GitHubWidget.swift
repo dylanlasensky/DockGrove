@@ -130,7 +130,12 @@ enum GitHubClient {
 @MainActor final class GitHubWidget: ObservableObject {
     @Published var repository: String { didSet { store.set(repository, forKey: "githubRepository"); if oldValue != repository { invalidate() } } }
     @Published var useCLI: Bool { didSet { store.set(useCLI, forKey: "githubUseCLI"); if oldValue != useCLI { invalidate() } } }
-    @Published var autoRefresh: Bool { didSet { store.set(autoRefresh, forKey: "githubAutoRefresh") } }
+    @Published var autoRefresh: Bool {
+        didSet {
+            store.set(autoRefresh, forKey: "githubAutoRefresh")
+            if autoRefresh != oldValue { updateRefreshTimer() }
+        }
+    }
     @Published var snapshot: GitHubSnapshot?
     @Published var error: String?
     @Published var refreshed: Date?
@@ -145,10 +150,13 @@ enum GitHubClient {
         repository = store.string(forKey: "githubRepository") ?? "dylanlasensky/DockGrove"
         useCLI = store.bool(forKey: "githubUseCLI")
         autoRefresh = store.bool(forKey: "githubAutoRefresh")
-        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in Task { @MainActor in if self?.autoRefresh == true { self?.refresh() } } }
-        if autoRefresh { refresh() }
+        if autoRefresh { updateRefreshTimer(); refresh() }
     }
     deinit { timer?.invalidate() }
+    private func updateRefreshTimer() {
+        timer?.invalidate()
+        timer = autoRefresh ? .widgetRefresh(every: 300) { [weak self] in self?.refresh() } : nil
+    }
     private func invalidate() { generation += 1; snapshot = nil; refreshed = nil; error = nil; loading = false }
     func refresh() {
         guard !loading else { return }
