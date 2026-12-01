@@ -290,6 +290,29 @@ test('mobile menu: Escape closes it wherever focus is and returns focus to the b
  });
 });
 
+test('the navigation follows the section in view when scrolling back, jumping or rotating', async () => {
+ await withHome({width:1440,height:800}, async page => {
+  async function checkSection(id, current) {
+   await page.locator('#' + id).evaluate(section => section.scrollIntoView({block:'center', behavior:'instant'}));
+   await page.waitForFunction(expected => {
+    const links = document.querySelectorAll('nav[aria-label="Main navigation"] a[aria-current="location"]');
+    return expected ? links.length > 0 && [...links].every(link => link.hash === expected) : links.length === 0;
+   }, current, {timeout: 4000});
+  }
+  await checkSection('widgets', '#widgets');
+  await checkSection('top', '');
+  await checkSection('companions', '#companions');
+  await checkSection('launcher', '');
+  await page.setViewportSize({width:390,height:844});
+  await checkSection('features', '#features');
+  await checkSection('download', '#download');
+  await page.setViewportSize({width:844,height:390});
+  await checkSection('questions', '');
+  await checkSection('features', '#features');
+  await checkSection('top', '');
+ });
+});
+
 test('Dock size: the slider turns Fit off, as in the app',async()=>{
  await withHome({width:1280,height:844},async page=>{
   const section=page.locator('#dock-size');
