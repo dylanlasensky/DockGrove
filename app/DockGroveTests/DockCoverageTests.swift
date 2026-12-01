@@ -2066,7 +2066,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertTrue(panel.isKeyWindow)
         var opened: [[String]] = []
         var sendEscape = false
-        var sentEscape = false
+        var postedEscape: NSEvent?
         var trackedMenu: NSMenu?
         var dismissTimer: Timer?
         var escapeTimeout: Timer?
@@ -2088,32 +2088,28 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
                 guard trackedMenu == nil, let menu = note.object as? NSMenu else { return }
                 trackedMenu = menu
                 opened.append(menu.items.map(\.title))
-                // Queue the user's key on AppKit's first tracking turn. Waiting a fixed
-                // number of milliseconds can leave the event behind a later focus change.
-                let dismiss = Timer(timeInterval: 0, repeats: false) { _ in
-                    MainActor.assumeIsolated {
-                        guard trackedMenu === menu else { return }
-                        if sendEscape {
-                            XCTAssertEqual(RunLoop.current.currentMode, .eventTracking)
-                            let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
-                                characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
-                            sentEscape = true
-                            NSApp.postEvent(escape, atStart: true)
-                        } else {
-                            menu.cancelTrackingWithoutAnimation()
-                        }
-                    }
-                }
-                dismissTimer = dismiss
-                RunLoop.main.add(dismiss, forMode: .eventTracking)
                 if sendEscape {
+                    // AppKit can end tracking on a focus transfer before a tracking-mode
+                    // timer ever fires. Put this key first as soon as the real menu opens.
+                    let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+                        characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+                    postedEscape = escape
+                    NSApp.postEvent(escape, atStart: true)
                     let timeout = Timer(timeInterval: 0.8, repeats: false) { _ in
                         MainActor.assumeIsolated { escapeTimedOut = true; menu.cancelTrackingWithoutAnimation() }
                     }
                     escapeTimeout = timeout
                     RunLoop.main.add(timeout, forMode: .eventTracking)
                     RunLoop.main.add(timeout, forMode: .common)
+                } else {
+                    let dismiss = Timer(timeInterval: 0, repeats: false) { _ in
+                        MainActor.assumeIsolated {
+                            if trackedMenu === menu { menu.cancelTrackingWithoutAnimation() }
+                        }
+                    }
+                    dismissTimer = dismiss
+                    RunLoop.main.add(dismiss, forMode: .eventTracking)
                 }
             }
         }
@@ -2141,7 +2137,15 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
             panel.contextMenuKeyDown(event)
             escapeTimeout?.invalidate()
             sendEscape = false
-            XCTAssertTrue(sentEscape, "Escape must be sent during the menu's own tracking session. \(focusChanges)")
+            let escape = try XCTUnwrap(postedEscape, "The menu must start tracking before sending Escape. \(focusChanges)")
+            // If an independent dismissal won, remove only our exact queued event
+            // before it can reach the Dock. The test still requires real consumption.
+            if let pending = NSApp.nextEvent(matching: .keyDown, until: .distantPast, inMode: .default, dequeue: false),
+               pending.keyCode == escape.keyCode && pending.timestamp == escape.timestamp {
+                _ = NSApp.nextEvent(matching: .keyDown, until: .distantPast, inMode: .default, dequeue: true)
+                XCTFail("AppKit closed the menu before consuming the posted Escape. \(focusChanges)")
+            }
+            XCTAssertNil(trackedMenu, "AppKit must end this menu’s tracking session")
             XCTAssertFalse(escapeTimedOut, "A real Escape event closes AppKit's tracking menu")
             XCTAssertTrue(opened.last?.contains("Replace app…") == true, "The system shortcut or hardware Menu key opens the app menu")
             XCTAssertTrue(model.keyboard.active, "Cancelling the system menu should keep the Dock selection; panel key=\(panel.isKeyWindow)")
