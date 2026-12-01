@@ -725,6 +725,29 @@ test('the open window shelf stays usable when rotating a phone', async () => {
   });
 });
 
+test('companion choices keep square artwork and usable targets as gallery space changes', async () => {
+  for (const width of [320, 768, 1180]) await withHome({width, height: 800}, async page => {
+    const gallery = page.getByRole('group', {name: 'Choose a companion'});
+    const buttons = gallery.getByRole('button');
+    assert.equal(await buttons.count(), 9);
+    await gallery.scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => [...document.querySelectorAll('#companion-choices img')].every(img => img.naturalWidth > 0));
+    for (const button of await buttons.all()) {
+      const name = await button.getAttribute('aria-label');
+      const image = await button.locator('img').boundingBox();
+      const target = await button.boundingBox();
+      assert.ok(Math.abs(image.width - image.height) < 0.1, `${name} thumbnail is square at ${width}px`);
+      assert.ok(target.width >= 44 && target.height >= 44, `${name} has a 44px target at ${width}px`);
+      assert.ok(target.x >= 0 && target.x + target.width <= width + 1);
+    }
+    const siamese = gallery.getByRole('button', {name: 'Show Siamese cat'});
+    await siamese.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await siamese.getAttribute('aria-current'), 'true');
+    assert.equal(await gallery.locator('[aria-live] b').innerText(), 'Siamese cat');
+  });
+});
+
 test('the real playroom recording loads on request and returns keyboard focus on close', async () => {
   for (const width of [320, 1024]) await withHome({width, height: 800}, async page => {
     await page.emulateMedia({colorScheme: width === 320 ? 'light' : 'dark'});

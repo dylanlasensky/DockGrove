@@ -27,13 +27,39 @@ extension SettingsView where Store == PurchaseManager {
     }
 }
 
-private final class StudioSettingsHost: NSHostingView<SettingsView<PurchaseManager>>, NSWindowDelegate {
-    private let typingUndoManager = UndoManager()
+private final class StudioSettingsWindow: NSWindow {
+    private let layoutHistory: UndoManager
 
-    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
-        // The field editor keeps its own typing history. Other controls use
-        // the same history as the Dock's Arrange and Saved Layouts buttons.
-        window.firstResponder is NSText ? typingUndoManager : rootView.model.layoutUndoManager
+    init(layoutHistory: UndoManager) {
+        self.layoutHistory = layoutHistory
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 780),
+                   styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    }
+
+    private var editingHistory: UndoManager? {
+        // AppKit can cache the window's undo manager while a field is acquiring
+        // focus. Keep layout operations out of the text system's manager entirely.
+        if let editor = firstResponder as? NSText { return editor.undoManager }
+        return layoutHistory
+    }
+
+    @objc func undo(_ sender: Any?) {
+        if let history = editingHistory, history.canUndo { history.undo() }
+    }
+    @objc func redo(_ sender: Any?) {
+        if let history = editingHistory, history.canRedo { history.redo() }
+    }
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(undo(_:)):
+            item.title = editingHistory?.undoMenuItemTitle ?? "Undo"
+            return editingHistory?.canUndo == true
+        case #selector(redo(_:)):
+            item.title = editingHistory?.redoMenuItemTitle ?? "Redo"
+            return editingHistory?.canRedo == true
+        default:
+            return super.validateMenuItem(item)
+        }
     }
 }
 
@@ -41,14 +67,12 @@ private final class StudioSettingsHost: NSHostingView<SettingsView<PurchaseManag
     static let minimumContent = NSSize(width: 720, height: 440)
 
     static func make(for model: DockModel, showQuickStart: Bool = false, visibleFrame: NSRect?) -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 780),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = StudioSettingsWindow(layoutHistory: model.layoutUndoManager)
         window.isReleasedWhenClosed = false
         window.title = model.isAdditionalDock ? model.dockName : "DockGrove"
-        let host = StudioSettingsHost(rootView: SettingsView(model: model, showQuickStart: showQuickStart))
+        let host = NSHostingView(rootView: SettingsView(model: model, showQuickStart: showQuickStart))
         host.sizingOptions = []
         window.contentView = host
-        window.delegate = host
         window.contentMinSize = minimumContent
         if let visibleFrame {
             window.fit(in: visibleFrame, minimum: window.frameRect(forContentRect: NSRect(origin: .zero, size: minimumContent)).size, centered: true)

@@ -2048,9 +2048,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertEqual(menus.count, count, "An idle Dock cannot intercept shortcut menu requests")
     }
 
-    func testMacContextMenuKeyAndAccessibilityShowMenuForAppAndWidget() throws {
-        let model = dockModel(widgets: ["pet"])
-        let app = try XCTUnwrap(model.apps.first)
+    private func focusedMenuFixture(_ model: DockModel) -> (DockPanel, DockHarness) {
         model.showApplicationsStack = false
         model.toolkit.showRunning = false
         let panel = DockPanel(contentRect: CGRect(x: -20000, y: -20000, width: 600, height: 150),
@@ -2062,12 +2060,22 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         panel.hidesOnDeactivate = false
         let host = NSHostingView(rootView: DockView(model: model))
         let harness = DockHarness(view: host, size: host.fittingSize, window: panel)
-        defer { harness.close() }
         panel.center()
-        model.keyboard.begin()
+        // The Dock is a nonactivating panel. It can receive keyboard events while
+        // another app is frontmost, so wait for the panel itself to acquire focus.
         panel.focusForKeyboard()
-        harness.spin()
-        XCTAssertTrue(panel.isKeyWindow)
+        wait { panel.isKeyWindow }
+        model.keyboard.begin()
+        wait { model.keyboard.selection != nil }
+        XCTAssertTrue(panel.isKeyWindow && model.keyboard.active)
+        return (panel, harness)
+    }
+
+    func testMacContextMenuKeyAndAccessibilityShowMenuForAppAndWidget() throws {
+        let model = dockModel(widgets: ["pet"])
+        let app = try XCTUnwrap(model.apps.first)
+        let (panel, harness) = focusedMenuFixture(model)
+        defer { harness.close() }
         var opened: [[String]] = []
         var sendEscape = false
         var postedEscape: NSEvent?
@@ -2075,6 +2083,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         var dismissTimer: Timer?
         var escapeTimeout: Timer?
         var escapeTimedOut = false
+        var finishedMenus = 0
         var focusChanges: [String] = []
         let observations = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
                             NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification].map { name in
@@ -2125,6 +2134,7 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
                 dismissTimer?.invalidate()
                 escapeTimeout?.invalidate()
                 trackedMenu = nil
+                finishedMenus += 1
             }
         }
         defer {
@@ -2152,33 +2162,93 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
             XCTAssertNil(trackedMenu, "AppKit must end this menu’s tracking session")
             XCTAssertFalse(escapeTimedOut, "A real Escape event closes AppKit's tracking menu")
             XCTAssertTrue(opened.last?.contains("Replace app…") == true, "The system shortcut or hardware Menu key opens the app menu")
-            XCTAssertTrue(model.keyboard.active, "Cancelling the system menu should keep the Dock selection; panel key=\(panel.isKeyWindow)")
+            XCTAssertTrue(model.keyboard.active, "Cancelling the system menu should keep the Dock selection; panel key=\(panel.isKeyWindow). \(focusChanges)")
         }
         let node = try XCTUnwrap(harness.node(app.name))
         let showMenu = NSSelectorFromString("accessibilityPerformShowMenu")
         XCTAssertTrue(node.responds(to: showMenu))
         opened = []
-        _ = node.perform(showMenu)
-        harness.spin()
+        func showAccessibleMenu(_ node: NSObject) {
+            let previousCount = finishedMenus
+            _ = node.perform(showMenu)
+            // AX can deliver the request asynchronously. Assert at the end of the
+            // requested menu, before unrelated desktop events can take focus.
+            wait { finishedMenus > previousCount }
+            XCTAssertGreaterThan(finishedMenus, previousCount, "\(focusChanges)")
+        }
+        showAccessibleMenu(node)
         XCTAssertTrue(opened.last?.contains("Replace app…") == true, "The native Accessibility ShowMenu action should present the same app menu")
-        XCTAssertTrue(model.keyboard.active, "Cancelling Accessibility ShowMenu should keep the Dock selection; panel key=\(panel.isKeyWindow)")
+        XCTAssertTrue(model.keyboard.active, "Cancelling Accessibility ShowMenu should keep the Dock selection; panel key=\(panel.isKeyWindow). \(focusChanges)")
         opened = []
         panel.systemProvidesMenuShortcut = false // Sonoma lacks AppKit’s system-wide menu-key routing.
         panel.sendEvent(event)
-        XCTAssertTrue(opened.last?.contains("Replace app…") == true, "Control-Return opens the menu on the older event path")
-        XCTAssertEqual(model.keyboard.selection, "app:" + app.id, "Dismissing a shortcut menu preserves keyboard selection")
+        XCTAssertTrue(opened.last?.contains("Replace app…") == true, "Control-Return opens the menu on the older event path. \(focusChanges)")
+        XCTAssertEqual(model.keyboard.selection, "app:" + app.id, "Dismissing a shortcut menu preserves keyboard selection. \(focusChanges)")
         var visited = Set<String>()
         while let id = model.keyboard.selection, id != "pet", visited.insert(id).inserted {
             model.keyboard.move(1); harness.spin()
         }
         let pet = model.toolkit.pet
-        let petButton = try XCTUnwrap(harness.node("\(pet.displayName), \(pet.state.mood). Open companion care."))
+        let petButton = try XCTUnwrap(harness.node("\(pet.displayName), \(pet.state.mood). Open companion care."), "\(focusChanges)")
         XCTAssertTrue(petButton.responds(to: showMenu))
         opened = []
-        _ = petButton.perform(showMenu)
-        harness.spin()
+        showAccessibleMenu(petButton)
         XCTAssertTrue(opened.last?.contains("Open Companion Playroom") == true, "The widget’s accessibility action should show its editing commands. Received \(opened)")
         XCTAssertNil(model.companionWindow)
+    }
+
+    func testLeavingAnOpenShortcutMenuEndsDockNavigation() throws {
+        let model = dockModel(widgets: [])
+        let (panel, harness) = focusedMenuFixture(model)
+        defer { harness.close() }
+
+        // Like an independent app's utility panel, this window can take actual
+        // keyboard focus even when the XCTest host itself is in the background.
+        let otherWindow = NSPanel(contentRect: NSRect(x: 30, y: 75, width: 180, height: 80),
+                                  styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        otherWindow.isReleasedWhenClosed = false
+        otherWindow.hidesOnDeactivate = false
+        defer { otherWindow.close() }
+        var transferStarted = false
+        var tookFocus = false
+        let keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification,
+                                                                 object: otherWindow, queue: nil) { _ in
+            MainActor.assumeIsolated { if transferStarted { tookFocus = true } }
+        }
+        defer { NotificationCenter.default.removeObserver(keyObserver) }
+        var movedFocus: Timer?
+        let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
+                                                              object: nil, queue: nil) { note in
+            MainActor.assumeIsolated {
+                guard movedFocus == nil, let menu = note.object as? NSMenu else { return }
+                let transfer = Timer(timeInterval: 0, repeats: false) { _ in
+                    MainActor.assumeIsolated {
+                        transferStarted = true
+                        otherWindow.makeKeyAndOrderFront(nil)
+                        menu.cancelTrackingWithoutAnimation()
+                    }
+                }
+                movedFocus = transfer
+                RunLoop.main.add(transfer, forMode: .eventTracking)
+            }
+        }
+        defer { movedFocus?.invalidate(); NotificationCenter.default.removeObserver(observer) }
+        panel.systemProvidesMenuShortcut = false
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        XCTAssertNotNil(model.keyboard.selection)
+        panel.sendEvent(event)
+        wait { tookFocus && !model.keyboard.active }
+        XCTAssertTrue(transferStarted && tookFocus, "The requested transfer must make the other window key")
+        XCTAssertFalse(model.keyboard.active)
+        XCTAssertNil(model.keyboard.selection)
+
+        panel.makeKeyAndOrderFront(nil)
+        wait { panel.isKeyWindow }
+        XCTAssertTrue(panel.isKeyWindow)
+        XCTAssertFalse(model.keyboard.active, "Regaining focus alone must not restart keyboard navigation")
+        XCTAssertNil(model.keyboard.selection)
     }
 
     func testKeyboardHandlesAChangingLayoutWithoutOpeningAStaleTile() {
