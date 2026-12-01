@@ -317,7 +317,17 @@ final class WidgetsUntitledReminder: EKReminder {
         let backup = folder.appendingPathComponent("selected.json")
         var suggestedNames: [String] = []
         model.chooseExportURL = { suggestedNames.append($0); return backup }
-        let view = WidgetHost(StudioSavedLayouts(model: model, kit: model.toolkit), width: 450, height: 740)
+        let exportOnly = WidgetEffects { effect in
+            guard case let .exportProfiles(target, query) = effect else {
+                XCTFail("The backup control requested an unexpected system action")
+                return false
+            }
+            XCTAssertTrue(target === model)
+            target.exportProfiles(matching: query)
+            return true
+        }
+        let view = WidgetHost(StudioSavedLayouts(model: model, kit: model.toolkit)
+            .environment(\.widgetEffects, exportOnly), width: 450, height: 740)
         defer { view.close() }
         XCTAssertFalse(view.has("Export 2 matching layouts…"))
         view.type("study", field: 1)
