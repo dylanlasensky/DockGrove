@@ -14,7 +14,7 @@ export const FAQ: readonly FaqItem[] = [
   {
     question: "Which Mac do I need?",
     answer:
-      "DockGrove is built for macOS Sonoma 14 or later on Apple silicon and Intel Macs. The notch shelf requires a built-in display with a camera housing.",
+      "DockGrove is built for macOS Sonoma 14 or later on Apple silicon and Intel Macs.",
   },
   {
     question: "What will DockGrove cost?",
@@ -30,11 +30,6 @@ export const FAQ: readonly FaqItem[] = [
     question: "Can I change the size of the Dock?",
     answer:
       "Yes. Set Dock length from 35% to 100% of your display, or let it fit its contents, then adjust height and icon size in Studio. Press ⌥⌘D to turn hiding on or off for your primary Dock.",
-  },
-  {
-    question: "Which Macs get the notch shelf?",
-    answer:
-      "The notch shelf appears on Macs whose built-in display has a camera housing. DockGrove detects it from the display itself, and you can turn the shelf off in Appearance settings. Everything else works on any Mac running macOS 14 or later.",
   },
   {
     question: "Where does my data go?",

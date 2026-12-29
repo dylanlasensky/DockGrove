@@ -201,8 +201,7 @@ export default function SupportPage() {
           permission again.
         </p>
         <p>
-          DockGrove does not ask for camera or location access. The notch feature does not use the
-          camera, and Weather uses the city you enter.
+          DockGrove does not ask for camera or location access. Weather uses the city you enter.
         </p>
         <h3 className={subheading}>Accessibility</h3>
         <ul className={list}>
@@ -410,21 +409,9 @@ export default function SupportPage() {
             <strong>Windows:</strong> choose Refresh windows, and check Accessibility permission.
           </li>
         </ul>
-        <h3 className={subheading}>The notch</h3>
-        <p>
-          Notch quick access is off until you turn it on in{" "}
-          <strong>Settings → Appearance → Notch</strong>. It needs a display with a
-          built-in camera notch. If you see “Not available on this display”, no compatible display
-          is connected. With several displays, it uses the first compatible one.
-        </p>
-        <p>
-          The strip opens by hover or click, depending on your notch settings. Press Esc or click
-          outside to close it. It hides when DockGrove is hidden, during full-screen apps, on the
-          lock screen and during sleep. It does not use the camera.
-        </p>
         <h3 className={subheading}>Previewing and reconnecting files</h3>
         <p>
-          In the File Shelf or the notch’s Files tab, click the eye beside a file for Quick Look.
+          In the File Shelf, click the eye beside a file for Quick Look.
           Press Escape to close the preview. When the filename has keyboard focus, Space previews
           the file and Return opens it in its usual app.
         </p>
