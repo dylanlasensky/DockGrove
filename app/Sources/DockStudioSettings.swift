@@ -2,9 +2,9 @@ import SwiftUI
 import AppKit
 
 enum StudioSection: String, CaseIterable {
-    case library = "Library", appearance = "Appearance", layouts = "Saved layouts", behavior = "Behavior", connections = "Connections", purchases = "Purchases"
+    case library = "Library", widgets = "Widgets", appearance = "Appearance", layouts = "Saved layouts", behavior = "Behavior", connections = "Connections", purchases = "Purchases"
     var icon: String {
-        switch self { case .library: return "square.grid.2x2"; case .appearance: return "paintpalette"; case .layouts: return "rectangle.3.group"; case .behavior: return "slider.horizontal.3"; case .connections: return "person.crop.circle.badge.checkmark"; case .purchases: return "sparkles" }
+        switch self { case .library: return "square.grid.2x2"; case .widgets: return "macwindow.on.rectangle"; case .appearance: return "paintpalette"; case .layouts: return "rectangle.3.group"; case .behavior: return "slider.horizontal.3"; case .connections: return "person.crop.circle.badge.checkmark"; case .purchases: return "sparkles" }
     }
     func title(storeKit: Bool) -> String {
         self == .purchases && !storeKit ? "Access" : rawValue
@@ -12,6 +12,7 @@ enum StudioSection: String, CaseIterable {
     var subtitle: String {
         switch self {
         case .library: return "Add, remove, and arrange apps and widgets."
+        case .widgets: return "Add and style widgets on your desktop."
         case .appearance: return "Adjust the size, color, and position of your Dock."
         case .layouts: return "Save this Dock or switch to an earlier arrangement."
         case .behavior: return "Set visibility, displays, and window controls."
@@ -239,6 +240,7 @@ struct SettingsView<Store: PurchaseStore>: View {
     @ViewBuilder private var sectionContent: some View {
         switch section {
         case .library: StudioLibrary(model: model, initialTab: libraryTab, initialQuery: librarySearch, focusSearchOnOpen: focusLibrarySearch, openPurchases: { section = .purchases })
+        case .widgets: DesktopWidgetSettings(store: .shared) { navigate(to: .library, library: .widgets, focusSearch: true) }
         case .appearance: StudioAppearance(model: model, pane: appearancePane)
         case .layouts: StudioSavedLayouts(model: model, kit: model.toolkit)
         case .behavior: StudioBehavior(model: model)
@@ -335,7 +337,7 @@ struct StudioSettingsTask: Identifiable {
         Self(title: "Open and minimized windows", section: .library, keywords: "show all overview switch between restore find minimised running app windows", command: .showWindows),
         Self(title: "Saved layouts", section: .layouts, keywords: "save switch restore undo import export backup layout profiles"),
         Self(title: "Widget shapes", section: .appearance, keywords: "square round circle pill rich cards album art colors style", appearance: .widgets),
-        Self(title: "Notch", section: .appearance, keywords: "shelf camera top of screen hover tray", appearance: .notch, primaryOnly: true),
+        Self(title: "Desktop widgets", section: .widgets, keywords: "photo picture video wallpaper calendar font color corner desktop"),
         Self(title: "Dock visibility", section: .behavior, keywords: "show hide apple dock replace restore clock date applications stack"),
         Self(title: "Display & login", section: .behavior, keywords: "which screen monitor launch at startup login log in auto hide overlap running apps", anchor: .display),
         Self(title: "Window snapping", section: .behavior, keywords: "snap windows resize tile halves quarters option key", anchor: .snapping, primaryOnly: true),
@@ -930,7 +932,6 @@ struct StudioAppearance: View {
         case theme = "Theme & Color"
         case position = "Size & Position"
         case widgets = "Widgets"
-        case notch = "Notch"
     }
 
     init(model: DockModel, pane: Pane = .theme) {
@@ -942,7 +943,7 @@ struct StudioAppearance: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Picker("Appearance controls", selection: $pane) {
-                ForEach(Pane.allCases.filter { $0 != .notch || !model.isAdditionalDock }, id: \.self) { pane in
+                ForEach(Pane.allCases, id: \.self) { pane in
                     Text(pane.rawValue).tag(pane)
                 }
             }.pickerStyle(.segmented).labelsHidden()
@@ -958,8 +959,6 @@ struct StudioAppearance: View {
                     Toggle("Rich widget cards", isOn: $kit.richWidgets)
                     Toggle("Use album colors in music widgets", isOn: $model.albumColors)
                 }
-            case .notch:
-                NotchSettingsView(model: model)
             }
         }
     }

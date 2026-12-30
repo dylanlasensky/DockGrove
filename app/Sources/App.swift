@@ -217,8 +217,8 @@ class DockPanel: NSPanel {
     var status: NSStatusItem!
     var workspace: DockWorkspace!
     var workspaceWindow: NSWindow?
-    var notch: NotchController?
     var snapper: WindowSnapper?
+    private var desktopWidgets: DesktopWidgetWindows?
     var subscriptions = Set<AnyCancellable>()
     var visibilityTimer: Timer?
     var visibility = DockVisibility()
@@ -295,6 +295,15 @@ class DockPanel: NSPanel {
         NSApp.mainMenu = mainMenu; NSApp.windowsMenu = windowMenu; NSApp.helpMenu = appHelp.submenu
         if purchasesEnabled { Task { await PurchaseManager.shared.load() } }
         model = DockModel(defaults: preferences)
+        if !testing && !TestEnvironment.isXCTest {
+            let desktopWidgets = DesktopWidgetWindows()
+            self.desktopWidgets = desktopWidgets
+            DesktopWidgetStore.shared.$widgets.sink { [weak self] widgets in
+                self?.renderDesktopWidgets(widgets)
+            }.store(in: &subscriptions)
+            NotificationCenter.default.addObserver(self, selector: #selector(updateDesktopWidgetDisplay),
+                name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        }
         do { if !testing { try SystemDock.restore() } } catch { model.systemError = "Could not restore the original Dock setting. Use Restore Apple Dock to retry." }
         refreshAppleDockState()
         workspace = DockWorkspace(defaults: model.defaults, testing: testing, launchActivity: model.launchActivity)
@@ -361,8 +370,6 @@ class DockPanel: NSPanel {
         model.toolkit.startEnabledUsage()
         snapper = WindowSnapper(model: model)
         if !arguments.contains("--native-test") { snapper?.start() }
-        notch = NotchController(model: model)
-        model.openNotchAction = { [weak self] in self?.checkAutoHide(); self?.notch?.setExpanded(true) }
         layoutDock(); checkAutoHide()
         if !arguments.contains("--native-test") && !model.defaults.bool(forKey: "hasLaunched02") { showSettings(); model.defaults.set(true, forKey: "hasLaunched02") }
         if let i = arguments.firstIndex(of: "--native-test"), arguments.indices.contains(i + 1) {
@@ -395,7 +402,6 @@ class DockPanel: NSPanel {
         guard model != nil, panel != nil else { return }
         layout(panel,model:model)
         for dock in orEmpty(workspace?.docks) { layout(dock.panel,model:dock.model) }
-        notch?.update(suppressed: !sessionActive || !screenAwake || Date() < settlingUntil)
     }
     func layout(_ panel: DockPanel, model: DockModel) {
         guard let screen=model.selectedScreen, let view=panel.contentView else { return }
@@ -412,7 +418,7 @@ class DockPanel: NSPanel {
         let usable=DockGeometry.reserve(screen.visibleFrame,docks:rects)
         return CGRect(x:usable.minX,y:primaryScreenTop()-usable.maxY,width:usable.width,height:usable.height)
     }
-    @objc func spaceChanged() { notch?.hide(); settlingUntil = Date().addingTimeInterval(0.5); panel.orderOut(nil); visibility = DockVisibility(); snapper?.cancel(); for dock in orEmpty(workspace?.docks) { dock.panel.orderOut(nil); dock.visibility=DockVisibility() } }
+    @objc func spaceChanged() { settlingUntil = Date().addingTimeInterval(0.5); panel.orderOut(nil); visibility = DockVisibility(); snapper?.cancel(); for dock in orEmpty(workspace?.docks) { dock.panel.orderOut(nil); dock.visibility=DockVisibility() } }
     @objc func sessionResigned() { sessionActive = false; checkAutoHide() }
     @objc func sessionBecameActive() { sessionActive = true; spaceChanged(); layoutDock(); checkAutoHide() }
     @objc func screenSlept() { screenAwake = false; checkAutoHide() }
@@ -421,8 +427,7 @@ class DockPanel: NSPanel {
     func checkAutoHide() {
         guard let panel, let model else { return }
         let secondaryDocks = orEmpty(workspace?.docks)
-        // The notch follows the primary Dock's visibility. A manually hidden
-        // workspace has no surface that needs overlap or full-screen detection.
+        // Hidden Docks do not need window snapshots for overlap or full-screen detection.
         let anyDockEnabled = model.visible || secondaryDocks.contains { $0.model.visible }
         let polling = sessionActive && screenAwake && anyDockEnabled
         if polling && visibilityTimer == nil {
@@ -439,7 +444,6 @@ class DockPanel: NSPanel {
         defer { visibilityWindowSnapshot = nil }
         check(panel,model:model,visibility:&visibility)
         for dock in secondaryDocks { check(dock.panel,model:dock.model,visibility:&dock.visibility) }
-        notch?.update(suppressed: !sessionActive || !screenAwake || Date() < settlingUntil, windows: visibilityWindowSnapshot)
         if !sessionActive || !screenAwake { snapper?.cancel() }
     }
     func check(_ panel:DockPanel,model:DockModel,visibility:inout DockVisibility) {
@@ -534,7 +538,14 @@ class DockPanel: NSPanel {
         } catch { model.systemError = "Could not change Apple's Dock setting. Your saved original setting is retained for recovery." }
         refreshAppleDockState()
     }
+    @objc private func updateDesktopWidgetDisplay() {
+        renderDesktopWidgets(DesktopWidgetStore.shared.widgets)
+    }
+    private func renderDesktopWidgets(_ widgets: [DesktopWidget]) {
+        desktopWidgets?.update(widgets, on: NSScreen.screens.first)
+    }
     func applicationWillTerminate(_ notification: Notification) {
+        desktopWidgets?.update([], on: nil)
         visibilityTimer?.invalidate()
         visibilityTimer = nil
         hotKeys.unregisterAll()

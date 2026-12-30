@@ -73,6 +73,8 @@ struct DockView: View {
             }.frame(width: 32)
             WindowShelfButton(model: model, dockIconSize: model.iconSize)
                 .modifier(keyboardTarget(DockKeyboardNavigation.windows))
+            DockTrashButton(accent: model.color)
+                .modifier(keyboardTarget(DockKeyboardNavigation.trash))
             Button { model.settingsAction?() } label: { Image(systemName: "slider.horizontal.3").frame(width: 26, height: 46) }
                 .help("DockGrove settings").accessibilityLabel("DockGrove settings")
                 .modifier(keyboardTarget(DockKeyboardNavigation.settings))
@@ -189,6 +191,7 @@ struct DockView: View {
             if id == DockKeyboardNavigation.activation { model.openStudioSection(.purchases) }
             else if id == DockKeyboardNavigation.settings { model.settingsAction?() }
             else if id == DockKeyboardNavigation.windows, model.canUseFeatures { model.showWindowOverview() }
+            else if id == DockKeyboardNavigation.trash { DockTrashButton.openTrash() }
             else if id == ToolKind.pet.rawValue, model.toolkit.enabled.contains(id) { model.showCompanionPlayroom() }
             else if case .app(let app) = entries.first(where: { $0.id == id }) { model.activateFromDock(app) }
         }
@@ -217,6 +220,7 @@ struct DockView: View {
     private func keyboardTitle(_ id: String, entries: [DockEntry]) -> String? {
         switch id {
         case DockKeyboardNavigation.windows: return "Your windows"
+        case DockKeyboardNavigation.trash: return "Trash"
         case DockKeyboardNavigation.settings: return "Settings"
         case DockKeyboardNavigation.activation: return "Activate DockGrove"
         default: return entries.first(where: { $0.id == id })?.title
@@ -303,6 +307,62 @@ struct DockView: View {
                 Button("Date & Time Settings…") { DockSystemEffect.handler(.open(DockClockMenu.settingsURL)) }
                 Divider()
                 Button("Remove from Dock") { model.removeStudioItem(DockStudioItem(kind: .clock)) }
+            }
+        }
+    }
+}
+
+struct DockTrashButton: View {
+    let accent: Color
+    @State private var targeted = false
+    @State private var failure: String?
+
+    var body: some View {
+        Button(action: Self.openTrash) {
+            Image(systemName: targeted ? "trash.fill" : "trash")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(targeted ? accent : .primary)
+                .frame(width: 34, height: 46)
+                .background(targeted ? accent.opacity(0.17) : .clear, in: RoundedRectangle(cornerRadius: 9))
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Trash")
+        .help("Open macOS Trash. Drop files or folders here to move them to Trash.")
+        .onDrop(of: [.fileURL], isTargeted: $targeted, perform: receive)
+        .alert("Couldn’t move items to Trash", isPresented: Binding(
+            get: { failure != nil }, set: { if !$0 { failure = nil } }
+        )) {
+            Button("OK") { failure = nil }
+        } message: {
+            Text(failure ?? "")
+        }
+    }
+
+    static func openTrash() {
+        let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash", isDirectory: true)
+        NSWorkspace.shared.open(directory)
+    }
+
+    private func receive(_ providers: [NSItemProvider]) -> Bool {
+        Self.receiveFiles(providers) { message in failure = message }
+    }
+
+    typealias Recycler = ([URL], @escaping ([URL: URL], Error?) -> Void) -> Void
+
+    static func receiveFiles(_ providers: [NSItemProvider],
+                             recycle: Recycler? = nil, report: @escaping (String) -> Void) -> Bool {
+        guard !providers.contains(where: { $0.hasItemConformingToTypeIdentifier(UTType.dockStudioItem.identifier) }) else { return false }
+        let recycle = recycle ?? { urls, completion in NSWorkspace.shared.recycle(urls, completionHandler: completion) }
+        return FileDropIntake.receive(providers) { urls in
+            guard !urls.isEmpty else { report("Those items are no longer available."); return }
+            recycle(urls) { moved, error in
+                let remaining = urls.count - moved.count
+                let detail = error?.localizedDescription
+                Task { @MainActor in
+                    if remaining > 0 {
+                        report(detail ?? "\(remaining) of \(urls.count) items remain in their original locations.")
+                    }
+                }
             }
         }
     }

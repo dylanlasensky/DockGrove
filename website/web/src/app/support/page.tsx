@@ -366,6 +366,17 @@ export default function SupportPage() {
           <strong>Show DockGrove</strong> hides it automatically, so a Dock is always reachable from
           the screen edge.
         </p>
+        <h3 className={subheading}>Trash and desktop widgets</h3>
+        <p>
+          Click Trash on the Dock to open macOS Trash. Drag files or folders from Finder onto it to
+          move them there. In Finder, use <strong>Put Back</strong> to restore an item.
+        </p>
+        <p>
+          In <strong>Settings → Widgets</strong>, add a calendar, photo, or video to a corner of your
+          main display. You can change each calendar’s font, highlight color, and background.
+          Choose a local file for a photo or video. Videos show a still preview until you turn on
+          <strong> Loop silently on desktop</strong>. Use Show Desktop to see the widgets.
+        </p>
         <h3 className={subheading}>Getting Apple’s Dock back</h3>
         <p>
           Open the DockGrove icon in the menu bar and choose <strong>Restore Apple Dock</strong>.

@@ -548,7 +548,7 @@ import os
         XCTAssertEqual(host.rootView.accent, model.color)
         model.theme = "System"
         XCTAssertNil(window.appearance)
-        model.showNotchWidgetControls(.pet)
+        model.showCompanionPlayroom()
         XCTAssertEqual(presentations.count, 3)
         XCTAssertTrue(presentations.allSatisfy { $0 === window })
         XCTAssertEqual(model.toolkit.pet.state, state)

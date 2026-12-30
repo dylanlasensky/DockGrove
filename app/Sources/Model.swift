@@ -123,17 +123,6 @@ struct DockApp: Identifiable, Equatable {
         }
     }
     @Published var widthFraction: Double { didSet { defaults.set(widthFraction, forKey: "widthFraction") } }
-    @Published var notchEnabled: Bool { didSet { defaults.set(notchEnabled, forKey: "notchEnabled") } }
-    @Published var notchWidth: Double {
-        didSet {
-            let normalized = NotchGeometry.normalizedWidth(notchWidth)
-            if notchWidth != normalized { notchWidth = normalized }
-            defaults.set(notchWidth, forKey: "notchWidth")
-        }
-    }
-    @Published var notchOpensOnHover: Bool { didSet { defaults.set(notchOpensOnHover, forKey: "notchOpensOnHover") } }
-    @Published var notchClosesOnExit: Bool { didSet { defaults.set(notchClosesOnExit, forKey: "notchClosesOnExit") } }
-    var openNotchAction: (() -> Void)?
     @Published var toolbarHeight: Double { didSet { defaults.set(toolbarHeight, forKey: "toolbarHeight") } }
     @Published var fitToolbarToContent: Bool { didSet { defaults.set(fitToolbarToContent, forKey: "fitToolbarToContent") } }
     @Published var alignment: Double { didSet { defaults.set(alignment, forKey: "alignment") } }
@@ -257,10 +246,6 @@ struct DockApp: Identifiable, Equatable {
         dockName = defaults.string(forKey: "dockName") ?? "Main Dock"
         theme = defaults.string(forKey: "theme") ?? "Automatic"
         widthFraction = min(1,max(0.35,defaults.object(forKey: "widthFraction") as? Double ?? 1))
-        notchEnabled = defaults.bool(forKey: "notchEnabled")
-        notchWidth = NotchGeometry.normalizedWidth(defaults.object(forKey: "notchWidth") as? Double ?? 760)
-        notchOpensOnHover = defaults.object(forKey: "notchOpensOnHover") as? Bool ?? true
-        notchClosesOnExit = defaults.object(forKey: "notchClosesOnExit") as? Bool ?? true
         let storedHeight = defaults.object(forKey: "toolbarHeight") as? Double ?? 92
         toolbarHeight = storedHeight.isFinite ? min(180, max(88, storedHeight)) : 92
         fitToolbarToContent = defaults.object(forKey: "fitToolbarToContent") as? Bool ?? true

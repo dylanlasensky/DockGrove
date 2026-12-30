@@ -233,19 +233,6 @@ import AppKit
         XCTAssertEqual(model.theme, "Graphite", "switching tasks preserves the chosen theme")
     }
 
-    func testPrimaryAppearanceNotchPane() throws {
-        let model = makeSettingsModel(self)
-        let harness = SettingsHarness(StudioAppearance(model: model).padding(), width: 800, height: 850)
-        defer { harness.close() }
-        let panes = try XCTUnwrap(harness.segments().first)
-        XCTAssertEqual(panes.label(forSegment: panes.segmentCount - 1), "Notch")
-        harness.select(3, in: panes)
-        harness.press("Wide")
-        XCTAssertEqual(model.notchWidth, 1000)
-        harness.select(0, in: panes)
-        XCTAssertFalse(harness.views(NSColorWell.self).isEmpty)
-    }
-
     func testWidgetShapesSelectAWidgetAndShape() {
         let model = makeSettingsModel(self)
         let harness = SettingsHarness(StudioWidgetShapes(model: model).padding(), width: 900, height: 900)

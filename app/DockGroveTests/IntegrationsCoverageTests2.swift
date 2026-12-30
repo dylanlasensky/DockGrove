@@ -266,7 +266,7 @@ final class IntegrationsAudio: AudioHardware {
 @MainActor final class IntegrationsSystemTests: XCTestCase {
     /// Mounts independent instances of the app’s widget-detail view in disposable windows.
     private func systemReader(_ model: DockModel) -> (view: NSHostingView<AnyView>, window: NSWindow) {
-        let host = NSHostingView(rootView: AnyView(NotchWidgetControls(kind: .system, model: model)))
+        let host = NSHostingView(rootView: AnyView(ToolTile(kind: .system, model: model, kit: model.toolkit).contents))
         let window = NSWindow(contentRect: CGRect(x: -16000, y: -16000, width: 360, height: 380),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -300,34 +300,6 @@ final class IntegrationsAudio: AudioHardware {
         XCTAssertFalse(timer.isValid)
     }
 
-    func testClosingTheActualNotchSystemWindowReleasesUnpinnedReadings() throws {
-        let store = IntegrationsUI.defaults(self)
-        store.set([String](), forKey: "widgets")
-        let model = DockModel(defaults: store, purchasesEnabled: false)
-        let present = DockSystemEffect.handler
-        DockSystemEffect.handler = { effect in
-            if case .present(let window) = effect {
-                window.setFrameOrigin(CGPoint(x: -16000, y: -16000))
-                window.orderFront(nil)
-            }
-        }
-        defer { DockSystemEffect.handler = present; model.toolkit.monitor.stop() }
-        model.showNotchWidgetControls(.system)
-        let first = try XCTUnwrap(model.appPickerWindow)
-        IntegrationsUI.spin(0.1)
-        let timer = try XCTUnwrap(model.toolkit.monitor.timer)
-        first.performClose(nil)
-        IntegrationsUI.spin(0.1)
-        XCTAssertNil(model.toolkit.monitor.timer, "The native Close command must unmount a retained widget window")
-        XCTAssertFalse(timer.isValid)
-        XCTAssertNil(model.appPickerWindow)
-        model.showNotchWidgetControls(.system)
-        let next = try XCTUnwrap(model.appPickerWindow)
-        first.close()
-        XCTAssertTrue(model.appPickerWindow === next, "An older window cannot clear its replacement")
-        next.close()
-    }
-
     func testSavedAndOffPageSystemChartsKeepHistoryUntilNoChartOrReaderNeedsIt() throws {
         let store = IntegrationsUI.defaults(self)
         store.set(["system"], forKey: "widgets")
@@ -343,7 +315,7 @@ final class IntegrationsAudio: AudioHardware {
         XCTAssertNil(kit.monitor.timer)
         kit.toggle(.system, true)
         let nextTimer = try XCTUnwrap(kit.monitor.timer)
-        reader.view.rootView = AnyView(NotchWidgetControls(kind: .system, model: model))
+        reader.view.rootView = AnyView(ToolTile(kind: .system, model: model, kit: model.toolkit).contents)
         IntegrationsUI.spin(0.08)
         kit.toggle(.system, false)
         XCTAssertTrue(kit.monitor.timer === nextTimer, "Removing the pin first preserves readings for an open panel")
@@ -500,9 +472,9 @@ final class IntegrationsAudio: AudioHardware {
     func testUnpluggingAndSwitchingOutputsWhileTheControlsAreOpen() {
         let hardware = IntegrationsAudio()
         let audio = AudioControl(hardware: hardware)
-        let dock = UUID(), notch = UUID()
+        let dock = UUID(), details = UUID()
         audio.beginReading(dock)
-        audio.beginReading(notch)
+        audio.beginReading(details)
         XCTAssertEqual(hardware.observationsStarted, 1)
         XCTAssertTrue(audio.adjustable)
 
@@ -539,7 +511,7 @@ final class IntegrationsAudio: AudioHardware {
         XCTAssertEqual(audio.status, "Audio outputs unavailable.")
 
         let delayedNotice = hardware.routeChanged
-        audio.endReading(notch)
+        audio.endReading(details)
         XCTAssertEqual(hardware.observationsEnded, 1)
         hardware.ids = [1]
         delayedNotice?()

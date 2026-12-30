@@ -2,6 +2,7 @@ import XCTest
 import SwiftUI
 import AppKit
 import EventKit
+import UniformTypeIdentifiers
 @testable import DockGrove
 
 final class WidgetsUntitledReminder: EKReminder {
@@ -71,6 +72,46 @@ final class WidgetsUntitledReminder: EKReminder {
         host.press("Choose…"); host.press("Downloads"); host.press("Refresh")
         XCTAssertTrue(log.names.contains("chooseFolder"))
         XCTAssertTrue(log.names.contains { $0.hasPrefix("browse:") && $0.hasSuffix("/Downloads") })
+    }
+
+    func testTrashDropAcceptsFilesAndReportsPartialFailure() async throws {
+        let a = folder.appendingPathComponent("note.txt")
+        let b = folder.appendingPathComponent("Nested")
+        let appTile = NSItemProvider()
+        appTile.registerDataRepresentation(forTypeIdentifier: UTType.dockStudioItem.identifier, visibility: .all) { done in
+            done(Data(), nil)
+            return nil
+        }
+        let files = [a, b, a].map { NSItemProvider(object: $0 as NSURL) }
+        let completed = expectation(description: "Trash receives the real file URLs once")
+        XCTAssertFalse(DockTrashButton.receiveFiles([appTile] + files, recycle: { _, _ in XCTFail("A Dock tile cannot trash its source") }, report: { _ in XCTFail() }))
+        XCTAssertTrue(DockTrashButton.receiveFiles(files, recycle: { urls, done in
+            XCTAssertEqual(urls.map { $0.resolvingSymlinksInPath().path }, [a, b].map { $0.resolvingSymlinksInPath().path })
+            done([a: URL(fileURLWithPath: "/mock-trash/note.txt")], nil)
+        }, report: { message in
+            XCTAssertEqual(message, "1 of 2 items remain in their original locations.")
+            completed.fulfill()
+        }))
+        await fulfillment(of: [completed], timeout: 5)
+    }
+
+    func testDesktopMediaLoadsLocalPhotoAndVideoPreviews() async throws {
+        let photo = folder.appendingPathComponent("Fixture photo.png")
+        try widgetsPNG().write(to: photo)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let video = folder.appendingPathComponent("Fixture video.mp4")
+        try FileManager.default.copyItem(at: root.appendingPathComponent("website/web/public/assets/companion-room.mp4"), to: video)
+        for (kind, url) in [(DesktopWidgetKind.photo, photo), (.video, video)] {
+            var widget = DesktopWidget(kind: kind, corner: .topLeft)
+            widget.fileName = url.lastPathComponent
+            widget.mediaBookmark = try url.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil)
+            XCTAssertEqual(widget.mediaURL?.standardizedFileURL.path, url.standardizedFileURL.path)
+            let host = WidgetHost(DesktopWidgetCard(widget: widget), width: 230, height: 184)
+            let ready = await IntegrationsUI.settle { host.contains(url.lastPathComponent) }
+            XCTAssertTrue(ready, "Local \(kind.rawValue) artwork should be displayed. \(host.labels())")
+            XCTAssertFalse(host.has("Media unavailable"))
+            host.close()
+        }
     }
 
     func testFolderSearchStaysResponsiveDuringAnInitialScan() async throws {

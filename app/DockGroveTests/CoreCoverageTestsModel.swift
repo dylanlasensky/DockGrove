@@ -1219,9 +1219,8 @@ private func usageResponse() throws -> UsageResponse {
     func testModelAppearanceGeometryAndOrdering() throws {
         let store = defaults()
         let model = model(store)
-        model.showClock = false; model.theme = "Pearl"; model.widthFraction = 0.5; model.notchEnabled = true
-        model.notchWidth = -10; model.alignment = 0.2; model.elevation = 0.3; model.albumColors = false; model.showUsageCard = false
-        XCTAssertEqual(store.object(forKey: "notchWidth") as? Double, model.notchWidth)
+        model.showClock = false; model.theme = "Pearl"; model.widthFraction = 0.5
+        model.alignment = 0.2; model.elevation = 0.3; model.albumColors = false; model.showUsageCard = false
         XCTAssertEqual(store.string(forKey: "theme"), "Pearl")
         _ = model.color
         model.accent = "Blue"; _ = model.color

@@ -29,6 +29,7 @@
 		31F761712F27544C36ECE570 /* DockWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = B304EA9816F22C9FADB54C6E /* DockWorkspace.swift */; };
 		3526CC9C3D0731A4F79DBFEE /* ConnectionSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F0360D77D1A795FEFA85357 /* ConnectionSettings.swift */; };
 		37507B48E0989347EEB95EAF /* DockStudioSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE15C96D2C3ACD020A3DBBEB /* DockStudioSettings.swift */; };
+		7F4A12808042F64FB471BD14 /* DesktopWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4856AC02F4E08A936F65C07 /* DesktopWidgets.swift */; };
 		382DF20114C24F6FB2302901 /* Usage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28884BE47BEE2F67BA424D5A /* Usage.swift */; };
 		3DDB55D334352D35ADFD0930 /* LicensingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86B91E7B758F46A5AB71CF30 /* LicensingTests.swift */; };
 		3F6B1D7A7A60A5FA429B47D8 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B2EF533B8F7483B3AEBFA30 /* main.swift */; };
@@ -58,11 +59,9 @@
 		7C3BBDD93BC21628CA64B304 /* AppWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F515CD3A73A66B5EBD5D3A8 /* AppWindows.swift */; };
 		7CE5FC3814C9650376BBF30D /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 028D435A5883D2B99E97CEF1 /* main.swift */; };
 		7D558C30D784144B8A84622E /* Utilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD80B2C8AE3DE4E959BBE30D /* Utilities.swift */; };
-		7E3D5B7DA0E51936EBAA0909 /* Notch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 951122A690E615B4914F8A57 /* Notch.swift */; };
 		8196857FF76BAF8031855498 /* WorkspaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 332E1C926B6356E862D61199 /* WorkspaceTests.swift */; };
 		85400A1B885790EFEFA71112 /* Licensing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6765F4C04DB77578B847C4D7 /* Licensing.swift */; };
 		895A3EB5C09976DD7E03B875 /* ReleaseVisualTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F3F052105CD1CB166A9C802 /* ReleaseVisualTests.swift */; };
-		8A20C234D07B97E988BBF532 /* NotchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A091499FFD96F94C3052064 /* NotchTests.swift */; };
 		8A4FB4A61D14ECA6CA20F63A /* CompanionDrawing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E5B6B577D089932E527682B /* CompanionDrawing.swift */; };
 		92A5B3B168820EE4BD14EA78 /* WidgetCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 420614E65977CE989ECE2BB7 /* WidgetCatalog.swift */; };
 		94369C54B85386CC2EA42B53 /* AIUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5A4662EC417E210BD054398 /* AIUsage.swift */; };
@@ -97,7 +96,7 @@
 		D2AA74E14C5F5CB426637166 /* DockLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1367AEF0EC4450BE4BFDA69D /* DockLayout.swift */; };
 		D3A48D4D5F5BA1EDA7E0AEC1 /* CompanionMotionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D462CC48950CC6D4EC45A9BC /* CompanionMotionTests.swift */; };
 		D78815F4C5CF9767443BB2B4 /* AISignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA255BDDFC87FDE0AF37F31B /* AISignIn.swift */; };
-		D887679071BECA521893915B /* NotchWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 545CBEDC6C333F8D40523374 /* NotchWorkspace.swift */; };
+		D887679071BECA521893915B /* FileDropIntake.swift in Sources */ = {isa = PBXBuildFile; fileRef = 545CBEDC6C333F8D40523374 /* FileDropIntake.swift */; };
 		D9E44ECAB5358D03BDF89CB7 /* AppsStackPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB1AABAB3BDDABEDA0D1265D /* AppsStackPopover.swift */; };
 		DE54E2227B773EBFDA68BD15 /* StoreKitTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 19B1A427FF05FC43D37F76F8 /* StoreKitTest.framework */; };
 		E1477CFE538F23D24072211C /* AlbumArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64AE3EABB9961784F3DCEF6C /* AlbumArtwork.swift */; };
@@ -151,7 +150,6 @@
 /* Begin PBXFileReference section */
 		028D435A5883D2B99E97CEF1 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		065AEA8BF1C2B5277DF7E7A5 /* GitHubWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubWidget.swift; sourceTree = "<group>"; };
-		0A091499FFD96F94C3052064 /* NotchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchTests.swift; sourceTree = "<group>"; };
 		0A6B5A156B15DAC9DECD775A /* LiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTests.swift; sourceTree = "<group>"; };
 		0AB4DD91A07199EECBA4195D /* CoreCoverageTestsWindows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreCoverageTestsWindows.swift; sourceTree = "<group>"; };
 		0B2EF533B8F7483B3AEBFA30 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
@@ -184,7 +182,7 @@
 		4C81618425D237E6DC8ABA66 /* BrandStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandStorage.swift; sourceTree = "<group>"; };
 		4CC3403F0C0955F0DEB6BD40 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		4FD0DE5609C2BC58EED77C1B /* ReviewCompanions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewCompanions.swift; sourceTree = "<group>"; };
-		545CBEDC6C333F8D40523374 /* NotchWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchWorkspace.swift; sourceTree = "<group>"; };
+		545CBEDC6C333F8D40523374 /* FileDropIntake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileDropIntake.swift; sourceTree = "<group>"; };
 		54F9DA069AA911D14B919DF7 /* BehaviorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BehaviorTests.swift; sourceTree = "<group>"; };
 		553A5C8F82574217746164A6 /* BenchmarkCompanions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchmarkCompanions.swift; sourceTree = "<group>"; };
 		58DE772FC54AB1898E5C58D0 /* DockBehavior.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockBehavior.swift; sourceTree = "<group>"; };
@@ -211,7 +209,6 @@
 		8F0360D77D1A795FEFA85357 /* ConnectionSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionSettings.swift; sourceTree = "<group>"; };
 		902009151D4FE7E304EB7545 /* AssetCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssetCatalogTests.swift; sourceTree = "<group>"; };
 		93275E4BCF8EE05F7EF39600 /* SettingsCoverageTestsControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsCoverageTestsControls.swift; sourceTree = "<group>"; };
-		951122A690E615B4914F8A57 /* Notch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notch.swift; sourceTree = "<group>"; };
 		959381E1CEC2DD92A351123B /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		97D781A8300C943F4EAA5CF4 /* MusicPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlayer.swift; sourceTree = "<group>"; };
 		9D4A477B5E631361E7B47039 /* DockCoverageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockCoverageTests.swift; sourceTree = "<group>"; };
@@ -254,6 +251,7 @@
 		E629E58ED3BC8179A2FE812C /* CompanionSpriteKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionSpriteKit.swift; sourceTree = "<group>"; };
 		E798B5F7ED77F5A5570926C9 /* LocalAIUsageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalAIUsageTests.swift; sourceTree = "<group>"; };
 		EE15C96D2C3ACD020A3DBBEB /* DockStudioSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockStudioSettings.swift; sourceTree = "<group>"; };
+		B4856AC02F4E08A936F65C07 /* DesktopWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopWidgets.swift; sourceTree = "<group>"; };
 		F01050C72F9E19456F3040AE /* ValidateLicenseConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ValidateLicenseConfig.swift; sourceTree = "<group>"; };
 		F0D9BBEF866AFD6BFB2CFCED /* Toolkit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Toolkit.swift; sourceTree = "<group>"; };
 		F14CB8467017BE6DBCEA6432 /* AppManagementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppManagementTests.swift; sourceTree = "<group>"; };
@@ -404,7 +402,6 @@
 				86B91E7B758F46A5AB71CF30 /* LicensingTests.swift */,
 				0A6B5A156B15DAC9DECD775A /* LiveTests.swift */,
 				E798B5F7ED77F5A5570926C9 /* LocalAIUsageTests.swift */,
-				0A091499FFD96F94C3052064 /* NotchTests.swift */,
 				C4904053D8307F2A2243C5F7 /* SelfTests.swift */,
 				5CBC25BDF1585CD7262E2D2C /* SettingsCoverageTests.swift */,
 				331A7DC002A47D7B4DEF9C1A /* SettingsCoverageTestsAI.swift */,
@@ -456,6 +453,7 @@
 				E294424534B94B9727CA7D26 /* DockStudioModel.swift */,
 				FEC7498622CA5BEC5CCABC12 /* DockStudioPreviews.swift */,
 				EE15C96D2C3ACD020A3DBBEB /* DockStudioSettings.swift */,
+				B4856AC02F4E08A936F65C07 /* DesktopWidgets.swift */,
 				B304EA9816F22C9FADB54C6E /* DockWorkspace.swift */,
 				83B45B52FEB8C0D89A32032C /* DragPaging.swift */,
 				5E6FA1428CD2FF22BC0255EA /* ExtraWidgets.swift */,
@@ -468,8 +466,7 @@
 				97D781A8300C943F4EAA5CF4 /* MusicPlayer.swift */,
 				FEACD4DA5351A86D27CCC9B4 /* NativeStudioDragSource.swift */,
 				BF37F4006A36C18DF88B3019 /* NativeTests.swift */,
-				951122A690E615B4914F8A57 /* Notch.swift */,
-				545CBEDC6C333F8D40523374 /* NotchWorkspace.swift */,
+				545CBEDC6C333F8D40523374 /* FileDropIntake.swift */,
 				CF315E7A94B62685E3919BB7 /* Purchases.swift */,
 				CEAFDE06F3C62D74A547C217 /* PurchaseViews.swift */,
 				0F3F052105CD1CB166A9C802 /* ReleaseVisualTests.swift */,
@@ -751,6 +748,7 @@
 				A139E9A4BA74FE8C6560C330 /* DockStudioModel.swift in Sources */,
 				995213759A74A87ACD035239 /* DockStudioPreviews.swift in Sources */,
 				37507B48E0989347EEB95EAF /* DockStudioSettings.swift in Sources */,
+				7F4A12808042F64FB471BD14 /* DesktopWidgets.swift in Sources */,
 				31F761712F27544C36ECE570 /* DockWorkspace.swift in Sources */,
 				4915E281DBED7D2CEBDEBED1 /* DragPaging.swift in Sources */,
 				5F8F3912198D7C0DD155F911 /* ExtraWidgets.swift in Sources */,
@@ -763,8 +761,7 @@
 				614BE5956AAEE5729030EA2F /* MusicPlayer.swift in Sources */,
 				156F73A14111B208480613BB /* NativeStudioDragSource.swift in Sources */,
 				6EF96A8D3F2A93FD6B61F75D /* NativeTests.swift in Sources */,
-				7E3D5B7DA0E51936EBAA0909 /* Notch.swift in Sources */,
-				D887679071BECA521893915B /* NotchWorkspace.swift in Sources */,
+				D887679071BECA521893915B /* FileDropIntake.swift in Sources */,
 				4591A5D0F200457DE2B97F6A /* PurchaseViews.swift in Sources */,
 				4581800EBEA10D77632A03F0 /* Purchases.swift in Sources */,
 				895A3EB5C09976DD7E03B875 /* ReleaseVisualTests.swift in Sources */,
@@ -810,7 +807,6 @@
 				3DDB55D334352D35ADFD0930 /* LicensingTests.swift in Sources */,
 				5FF4A21B87B08B4733BD572B /* LiveTests.swift in Sources */,
 				1428B81F7E1E683795635C8E /* LocalAIUsageTests.swift in Sources */,
-				8A20C234D07B97E988BBF532 /* NotchTests.swift in Sources */,
 				216DAA53DA1DBBB9268A6907 /* SelfTests.swift in Sources */,
 				B442981A1AE94B1C6530AE24 /* SettingsCoverageTests.swift in Sources */,
 				99AD93EDE23D59C5CAC8A5A2 /* SettingsCoverageTestsAI.swift in Sources */,

@@ -4,7 +4,7 @@ import Combine
 /// A page contains whole tiles only. Navigation and Settings are outside the page.
 struct DockPageLayout {
     static let gap: CGFloat = 10
-    static let chrome: CGFloat = 210 // padding, previous/next, count, window shelf and Settings
+    static let chrome: CGFloat = 252 // padding, paging, window shelf, Trash and Settings
     static func pages(widths: [CGFloat], available: CGFloat) -> [[Int]] {
         guard !widths.isEmpty else { return [[]] }
         let capacity = max(1, available)
@@ -46,7 +46,7 @@ enum DockEntry: Identifiable {
 /// Per-Dock, short-lived keyboard session. Tile identifiers keep selection stable when a
 /// running app disappears or a resize moves its tile onto a different page.
 @MainActor final class DockKeyboardNavigation: ObservableObject {
-    static let windows = "dock:windows", settings = "dock:settings", activation = "dock:activation"
+    static let windows = "dock:windows", trash = "dock:trash", settings = "dock:settings", activation = "dock:activation"
     @Published private(set) var selection: String?
     @Published private(set) var reorderFeedback: String?
     private(set) var active = false
@@ -59,7 +59,7 @@ enum DockEntry: Identifiable {
     func layout(pages: [[String]], currentPage: Int, unlocked: Bool) {
         self.pages = pages
         self.currentPage = currentPage
-        controls = unlocked ? [Self.windows, Self.settings] : [Self.activation, Self.settings]
+        controls = unlocked ? [Self.windows, Self.trash, Self.settings] : [Self.activation, Self.settings]
         if active, !ordered.contains(where: { $0 == selection }) { selectInitial() }
     }
 
