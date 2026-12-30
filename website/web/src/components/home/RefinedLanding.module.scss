@@ -1724,6 +1724,8 @@ button.tile:active {
   animation-play-state: running;
 }
 .dragon {
+  background-size: contain;
+  background-position: center;
   animation:
     dragonSway 7s ease-in-out infinite alternate,
     dragonLift 3.8s ease-in-out infinite alternate;
@@ -2345,4 +2347,22 @@ button.tile:active {
   .featurePreview .apps img { width: 39px; }
   .heroCopy { padding-top: 0; }
   .stageCaption { padding-top: 12px; }
+}
+.extraPreviews {
+  max-width: 1050px;
+  padding: clamp(52px, 8vw, 104px) clamp(20px, 5vw, 64px);
+  margin-inline: auto;
+  > h2 { margin: 0 0 8px; font-size: clamp(29px, 4vw, 48px); letter-spacing: -0.045em; }
+  > p { margin: 0 0 25px; color: var(--muted, currentColor); }
+}
+
+.previewDetails {
+  border-top: 1px solid color-mix(in srgb, currentColor 17%, transparent);
+  &:last-child { border-bottom: 1px solid color-mix(in srgb, currentColor 17%, transparent); }
+  > summary {
+    padding: 16px 3px;
+    min-height: 48px;
+    cursor: pointer;
+    font-weight: 650;
+  }
 }

@@ -53,7 +53,6 @@ import SwiftUI
     precondition(model.apps.count == 1)
     try runWidgetShapeTests()
     try runToolbarSizeTests()
-    try runNotchTests(output: nil)
     print("PASS: studio insertion/reordering, duplicate prevention, remove/undo, persistence, invalid targets/paths, purchase enforcement and drag payload round-trip")
 }
 

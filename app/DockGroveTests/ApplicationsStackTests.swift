@@ -1072,6 +1072,7 @@ import SwiftUI
           - name: Bare
             path: /Apps/Bare.app
             aliases: [first, "second", third]
+            links: [/Apps/Alias.app, "/Apps/Alias, Two.app"]
           - name: Single
             path: /Apps/Single.app
             aliases: solo
@@ -1083,6 +1084,7 @@ import SwiftUI
             aliases: ["unterminated]
         """)
         XCTAssertEqual(edited.map(\.aliases), [["first", "second", "third"], ["solo"], [], ["\"unterminated"]])
+        XCTAssertEqual(edited.first?.linkedPaths, ["/Apps/Alias.app", "/Apps/Alias, Two.app"])
         XCTAssertEqual(edited.last?.name, "", "an unterminated quoted scalar reads as empty")
     }
 

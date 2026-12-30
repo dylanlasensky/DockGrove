@@ -110,8 +110,7 @@ enum DockGeometry {
         AppsLauncher.shared.close(ownedBy: dock.model)
         AppsStackPopover.shared.close(ownedBy: dock.model)
         dock.panel.orderOut(nil); dock.settings.orderOut(nil); dock.model.companionWindow?.close(); dock.model.toolkit.windows.overviewWindow?.close(); dock.model.toolkit.voiceMemo.stop()
-        // Full widget controls retain their model through the hosting view. Dismantle
-        // that view as well as closing its window so a removed dock cannot keep polling.
+        // Release the per-app window overview and its hosted controls with the removed Dock.
         dock.model.appPickerWindow?.makeFirstResponder(nil)
         dock.model.appPickerWindow?.close()
         dock.model.appPickerWindow?.contentView = nil

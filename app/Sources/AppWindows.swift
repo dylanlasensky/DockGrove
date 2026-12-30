@@ -69,7 +69,7 @@ extension DockModel {
     }
     func acceptFiles(_ providers: [NSItemProvider], for app: DockApp) -> Bool {
         guard canUseFeatures else { return false }
-        return NotchFileIntake.receive(providers) { [weak self] urls in
+        return FileDropIntake.receive(providers) { [weak self] urls in
             guard let self, self.canUseFeatures, !urls.isEmpty else { return }
             DockSystemEffect.handler(.openFiles(urls, application: app.url) { _, error in
                 if error != nil {

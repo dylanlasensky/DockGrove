@@ -361,14 +361,17 @@ enum AppIndexYAML {
         let separator: (Character) -> Bool = { $0 == " " || $0 == "," }
         var rest = Substring(value.dropFirst().dropLast()).drop(while: separator)
         while !rest.isEmpty {
-            if rest.hasPrefix("\""), let (item, remainder) = quoted(String(rest)) { items.append(item); rest = remainder }
-            else {
-                let end = rest.firstIndex(of: ",") ?? rest.endIndex
-                items.append(rest[..<end].trimmingCharacters(in: .whitespaces)); rest = rest[end...]
-            }
-            rest = rest.drop(while: separator)
+            let (item, remainder) = listItem(rest)
+            items.append(item)
+            rest = remainder.drop(while: separator)
         }
         return items
+    }
+
+    private static func listItem(_ text: Substring) -> (String, Substring) {
+        if text.hasPrefix("\""), let item = quoted(String(text)) { return item }
+        let end = text.firstIndex(of: ",") ?? text.endIndex
+        return (text[..<end].trimmingCharacters(in: .whitespaces), text[end...])
     }
 }
 

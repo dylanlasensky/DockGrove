@@ -242,7 +242,7 @@ struct DockProfile: Codable, Identifiable {
     @Published var storage = ""
     let pet: Companion
     let monitor = SystemMonitor()
-    // A chart and one or more detail panels can be mounted independently on the Dock and notch.
+    // A chart and one or more detail panels can be mounted independently on the Dock.
     enum SystemReader { case chart, details }
     private var systemReaders: [UUID: SystemReader] = [:]
     let audio = AudioControl()

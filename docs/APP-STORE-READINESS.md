@@ -58,11 +58,11 @@ Two further facts drive most of the table below.
 | Restart the Dock (`killall Dock`) | `DockBehavior.swift:226` | **Cannot ship** | Signals outside the app's own sandbox are not allowed (`application.sb:791`). Terminating other apps is on the forbidden list. |
 | Restore Apple Dock, journal, `--restore-dock` | `DockBehavior.swift:126-200`; `App.swift:331-343`, `:368-377`, `:395-398` | Remove | No purpose without replacement. `applicationShouldTerminate` runs the restore on every quit (`App.swift:370`), so it must be compiled out, not just hidden. |
 | Floating dock panels, extra docks, auto-hide, edge reveal | `App.swift:264-323`; `DockWorkspace.swift` | **Keep** | Own windows and `NSEvent.mouseLocation` need no permission. In this mode the native Dock can still reveal at the bottom edge; the comment at `DockBehavior.swift:172` explains why replacement delays it. Dock on another edge, or offer a button to Desktop & Dock settings and let the user turn on auto-hide themselves. |
-| Overlap and full-screen detection (`CGWindowListCopyWindowInfo`) | `App.swift:118`, `:301-311`; `Notch.swift:270`, `:286-300` | **Keep** | Reads only owner PID, layer, alpha and bounds, not window names, so no Screen Recording permission should be needed. **Unknown** whether all of these fields stay populated in a sandbox. Test it. |
+| Overlap and full-screen detection (`CGWindowListCopyWindowInfo`) | `App.swift` | **Keep** | Reads only owner PID, layer, alpha and bounds, not window names, so no Screen Recording permission should be needed. **Unknown** whether all of these fields stay populated in a sandbox. Test it. |
 | List, move, resize, focus, minimize windows through AX | `WindowManager.swift:37-60`, `:119-141`, `:147-154`, `:212-250`, `:290-311` | **Cannot ship** | See [Accessibility](#accessibility). Removes the Windows widget and the window overview button (`Views.swift:64`), "Show All Windows" (`Views.swift:302`), and the `AXIsProcessTrusted` prompts. |
 | Window snapping | `WindowSnapper.swift:128-142` | **Cannot ship** as written | Same. |
-| Global Esc (`addGlobalMonitorForEvents(.keyDown)`) | `Notch.swift:132-135`; `WindowSnapper.swift:34` | **Rework** | Apple: "Key-related events may only be monitored if accessibility is enabled or if your application is trusted" ([docs](https://developer.apple.com/documentation/appkit/nsevent/addglobalmonitorforevents(matching:handler:))). It would silently do nothing. Keep the local monitor at `Notch.swift:128-131`. |
-| Global mouse monitors | `Notch.swift:125`; `ApplicationsStack.swift:158`; `AppsStackPopover.swift:248` | **Keep** | The documentation restricts key events only. |
+| Global Esc (`addGlobalMonitorForEvents(.keyDown)`) | `WindowSnapper.swift` | **Rework** | Apple documents an Accessibility requirement for global key monitoring. [NSEvent documentation](https://developer.apple.com/documentation/appkit/nsevent/addglobalmonitorforevents(matching:handler:)) |
+| Global mouse monitors | `ApplicationsStack.swift`; `AppsStackPopover.swift` | **Keep** | The documentation restricts key events only. |
 | Carbon hot key (⌥⌘D) | `DockBehavior.swift:86-119` | **Keep** | Needs no Accessibility permission. |
 | CGEvent tap | None found | Not applicable | The brief listed one; `app/Sources` has no `CGEvent`, `tapCreate` or `IOHID` use. |
 | `launchctl`, LaunchAgents | None found | Not applicable | Login startup uses `SMAppService` only. |
@@ -112,11 +112,10 @@ No direct read of `~/.claude/` credentials was found. The home reads are the CLI
 
 | Feature | Code | Status | Notes |
 | --- | --- | --- | --- |
-| File shelf, notch tray | `Toolkit.swift:15`, `:32-35`, `:159-162`; `Notch.swift:214-238`; `NotchWorkspace.swift` | **Rework** | Picked or dropped files work for the session, but `files` stores plain path strings, so access is lost after relaunch. Store security-scoped bookmarks with `com.apple.security.files.bookmarks.app-scope`, and bracket each use with `startAccessingSecurityScopedResource`. |
+| File Shelf | `Toolkit.swift`; `FileDropIntake.swift` | **Rework** | The direct build stores file bookmarks to follow Finder moves. Verify persistent access in the sandboxed build with app-scoped bookmarks and access around each file operation. |
 | Folders & Downloads widget | `Utilities.swift:64`, `:120-126`; `UtilityViews.swift:35-41` | **Rework** | The default `~/Downloads` is built from the home directory. "Up" walks outside the granted folder and will fail. Use the Downloads entitlement or require a picked folder, and limit "Up". |
 | Layout import and export | `Model.swift:129-136`, `:294-309` | **Keep** | Save and open panels. |
 | Voice memos | `ExtraWidgets.swift:129-211`; `Info.plist:48` | **Keep** | `device.audio-input`. Files land in the container, so "All recordings in Finder" (`ExtraWidgets.swift:227`) opens a container path. Test it. |
-| AirDrop tray | `Notch.swift:183-196` | **Keep**, test | `NSSharingService`. |
 | Clipboard history | `Toolkit.swift:92`, `:147-153`; `ToolViews.swift:209` | **Keep**, test | Opt-in, in memory. `NSPasteboard.AccessBehavior` exists since macOS 15.4 (SDK header). [Reports](https://mjtsai.com/blog/2025/05/12/pasteboard-privacy-preview-in-macos-15-4) say the prompt is off by default as of macOS 26. **Unknown** for macOS 27 and for a timer-driven reader. Polling once a second is also a 2.4.2 point. |
 | Screenshot | `Utilities.swift:138`, `:147-155` | **Keep**, test | `application.sb:44-45` has a specific rule for `/usr/sbin/screencapture` interactive mode, so this looks intended to work. Test it. The fallback is the existing Screenshot.app button (`UtilityViews.swift:116`). |
 | Color picker | `Utilities.swift:187` | **Keep** | `NSColorSampler`. |
@@ -128,7 +127,6 @@ No direct read of `~/.claude/` credentials was found. The home reads are the CLI
 | System stats (CPU, memory, network, battery) | `SystemMonitor.swift:31-63`; `Toolkit.swift:223-235` | **Keep**, test | Public Mach, `getifaddrs` and IOKit calls. |
 | Audio output and volume | `SystemMonitor.swift:78-114` | **Unknown** | CoreAudio writes. Likely fine; test it. |
 | Keychain | `AIUsage.swift:141-166` | **Keep** | |
-| Notch panel | `Notch.swift`; `NotchWorkspace.swift` | **Keep** | Public `NSScreen` API. See Private API. |
 | Companions, clock, notes, tasks, habits, timers, converters | Various | **Keep** | Local. |
 | Network generally | All `URLSession` use | **Keep** | `network.client`. |
 
@@ -155,7 +153,6 @@ Items worth attention:
 | `"AXFullScreen"` | `WindowManager.swift:172`; `WindowSnapper.swift:139` | Same. Only `kAXFullScreenButtonAttribute` is public. |
 | `autohide-delay` Dock preference | `DockBehavior.swift:136` | Undocumented preference. Goes away with Dock replacement. |
 | `x-apple.systempreferences:` extension IDs | `UtilityViews.swift:124-128`; `CalendarWidget.swift:98` | Not documented API and can break between macOS releases. Low risk. Keep a fallback. |
-| Notch positioning | `Notch.swift:18` | Uses public `safeAreaInsets` and `auxiliaryTopLeftArea`. A panel at `.statusBar` level near the menu bar is public API. The concern, if any, is 2.5.9, not 2.5.1. |
 | Synthetic `NSEvent` within own window | `App.swift:68`, `:89` | Sent only to DockGrove's own window. Public API. |
 | Test code in the shipping target | `NativeTests.swift`; `ReleaseVisualTests.swift`; `App.swift:128`, `:233` | `--native-test <path>` runs a test harness from the production binary, and it uses `Selector(("selectAll:"))`. Exclude both files from store builds. |
 
@@ -178,7 +175,7 @@ Text is from the current [App Review Guidelines](https://developer.apple.com/app
 | **2.5.1** | Public APIs, used as intended | See table above | Passes after AX removal |
 | **2.5.2** | No reading or writing outside the container, no executing code that changes features "including other apps" | Fails: `~/.claude/settings.json`, Terminal script, `/bin/sh -c`, CLIs | Passes if removed |
 | **2.5.8** | "Apps that create alternate desktop/home screen environments will be rejected." | **High risk.** The product is pitched as a Dock replacement | **Real risk.** The largest unknown. A dock with app launching and pinned apps may be read this way. No source found applying 2.5.8 to a Mac dock, so this is a reading of the text, not precedent |
-| **2.5.9** | Apps that "alter or disable the functions of standard switches ... or other native user interface elements or behaviors will be rejected" | **High risk**: disabling the native Dock | Lower, because the Dock is left alone. A notch overlay may draw attention |
+| **2.5.9** | Apps that "alter or disable the functions of standard switches ... or other native user interface elements or behaviors will be rejected" | High risk from disabling the native Dock | Lower risk when the native Dock stays available |
 | **2.4.2** | Efficient power use | A 0.2 s timer calls `CGWindowListCopyWindowInfo` (`App.swift:209`, `:285`), plus 1 s (`Toolkit.swift:119`). Measure it | Measure it |
 | **3.1.1** | Unlocking features must use in-app purchase. No "license keys" | Fails in Commercial | Passes with StoreKit |
 | **3.1.1(a)/3.1.3** | Links to external purchase are limited, with a US-storefront carve-out | "Buy" opens the website (`Licensing.swift:221`; `:238`) | The carve-out allows links on the US storefront only, and it does **not** lift the license-key ban. Remove the whole flow |
@@ -298,7 +295,6 @@ Declare `NSPrivacyTracking` false, no tracking domains, and collected data types
 | Windows widget, window overview button, Show All Windows, snapping | Yes | **No** (lead: System Events target, move and size only, untested) |
 | Open at Login for other apps | Yes | **No** |
 | Open at Login for DockGrove | Yes | Yes |
-| Notch shelf and AirDrop | Yes | Yes, with bookmarks and no global Esc |
 | Apple Music | Yes | Probably, after a spike |
 | Spotify | Yes | **Not without an exception or a Web API rewrite** |
 | Calendar, Reminders, Weather, voice memo, clipboard | Yes (Weather needs a Developer ID profile) | Yes |

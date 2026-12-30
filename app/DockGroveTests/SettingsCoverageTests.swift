@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 @testable import DockGrove
 
 @MainActor final class SettingsCoverageTests: XCTestCase {
@@ -651,7 +652,7 @@ import AppKit
         XCTAssertTrue(StudioSettingsTask.matches("pet", primary: true, activated: true).isEmpty, "A generic pet search should still take Return to the widget library")
         XCTAssertEqual(StudioSettingsTask.matches("dark mode", primary: true, activated: true).first?.title, "Theme & color")
         XCTAssertEqual(StudioSettingsTask.matches("log in", primary: true, activated: true).first?.title, "Display & login")
-        XCTAssertTrue(StudioSettingsTask.matches("notch", primary: false, activated: true).isEmpty)
+        XCTAssertTrue(StudioSettingsTask.matches("notch", primary: true, activated: true).isEmpty)
         XCTAssertTrue(StudioSettingsTask.matches("snap windows", primary: false, activated: true).isEmpty)
         XCTAssertEqual(StudioSettingsTask.matches("", primary: true, activated: false).map(\.section), [.purchases])
     }
@@ -672,8 +673,111 @@ import AppKit
     }
 
     func testSectionMetadata() {
-        XCTAssertEqual(Set(StudioSection.allCases.map(\.icon)).count, 6)
-        XCTAssertEqual(Set(StudioSection.allCases.map(\.subtitle)).count, 6)
+        XCTAssertEqual(Set(StudioSection.allCases.map(\.icon)).count, StudioSection.allCases.count)
+        XCTAssertEqual(Set(StudioSection.allCases.map(\.subtitle)).count, StudioSection.allCases.count)
+        XCTAssertEqual(StudioSettingsTask.matches("desktop photo", primary: true, activated: true).first?.section, .widgets)
+    }
+
+    func testDesktopWidgetSettingsSaveStyleAndKeepCornersDistinct() throws {
+        let suite = "DesktopWidgetsTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = DesktopWidgetStore(defaults: defaults)
+        XCTAssertTrue(store.widgets.isEmpty)
+        store.add(.calendar)
+        store.add(.photo)
+        store.add(.video)
+        store.add(.calendar)
+        store.add(.photo)
+        XCTAssertEqual(store.widgets.map(\.kind), [.calendar, .photo, .video, .calendar])
+        XCTAssertEqual(Set(store.widgets.map(\.corner)).count, 4)
+        store.widgets[0].font = .mono
+        store.widgets[0].surface = .dark
+        store.widgets[0].accent = "#A17CFF"
+        let restored = DesktopWidgetStore(defaults: defaults)
+        XCTAssertEqual(restored.widgets, store.widgets)
+        let visible = CGRect(x: -800, y: 45, width: 800, height: 560)
+        let frames = restored.widgets.map { $0.corner.frame(in: visible) }
+        for (index, frame) in frames.enumerated() {
+            XCTAssertTrue(visible.contains(frame))
+            XCTAssertFalse(frames.dropFirst(index + 1).contains { $0.intersects(frame) })
+        }
+        let host = SettingsHarness(DesktopWidgetSettings(store: restored, openDockWidgets: {}), width: 650, height: 800)
+        defer { host.close() }
+        XCTAssertNotNil(host.element("Browse Dock widgets"))
+        XCTAssertNotNil(host.element("Remove Photo"))
+        let well = try XCTUnwrap(host.views(NSColorWell.self).first)
+        well.color = .systemRed
+        if let action = well.action { NSApp.sendAction(action, to: well.target, from: well) }
+        host.settle()
+        XCTAssertEqual(restored.widgets[0].accent, AccentPalette.hex(Color(nsColor: .systemRed)))
+        host.press("Remove Photo")
+        XCTAssertEqual(restored.widgets.count, 3)
+        XCTAssertEqual(restored.nextCorner, .topRight)
+    }
+
+    func testDesktopWidgetWindowsStayOnDesktopAndClose() throws {
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let controller = DesktopWidgetWindows()
+        var widget = DesktopWidget(kind: .calendar, corner: .bottomRight)
+        let id = NSUserInterfaceItemIdentifier("DockGrove.desktop.\(widget.id)")
+        defer { controller.update([], on: nil) }
+        controller.update([widget], on: screen)
+        let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier == id })
+        XCTAssertEqual(panel.frame, widget.corner.frame(in: screen.visibleFrame))
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertFalse(panel.isKeyWindow)
+        XCTAssertLessThan(panel.level.rawValue, NSWindow.Level.normal.rawValue)
+        widget.corner = .topLeft
+        controller.update([widget], on: screen)
+        XCTAssertEqual(panel.frame, widget.corner.frame(in: screen.visibleFrame))
+        controller.update([], on: nil)
+        XCTAssertFalse(panel.isVisible)
+    }
+
+    func testDesktopWidgetSettingsAddAndSelectMedia() throws {
+        let folder = try widgetsTempDir("DesktopMediaSettings")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let photo = folder.appendingPathComponent("Test Photo.png")
+        try widgetsPNG().write(to: photo)
+        let store = DesktopWidgetStore(defaults: widgetDefaults())
+        store.add(.photo)
+        var selection: URL?
+        var fileTypes: [[UTType]] = []
+        let view = DesktopWidgetSettings(store: store, openDockWidgets: {}, selectFile: { _, types in
+            fileTypes.append(types)
+            return selection
+        })
+        let host = WidgetHost(view, width: 680, height: 900)
+        defer { host.close() }
+        host.press("Choose photo…")
+        XCTAssertNil(store.widgets.first?.mediaBookmark)
+
+        selection = URL(string: "https://example.invalid/photo.png")
+        host.press("Choose photo…")
+        XCTAssertTrue(host.has("Couldn’t add this file. Choose an available local photo or video."))
+        XCTAssertNil(store.widgets.first?.mediaBookmark)
+
+        selection = photo
+        host.press("Choose photo…")
+        XCTAssertEqual(store.widgets.first?.mediaURL?.resolvingSymlinksInPath(), photo.resolvingSymlinksInPath())
+        XCTAssertEqual(store.widgets.first?.fileName, photo.lastPathComponent)
+        XCTAssertFalse(host.has("Couldn’t add this file. Choose an available local photo or video."))
+
+        let addMenu = try XCTUnwrap(host.elements().first { WidgetHost.role($0) == "AXMenuButton" })
+        host.pick("Video") { _ = WidgetHost.axBool(addMenu, "accessibilityPerformPress") }
+        XCTAssertEqual(store.widgets.map(\.kind), [.photo, .video])
+        selection = nil
+        host.press("Choose video…")
+        XCTAssertEqual(fileTypes, [[.image], [.image], [.image], [.movie, .video]])
+    }
+
+    func testDesktopWidgetSettingsOpenTheDockWidgetLibrary() throws {
+        let model = DockModel(defaults: widgetDefaults())
+        let studio = settings(model, .widgets)
+        defer { studio.close() }
+        studio.press("Browse Dock widgets")
+        XCTAssertNotNil(studio.textFields().first { $0.placeholderString == "Search widgets or tasks" })
     }
 
     func testCompanionSampleRendersWithoutStartingAnAnimation() throws {
@@ -1022,17 +1126,6 @@ import AppKit
         if let action = well.action { NSApp.sendAction(action, to: well.target, from: well) }
         harness.settle()
         XCTAssertTrue(model.accent.hasPrefix("#"))
-    }
-
-    func testAppearanceWithNotchRenders() throws {
-        let model = makeSettingsModel(self)
-        let harness = settings(model, .appearance, height: 780)
-        defer { harness.close() }
-        let panes = try XCTUnwrap(harness.segments().first)
-        XCTAssertEqual(panes.segmentCount, 4)
-        harness.select(3, in: panes)
-        harness.press("Compact")
-        XCTAssertEqual(model.notchWidth, 640)
     }
 
     func testBehaviorRendersInSettings() {

@@ -56,8 +56,6 @@ struct ShelfShortcutRow: View {
     @Environment(\.widgetEffects) private var effects
     let key: String
     @Binding var previewURL: URL?
-    var inNotch = false
-    var removed: () -> Void = {}
     @State private var file: URL?
     @State private var checked = false
     @State private var icon: NSImage?
@@ -66,13 +64,13 @@ struct ShelfShortcutRow: View {
     private var name: String { (file ?? kit.lastKnownShelfURL(key)).lastPathComponent }
 
     var body: some View {
-        HStack(spacing: inNotch ? 14 : 8) {
+        HStack(spacing: 8) {
             Button(action: openFile) {
                 HStack(spacing: 8) {
                     Group {
                         if let icon { Image(nsImage: icon).resizable() }
                         else { Image(systemName: "doc").resizable().scaledToFit() }
-                    }.frame(width: inNotch ? 36 : 24, height: inNotch ? 36 : 24)
+                    }.frame(width: 24, height: 24)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(name).lineLimit(1).truncationMode(.middle)
@@ -103,13 +101,9 @@ struct ShelfShortcutRow: View {
                     Button(action: previewFile) { Image(systemName: "eye") }
                         .help("Quick Look (Space)").accessibilityLabel("Quick Look " + name)
                 }
-                if !inNotch {
-                    Button(action: revealFile) { Image(systemName: "folder") }.help("Reveal in Finder").accessibilityLabel("Reveal " + name + " in Finder")
-                }
+                Button(action: revealFile) { Image(systemName: "folder") }.help("Reveal in Finder").accessibilityLabel("Reveal " + name + " in Finder")
             }
-            if !inNotch {
-                Button(action: remove) { Image(systemName: "xmark") }.help("Remove shortcut").accessibilityLabel("Remove " + name + " from shelf")
-            }
+            Button(action: remove) { Image(systemName: "xmark") }.help("Remove shortcut").accessibilityLabel("Remove " + name + " from shelf")
         }
         .onDrag(dragItem)
         .contextMenu {
@@ -181,7 +175,6 @@ struct ShelfShortcutRow: View {
 
     private func remove() {
         kit.removeShelfFiles([key])
-        removed()
     }
 }
 
@@ -290,7 +283,7 @@ struct DockWidgetMenu: View {
     }
 }
 
-/// A widget's expanded contents; also hosted on its own by the notch and connection settings.
+/// A widget's expanded contents; also hosted in connection settings.
 struct ToolTileContents: View {
     let kind: ToolKind
     @ObservedObject var model: DockModel
@@ -373,7 +366,7 @@ struct ToolTileContents: View {
                 .frame(maxWidth: .infinity).padding(20).background(model.color.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
                 .onDrop(of: [.fileURL], isTargeted: nil) { providers in
                     guard model.canAccess(.files) else { return false }
-                    return NotchFileIntake.receive(providers) { urls in
+                    return FileDropIntake.receive(providers) { urls in
                         guard model.canAccess(.files) else { return }
                         for url in urls { kit.addFile(url) }
                     }
