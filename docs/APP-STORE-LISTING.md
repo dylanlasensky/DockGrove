@@ -300,7 +300,6 @@ All are off until the user acts. None involve a DockGrove server. The providers 
 | Web search | Query, through the browser | Chosen search engine | None | None |
 | Window management | Nothing. Titles read through Accessibility. | None | None | In memory |
 | Clipboard | Nothing | None | None | In memory, cleared on quit |
-| AirDrop | User-selected files, through the macOS share service | Chosen device | None | Tray shortcuts |
 
 Under 5.1.2(i), personal data shared with third-party AI needs clear disclosure and explicit permission. DockGrove sends no prompts or responses. It does send an organization admin key to the provider the user chose, which the Connections card makes explicit. State this in the privacy policy.
 
@@ -374,12 +373,12 @@ Labels are voluntary today, and Apple says they'll become required with notice. 
 | Feature | Mac | Code evidence | Gaps | Draft |
 | --- | --- | --- | --- | --- |
 | VoiceOver | Yes | 67 `accessibilityLabel` uses, 15 trait uses, decorative images hidden. App tiles and page arrows are labeled. | No VoiceOver test recorded. Most interaction is hover, click and drag on a nonactivating panel. No announcements for status changes found. | Unverified, don't claim |
-| Voice Control | Yes | Benefits from the same labels. Right-click move commands exist as a drag alternative. | No test recorded. Hover-revealed notch and auto-hide need spoken alternatives. | Unverified, don't claim |
+| Voice Control | Yes | Benefits from the same labels. Right-click move commands exist as a drag alternative. | No test recorded. Auto-hide needs a spoken alternative. | Unverified, don't claim |
 | Larger Text | Not on Mac | Not applicable | | Not offered |
-| Dark Interface | Yes | Glass and Graphite themes use a dark scheme. Automatic follows macOS. The notch is dark. Settings follow the theme. | Contrast in dark mode with Increase Contrast not measured. | Candidate, unverified |
+| Dark Interface | Yes | Glass and Graphite themes use a dark scheme. Automatic follows macOS. Settings follow the theme. | Contrast in dark mode with Increase Contrast not measured. | Candidate, unverified |
 | Differentiate Without Color Alone | Yes | Text labels on most states | No reference to the system setting. The status of running indicators, drop targets and charts hasn't been tested in Grayscale. | Unverified, don't claim |
 | Sufficient Contrast | Yes | Dock plate border strengthens with Increase Contrast. Reduce Transparency adds an opaque plate and stronger widget backgrounds. | The contrast check touches only the plate border. No 4.5:1 or 3:1 measurements for native UI. Translucent glass and 92 accents make this harder. | Unverified, don't claim |
-| Reduced Motion | Yes | Respected on the tile hover, notch pages, Studio panels, and companions (rest pose, 1 fps). `docs/COMPANION-REVIEW.md` records a test. | Ungated: Applications stack reveal and hover springs (`ApplicationsStack.swift` lines 28, 299, 457, 479) and tile reorder (`Views.swift` line 88). Decorative springs must stop. | Candidate after those fixes |
+| Reduced Motion | Yes | Respected on the tile hover, Studio panels, and companions (rest pose, 1 fps). `docs/COMPANION-REVIEW.md` records a test. | Ungated: Applications stack reveal and hover springs (`ApplicationsStack.swift` lines 28, 299, 457, 479) and tile reorder (`Views.swift` line 88). Decorative springs must stop. | Candidate after those fixes |
 | Captions | Yes | No video and no spoken content from the developer. Voice memos are the user's own. | | Not applicable |
 | Audio Descriptions | Yes | No video | | Not applicable |
 
