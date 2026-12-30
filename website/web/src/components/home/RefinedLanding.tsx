@@ -9,7 +9,6 @@ import AppearanceStudio, {accentVars, signature, type Light, type Mood} from "./
 import DockSizeShowcase from "./DockSizeShowcase";
 import CompanionRoomPreview from "./CompanionRoomPreview";
 import LauncherShowcase from "./LauncherShowcase";
-import NotchShowcase from "./NotchShowcase";
 import WindowShelfPreview from "./WindowShelfPreview";
 import Reveal from "./Reveal";
 import MoreSection from "./MoreSection";
@@ -136,7 +135,6 @@ export default function RefinedLanding(){
         <Reveal step={1}><article><FeaturePreview kind="widgets"/><h3>Widgets for the workday</h3><p>Keep time, events, notes, and your next small task in view.</p></article></Reveal>
         <Reveal step={2}><article id="intelligence"><FeaturePreview kind="usage"/><h3>AI usage at a glance</h3><p>See your remaining Codex allowance before you start your next task.</p></article></Reveal>
       </div></section>
-      <NotchShowcase/>
       <DockSizeShowcase/>
       <LauncherShowcase/>
       <section id="widgets" className={s.workspace}><div className={s.workspaceInner}><Reveal><h2>Set the tone.</h2><p>Pick a finish and an accent for your Dock, or let it follow your Mac’s appearance.</p><div className={light===null?s.autoAccent:undefined} style={accentVars(accent,light)}><AppearanceStudio mood={mood} onPickMood={setMoodPick} packIndex={packIndex} onPickPack={pickPack} accent={accent} onPickAccent={color => setPalette({packIndex, accent: color})} light={light}/></div></Reveal><Reveal step={1} className={s.workspaceDocks}><DemoDock light={light} graphite={mood==="Graphite"} accent={accent} pet={pet}/><p>{mood}{mood==="Automatic"&&prefersDark!==null?` (${prefersDark?"dark":"light"} right now)`:""} · {accent.name} · {chosen.heading}. Sample data.</p></Reveal></div></section>

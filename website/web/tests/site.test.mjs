@@ -127,9 +127,10 @@ test('home redesign keeps all companions, interactive previews and the marketing
  assert(html.includes('Public downloads and purchases are coming soon.'));
  assert(html.includes('href="/support#release-and-setup"') && html.includes('Availability and setup guide') && !html.includes('id="checkout-button"'), 'the pre-release landing page offers the current setup guide while checkout is closed');
  assert(html.includes('https://dockgrove.com/') && html.includes('DockGrove-wordmark.png'));
- for(const id of ['features','intelligence','notch','launcher','widgets','companions','questions','download']) assert(html.includes(`id="${id}"`),id);
+ for(const id of ['features','intelligence','launcher','widgets','companions','questions','download']) assert(html.includes(`id="${id}"`),id);
  assert(html.includes('Your workspace at a glance.') && html.includes('Preview Dock appearance'));
- assert(html.includes('Notch shelf preview') && html.includes('Search applications') && html.includes('Pick a mood'));
+ assert(!html.includes('notch-desktop-preview') && !html.includes('notch shelf'));
+ assert(html.includes('Search applications') && html.includes('Pick a mood'));
  assert(html.includes('Ocean blues and sandy shores') && html.includes('Northern lights after dark'),'accent packs mirror the app');
 });
 

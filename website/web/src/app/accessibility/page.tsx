@@ -89,8 +89,7 @@ export default function AccessibilityPage() {
             Use the arrow keys to move, Return to open the app, or Esc to close the stack.
           </li>
           <li>
-            Esc closes Settings and the app windows panel. It also closes the open notch when that
-            option is on, and cancels a window snap in progress.
+            Esc closes Settings and the app windows panel, and cancels a window snap in progress.
           </li>
           <li>Text fields in widgets, such as tasks and the calculator, submit with Return.</li>
         </ul>
@@ -108,7 +107,7 @@ export default function AccessibilityPage() {
         <h2>Reduce Motion</h2>
         <p>
           With Reduce Motion on in macOS, app tiles stop lifting and scaling on hover, and animated
-          changes in Settings and the notch are removed. The app chooser and Applications stack
+          changes in Settings are removed. The app chooser and Applications stack
           appear and dismiss immediately. Moving Dock items or selecting a search result skips the
           animated transition. Companions stop walking and hold a still
           pose, and their drawing drops to one frame per second.
@@ -131,7 +130,7 @@ export default function AccessibilityPage() {
         <h2>Dark Mode</h2>
         <p>
           The Automatic theme follows your macOS appearance. Pearl always stays light. Glass and
-          Graphite always stay dark. The notch is always dark.
+          Graphite always stay dark.
         </p>
 
         <h2>This website</h2>
