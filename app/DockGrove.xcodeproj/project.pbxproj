@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		583CC748FD454C2D81215777 /* companion-room.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 76DBDD4B0762405EB1E91C67 /* companion-room.mp4 */; };
 		01F7248745A0626A7DFE2FC8 /* DockGrove.storekit in Resources */ = {isa = PBXBuildFile; fileRef = 5F5FE2B5CD8FE141E6287DEA /* DockGrove.storekit */; };
 		0560CB0FF29B16C719412848 /* Design.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8285458C68BA527D160D756 /* Design.swift */; };
 		079E092303397E2FB0CE2C77 /* ApplicationsStack.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E6DBDFC58B69C3A0E01A36 /* ApplicationsStack.swift */; };
@@ -148,6 +149,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		76DBDD4B0762405EB1E91C67 /* companion-room.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "companion-room.mp4"; path = "../website/web/public/assets/companion-room.mp4"; sourceTree = SOURCE_ROOT; };
 		028D435A5883D2B99E97CEF1 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		065AEA8BF1C2B5277DF7E7A5 /* GitHubWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubWidget.swift; sourceTree = "<group>"; };
 		0A6B5A156B15DAC9DECD775A /* LiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTests.swift; sourceTree = "<group>"; };
@@ -381,6 +383,7 @@
 		CC597E27F5334E288E546995 /* DockGroveTests */ = {
 			isa = PBXGroup;
 			children = (
+				76DBDD4B0762405EB1E91C67 /* companion-room.mp4 */,
 				B28B6CD550CD49B59B1F6D71 /* AISignInTests.swift */,
 				389DFED06844F6CB9A7D7F97 /* AppIndexTests.swift */,
 				DF993BC2AC32330933B26246 /* ApplicationsStackTests.swift */,
@@ -573,6 +576,7 @@
 			buildConfigurationList = 8DBCCF94F5E87DABD6DB388E /* Build configuration list for PBXNativeTarget "DockGroveTests" */;
 			buildPhases = (
 				74FFAC980F8F9162FB5A6A06 /* Sources */,
+				67902A3342454EEF8857AECB /* Resources */,
 			);
 			buildRules = (
 			);
@@ -684,6 +688,14 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		67902A3342454EEF8857AECB /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				583CC748FD454C2D81215777 /* companion-room.mp4 in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		969899E4F9D88F4DFA0C223E /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;

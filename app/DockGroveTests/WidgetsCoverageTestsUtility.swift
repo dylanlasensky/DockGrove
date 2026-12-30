@@ -98,9 +98,9 @@ final class WidgetsUntitledReminder: EKReminder {
     func testDesktopMediaLoadsLocalPhotoAndVideoPreviews() async throws {
         let photo = folder.appendingPathComponent("Fixture photo.png")
         try widgetsPNG().write(to: photo)
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let video = folder.appendingPathComponent("Fixture video.mp4")
-        try FileManager.default.copyItem(at: root.appendingPathComponent("website/web/public/assets/companion-room.mp4"), to: video)
+        let videoFixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "companion-room", withExtension: "mp4"))
+        try FileManager.default.copyItem(at: videoFixture, to: video)
         for (kind, url) in [(DesktopWidgetKind.photo, photo), (.video, video)] {
             var widget = DesktopWidget(kind: kind, corner: .topLeft)
             widget.fileName = url.lastPathComponent
