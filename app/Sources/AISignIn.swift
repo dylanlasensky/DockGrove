@@ -180,7 +180,9 @@ struct GeminiSignInControls: View {
     var terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
     var openScript: (URL, URL, @escaping (Error?) -> Void) -> Void = GeminiSignInControls.open
     static func open(_ script: URL, with application: URL, completion: @escaping (Error?) -> Void) {
-        NSWorkspace.shared.open([script], withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration()) { _, error in completion(error) }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.promptsUserIfNeeded = false
+        NSWorkspace.shared.open([script], withApplicationAt: application, configuration: configuration) { _, error in completion(error) }
     }
     @State private var opened: Bool
     @State private var status: String
