@@ -314,8 +314,10 @@ struct DockView: View {
 
 struct DockTrashButton: View {
     let accent: Color
+    var recycle: Recycler = Self.recycleInWorkspace
     @State private var targeted = false
-    @State private var failure: String?
+    @State private var failure = ""
+    @State private var showsFailure = false
 
     var body: some View {
         Button(action: Self.openTrash) {
@@ -329,30 +331,33 @@ struct DockTrashButton: View {
         .accessibilityLabel("Trash")
         .help("Open macOS Trash. Drop files or folders here to move them to Trash.")
         .onDrop(of: [.fileURL], isTargeted: $targeted, perform: receive)
-        .alert("Couldn’t move items to Trash", isPresented: Binding(
-            get: { failure != nil }, set: { if !$0 { failure = nil } }
-        )) {
-            Button("OK") { failure = nil }
+        .alert("Couldn’t move items to Trash", isPresented: $showsFailure) {
+            Button("OK", role: .cancel) {}
         } message: {
-            Text(failure ?? "")
+            Text(failure)
         }
     }
 
     static func openTrash() {
         let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash", isDirectory: true)
-        NSWorkspace.shared.open(directory)
+        DockSystemEffect.handler(.open(directory))
     }
 
     private func receive(_ providers: [NSItemProvider]) -> Bool {
-        Self.receiveFiles(providers) { message in failure = message }
+        Self.receiveFiles(providers, recycle: recycle) { message in
+            failure = message
+            showsFailure = true
+        }
     }
 
     typealias Recycler = ([URL], @escaping ([URL: URL], Error?) -> Void) -> Void
+    static func recycleInWorkspace(_ urls: [URL], completion: @escaping ([URL: URL], Error?) -> Void) {
+        NSWorkspace.shared.recycle(urls, completionHandler: completion)
+    }
 
     static func receiveFiles(_ providers: [NSItemProvider],
-                             recycle: Recycler? = nil, report: @escaping (String) -> Void) -> Bool {
+                             recycle: @escaping Recycler, report: @escaping (String) -> Void) -> Bool {
         guard !providers.contains(where: { $0.hasItemConformingToTypeIdentifier(UTType.dockStudioItem.identifier) }) else { return false }
-        let recycle = recycle ?? { urls, completion in NSWorkspace.shared.recycle(urls, completionHandler: completion) }
         return FileDropIntake.receive(providers) { urls in
             guard !urls.isEmpty else { report("Those items are no longer available."); return }
             recycle(urls) { moved, error in

@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 @testable import DockGrove
 
 @MainActor final class SettingsCoverageTests: XCTestCase {
@@ -705,6 +706,11 @@ import AppKit
         defer { host.close() }
         XCTAssertNotNil(host.element("Browse Dock widgets"))
         XCTAssertNotNil(host.element("Remove Photo"))
+        let well = try XCTUnwrap(host.views(NSColorWell.self).first)
+        well.color = .systemRed
+        if let action = well.action { NSApp.sendAction(action, to: well.target, from: well) }
+        host.settle()
+        XCTAssertEqual(restored.widgets[0].accent, AccentPalette.hex(Color(nsColor: .systemRed)))
         host.press("Remove Photo")
         XCTAssertEqual(restored.widgets.count, 3)
         XCTAssertEqual(restored.nextCorner, .topRight)
@@ -727,6 +733,51 @@ import AppKit
         XCTAssertEqual(panel.frame, widget.corner.frame(in: screen.visibleFrame))
         controller.update([], on: nil)
         XCTAssertFalse(panel.isVisible)
+    }
+
+    func testDesktopWidgetSettingsAddAndSelectMedia() throws {
+        let folder = try widgetsTempDir("DesktopMediaSettings")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let photo = folder.appendingPathComponent("Test Photo.png")
+        try widgetsPNG().write(to: photo)
+        let store = DesktopWidgetStore(defaults: widgetDefaults())
+        store.add(.photo)
+        var selection: URL?
+        var fileTypes: [[UTType]] = []
+        let view = DesktopWidgetSettings(store: store, openDockWidgets: {}, selectFile: { _, types in
+            fileTypes.append(types)
+            return selection
+        })
+        let host = WidgetHost(view, width: 680, height: 900)
+        defer { host.close() }
+        host.press("Choose photo…")
+        XCTAssertNil(store.widgets.first?.mediaBookmark)
+
+        selection = URL(string: "https://example.invalid/photo.png")
+        host.press("Choose photo…")
+        XCTAssertTrue(host.has("Couldn’t add this file. Choose an available local photo or video."))
+        XCTAssertNil(store.widgets.first?.mediaBookmark)
+
+        selection = photo
+        host.press("Choose photo…")
+        XCTAssertEqual(store.widgets.first?.mediaURL?.resolvingSymlinksInPath(), photo.resolvingSymlinksInPath())
+        XCTAssertEqual(store.widgets.first?.fileName, photo.lastPathComponent)
+        XCTAssertFalse(host.has("Couldn’t add this file. Choose an available local photo or video."))
+
+        let addMenu = try XCTUnwrap(host.elements().first { WidgetHost.role($0) == "AXMenuButton" })
+        host.pick("Video") { _ = WidgetHost.axBool(addMenu, "accessibilityPerformPress") }
+        XCTAssertEqual(store.widgets.map(\.kind), [.photo, .video])
+        selection = nil
+        host.press("Choose video…")
+        XCTAssertEqual(fileTypes, [[.image], [.image], [.image], [.movie, .video]])
+    }
+
+    func testDesktopWidgetSettingsOpenTheDockWidgetLibrary() throws {
+        let model = DockModel(defaults: widgetDefaults())
+        let studio = settings(model, .widgets)
+        defer { studio.close() }
+        studio.press("Browse Dock widgets")
+        XCTAssertNotNil(studio.textFields().first { $0.placeholderString == "Search widgets or tasks" })
     }
 
     func testCompanionSampleRendersWithoutStartingAnAnimation() throws {

@@ -108,8 +108,9 @@ private final class CoreLayoutScreen: NSScreen {
         return UserDefaults(suiteName: name)!
     }
 
-    private func delegate(_ arguments: [String] = ["DockGrove"], preferences: UserDefaults? = nil) -> AppDelegate {
-        let delegate = AppDelegate(arguments: arguments, preferences: preferences ?? suite())
+    private func delegate(_ arguments: [String] = ["DockGrove"], preferences: UserDefaults? = nil,
+                          desktopWidgetStore: DesktopWidgetStore? = nil) -> AppDelegate {
+        let delegate = AppDelegate(arguments: arguments, preferences: preferences ?? suite(), desktopWidgetStore: desktopWidgetStore)
         delegate.runningApplications = { _ in [] }
         delegate.terminate = { [unowned self] _ in self.terminated += 1 }
         delegates.append(delegate)
@@ -118,6 +119,25 @@ private final class CoreLayoutScreen: NSScreen {
 
     private func launch(_ delegate: AppDelegate) {
         delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    }
+
+    func testDesktopWidgetsRefreshWithTheDisplayAndCloseOnQuit() throws {
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let store = DesktopWidgetStore(defaults: suite())
+        store.add(.photo)
+        let widget = try XCTUnwrap(store.widgets.first)
+        let app = delegate(["DockGrove", "--native-test"], desktopWidgetStore: store)
+        launch(app)
+        let identifier = NSUserInterfaceItemIdentifier("DockGrove.desktop.\(widget.id)")
+        let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier == identifier })
+        panel.setFrameOrigin(.zero)
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+        XCTAssertEqual(panel.frame, widget.corner.frame(in: screen.visibleFrame))
+
+        store.widgets[0].corner = .bottomRight
+        XCTAssertEqual(panel.frame, DesktopWidgetCorner.bottomRight.frame(in: screen.visibleFrame))
+        app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        XCTAssertFalse(panel.isVisible)
     }
 
     func testDockLayoutOnlySetsAWindowFrameWhenPlacementChanges() throws {

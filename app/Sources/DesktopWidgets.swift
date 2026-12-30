@@ -125,6 +125,7 @@ struct DesktopWidgetSettings: View {
     @ObservedObject var store: DesktopWidgetStore
     let openDockWidgets: () -> Void
     @State private var failure: String?
+    var selectFile: (String, [UTType]) -> URL? = SystemPicker.chooseFile(message:allowedContentTypes:)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -134,6 +135,7 @@ struct DesktopWidgetSettings: View {
                         Button(kind.rawValue) { store.add(kind) }
                     }
                 }
+                .accessibilityLabel("Add desktop widget")
                 .disabled(store.nextCorner == nil)
                 Button("Browse Dock widgets", action: openDockWidgets)
             }
@@ -175,10 +177,8 @@ struct DesktopWidgetSettings: View {
                 Picker("Background", selection: widget.surface) {
                     ForEach(DesktopWidget.Surface.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                ColorPicker("Highlight color", selection: Binding(get: { desktopAccent(item.accent) },
-                    set: { if let color = NSColor($0).usingColorSpace(.sRGB) {
-                        widget.wrappedValue.accent = String(format: "#%02X%02X%02X", Int((color.redComponent * 255).rounded()), Int((color.greenComponent * 255).rounded()), Int((color.blueComponent * 255).rounded()))
-                    } }), supportsOpacity: false)
+                ColorPicker("Highlight color", selection: Binding(get: { AccentPalette.color(item.accent) },
+                    set: { widget.wrappedValue.accent = AccentPalette.hex($0) }), supportsOpacity: false)
             } else {
                 Button(item.kind == .photo ? "Choose photo…" : "Choose video…") { chooseMedia(widget) }
                 if let name = item.fileName { Text(name).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary) }
@@ -189,10 +189,12 @@ struct DesktopWidgetSettings: View {
     }
 
     private func chooseMedia(_ widget: Binding<DesktopWidget>) {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = widget.wrappedValue.kind == .photo ? [.image] : [.movie, .video]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let isPhoto = widget.wrappedValue.kind == .photo
+        guard let url = selectFile(isPhoto ? "Choose a photo for your desktop" : "Choose a video for your desktop",
+                                   isPhoto ? [.image] : [.movie, .video]) else { return }
         do {
+            guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
+            _ = try url.checkResourceIsReachable()
             let bookmark = try url.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil)
             widget.wrappedValue.mediaBookmark = bookmark
             widget.wrappedValue.fileName = url.lastPathComponent
@@ -201,11 +203,6 @@ struct DesktopWidgetSettings: View {
             failure = "Couldn’t add this file. Choose an available local photo or video."
         }
     }
-}
-
-private func desktopAccent(_ hex: String) -> Color {
-    guard let number = UInt32(hex.dropFirst(), radix: 16) else { return .blue }
-    return Color(red: Double(number >> 16 & 255) / 255, green: Double(number >> 8 & 255) / 255, blue: Double(number & 255) / 255)
 }
 
 struct DesktopWidgetCard: View {
@@ -291,7 +288,7 @@ struct DesktopWidgetCard: View {
                     let inMonth = day >= 1 && day <= days
                     Text(inMonth ? "\(day)" : " ")
                         .frame(maxWidth: .infinity, minHeight: 16)
-                        .background(day == today ? desktopAccent(widget.accent).opacity(0.42) : .clear, in: Capsule())
+                        .background(day == today ? AccentPalette.color(widget.accent).opacity(0.42) : .clear, in: Capsule())
                         .fontWeight(day == today ? .bold : .regular)
                         .accessibilityHidden(!inMonth)
                 }

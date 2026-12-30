@@ -241,10 +241,14 @@ class DockPanel: NSPanel {
     var windowOwner: (pid_t) -> NSRunningApplication? = NSRunningApplication.init(processIdentifier:)
     /// System-wide ⌥⌘D; inert in test launches, and tests inject a fake before launching.
     var hotKeys: HotKeyRegistrar
-    init(arguments: [String] = CommandLine.arguments, preferences: UserDefaults? = nil) {
+    private let desktopWidgetStore: DesktopWidgetStore?
+    init(arguments: [String] = CommandLine.arguments, preferences: UserDefaults? = nil,
+         desktopWidgetStore: DesktopWidgetStore? = nil) {
         self.arguments = arguments
-        testing = arguments.contains("--ui-test") || arguments.contains("--native-test")
+        let testing = arguments.contains("--ui-test") || arguments.contains("--native-test")
+        self.testing = testing
         self.preferences = preferences ?? (testing ? UserDefaults(suiteName: "DockGroveUITests")! : .standard)
+        self.desktopWidgetStore = desktopWidgetStore ?? (testing || TestEnvironment.isXCTest ? nil : .shared)
         hotKeys = testing || TestEnvironment.isXCTest ? InertHotKeyRegistrar() : CarbonHotKeyRegistrar()
         super.init()
     }
@@ -295,14 +299,14 @@ class DockPanel: NSPanel {
         NSApp.mainMenu = mainMenu; NSApp.windowsMenu = windowMenu; NSApp.helpMenu = appHelp.submenu
         if purchasesEnabled { Task { await PurchaseManager.shared.load() } }
         model = DockModel(defaults: preferences)
-        if !testing && !TestEnvironment.isXCTest {
-            let desktopWidgets = DesktopWidgetWindows()
-            self.desktopWidgets = desktopWidgets
-            DesktopWidgetStore.shared.$widgets.sink { [weak self] widgets in
+        if let desktopWidgetStore {
+            desktopWidgets = DesktopWidgetWindows()
+            desktopWidgetStore.$widgets.sink { [weak self] widgets in
                 self?.renderDesktopWidgets(widgets)
             }.store(in: &subscriptions)
-            NotificationCenter.default.addObserver(self, selector: #selector(updateDesktopWidgetDisplay),
-                name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).sink { [weak self] _ in
+                self?.renderDesktopWidgets(desktopWidgetStore.widgets)
+            }.store(in: &subscriptions)
         }
         do { if !testing { try SystemDock.restore() } } catch { model.systemError = "Could not restore the original Dock setting. Use Restore Apple Dock to retry." }
         refreshAppleDockState()
@@ -537,9 +541,6 @@ class DockPanel: NSPanel {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.layoutDock() }
         } catch { model.systemError = "Could not change Apple's Dock setting. Your saved original setting is retained for recovery." }
         refreshAppleDockState()
-    }
-    @objc private func updateDesktopWidgetDisplay() {
-        renderDesktopWidgets(DesktopWidgetStore.shared.widgets)
     }
     private func renderDesktopWidgets(_ widgets: [DesktopWidget]) {
         desktopWidgets?.update(widgets, on: NSScreen.screens.first)
