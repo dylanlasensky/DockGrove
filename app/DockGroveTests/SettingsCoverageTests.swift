@@ -689,15 +689,17 @@ import UniformTypeIdentifiers
         store.add(.video)
         store.add(.calendar)
         store.add(.photo)
-        XCTAssertEqual(store.widgets.map(\.kind), [.calendar, .photo, .video, .calendar])
-        XCTAssertEqual(Set(store.widgets.map(\.corner)).count, 4)
+        XCTAssertEqual(store.widgets.map(\.kind), [.calendar, .photo, .video, .calendar, .photo])
+        XCTAssertEqual(Set(store.widgets.prefix(4).map(\.corner)).count, 4)
+        XCTAssertNotNil(store.widgets.last?.position)
+        store.widgets.removeLast()
         store.widgets[0].font = .mono
         store.widgets[0].surface = .dark
         store.widgets[0].accent = "#A17CFF"
         let restored = DesktopWidgetStore(defaults: defaults)
         XCTAssertEqual(restored.widgets, store.widgets)
         let visible = CGRect(x: -800, y: 45, width: 800, height: 560)
-        let frames = restored.widgets.map { $0.corner.frame(in: visible) }
+        let frames = restored.widgets.map { $0.frame(in: visible) }
         for (index, frame) in frames.enumerated() {
             XCTAssertTrue(visible.contains(frame))
             XCTAssertFalse(frames.dropFirst(index + 1).contains { $0.intersects(frame) })
@@ -724,15 +726,39 @@ import UniformTypeIdentifiers
         defer { controller.update([], on: nil) }
         controller.update([widget], on: screen)
         let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier == id })
-        XCTAssertEqual(panel.frame, widget.corner.frame(in: screen.visibleFrame))
+        XCTAssertEqual(panel.frame, widget.frame(in: screen.visibleFrame))
         XCTAssertTrue(panel.ignoresMouseEvents)
         XCTAssertFalse(panel.isKeyWindow)
         XCTAssertLessThan(panel.level.rawValue, NSWindow.Level.normal.rawValue)
+        controller.update([widget], on: screen, editing: true)
+        XCTAssertFalse(panel.ignoresMouseEvents)
         widget.corner = .topLeft
         controller.update([widget], on: screen)
-        XCTAssertEqual(panel.frame, widget.corner.frame(in: screen.visibleFrame))
+        XCTAssertEqual(panel.frame, widget.frame(in: screen.visibleFrame))
         controller.update([], on: nil)
         XCTAssertFalse(panel.isVisible)
+    }
+
+    func testDesktopWidgetPositionPersistsAndClampsToSmallerDisplays() throws {
+        let primary = CGRect(x: -1200, y: 30, width: 1200, height: 760)
+        let resized = CGRect(x: 0, y: -480, width: 520, height: 470)
+        let store = DesktopWidgetStore(defaults: widgetDefaults())
+        store.add(.battery)
+        store.add(.clock)
+        store.add(.notes)
+        store.add(.storage)
+        var widget = try XCTUnwrap(store.widgets.first)
+        widget.size = .large
+        let size = widget.frame(in: primary).size
+        let dropped = CGRect(origin: CGPoint(x: -650, y: 240), size: size)
+        widget.place(dropped, in: primary, display: 42)
+        XCTAssertEqual(widget.frame(in: primary), dropped)
+        let restored = try JSONDecoder().decode(DesktopWidget.self, from: JSONEncoder().encode(widget))
+        XCTAssertEqual(restored.position?.display, 42)
+        XCTAssertTrue(resized.contains(restored.frame(in: resized)))
+        widget.place(CGRect(origin: CGPoint(x: -2500, y: 2000), size: size), in: primary, display: nil)
+        XCTAssertEqual(widget.position?.x, 0)
+        XCTAssertEqual(widget.position?.y, 1)
     }
 
     func testDesktopWidgetSettingsAddAndSelectMedia() throws {
@@ -764,12 +790,46 @@ import UniformTypeIdentifiers
         XCTAssertEqual(store.widgets.first?.fileName, photo.lastPathComponent)
         XCTAssertFalse(host.has("Couldn’t add this file. Choose an available local photo or video."))
 
-        let addMenu = try XCTUnwrap(host.elements().first { WidgetHost.role($0) == "AXMenuButton" })
-        host.pick("Video") { _ = WidgetHost.axBool(addMenu, "accessibilityPerformPress") }
+        host.press("Add Video")
         XCTAssertEqual(store.widgets.map(\.kind), [.photo, .video])
         selection = nil
         host.press("Choose video…")
         XCTAssertEqual(fileTypes, [[.image], [.image], [.image], [.movie, .video]])
+    }
+
+    func testDesktopGalleryAddsDistinctWidgetsAndPersistsCustomDimensions() throws {
+        let defaults = widgetDefaults()
+        let store = DesktopWidgetStore(defaults: defaults)
+        let host = WidgetHost(DesktopWidgetSettings(store: store, openDockWidgets: {}), width: 680, height: 1000)
+        defer { host.close() }
+        XCTAssertTrue(host.has("Widget gallery"))
+        host.press("Add Battery")
+        host.press("Add Storage")
+        let area = CGRect(x: 0, y: 0, width: 1400, height: 900)
+        let initialSize = store.widgets[0].frame(in: area).size
+        store.widgets[0].place(CGRect(origin: CGPoint(x: 170, y: 220), size: initialSize), in: area, display: 7)
+        store.widgets[1].place(CGRect(origin: CGPoint(x: 790, y: 400), size: initialSize), in: area, display: 7)
+        let battery = store.widgets[0].position
+        store.widgets[1].customWidth = 290
+        store.widgets[1].customHeight = 137
+        let restored = DesktopWidgetStore(defaults: defaults)
+        XCTAssertEqual(restored.widgets.map(\.kind), [.battery, .storage])
+        XCTAssertEqual(restored.widgets.first?.position, battery)
+        XCTAssertNotEqual(restored.widgets[0].position, restored.widgets[1].position)
+        XCTAssertEqual(restored.widgets[1].frame(in: area).size, CGSize(width: 290, height: 137))
+        XCTAssertEqual(DesktopWidget.Size.small.dimensions, CGSize(width: 155, height: 175))
+        XCTAssertEqual(DesktopWidget.Size.medium.dimensions, CGSize(width: 330, height: 175))
+    }
+
+    func testDesktopCountdownSettingsShowTheSavedTargetDate() throws {
+        let store = DesktopWidgetStore(defaults: widgetDefaults())
+        store.add(.countdown)
+        let target = Calendar.current.startOfDay(for: .now).addingTimeInterval(86_400 * 7)
+        store.widgets[0].countdownDate = target
+        let host = SettingsHarness(DesktopWidgetSettings(store: store, openDockWidgets: {}), width: 680, height: 620)
+        defer { host.close() }
+        let picker = try XCTUnwrap(host.views(NSDatePicker.self).first)
+        XCTAssertEqual(picker.dateValue, target)
     }
 
     func testDesktopWidgetSettingsOpenTheDockWidgetLibrary() throws {
@@ -778,6 +838,88 @@ import UniformTypeIdentifiers
         defer { studio.close() }
         studio.press("Browse Dock widgets")
         XCTAssertNotNil(studio.textFields().first { $0.placeholderString == "Search widgets or tasks" })
+    }
+
+    func testDesktopWidgetArrangeAndStyleControlsPersistChanges() throws {
+        let store = DesktopWidgetStore(defaults: widgetDefaults())
+        store.add(.clock)
+        store.widgets[0].position = .init(x: 0.4, y: 0.2, display: nil)
+        let size = CGSize(width: 680, height: 620)
+        let studio = SettingsHarness(DesktopWidgetSettings(store: store, openDockWidgets: {}), width: size.width, height: size.height)
+        studio.press("Arrange on desktop")
+        XCTAssertTrue(store.editing)
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let before = store.widgets[0].frame(in: screen.visibleFrame)
+        let width = try XCTUnwrap(studio.textFields().first { $0.placeholderString == "Width" || $0.stringValue == "330" })
+        studio.type("300", into: width, submit: true)
+        let height = try XCTUnwrap(studio.textFields().first { $0.placeholderString == "Height" || $0.stringValue == "175" })
+        studio.type("150", into: height, submit: true)
+        let resized = store.widgets[0].frame(in: screen.visibleFrame)
+        XCTAssertEqual(resized.size, CGSize(width: 300, height: 150))
+        XCTAssertEqual(resized.minX, before.minX, accuracy: 0.01)
+        XCTAssertEqual(resized.maxY, before.maxY, accuracy: 0.01)
+        studio.press("Return to selected corner")
+        XCTAssertNil(store.widgets[0].position)
+        let title = try XCTUnwrap(studio.textFields().first { $0.placeholderString == "Custom title" })
+        studio.type("World Clock", into: title)
+        XCTAssertEqual(store.widgets[0].title, "World Clock")
+        studio.press("Done arranging")
+        XCTAssertFalse(store.editing)
+        studio.close()
+
+        let host = WidgetHost(DesktopWidgetSettings(store: store, openDockWidgets: {}), width: 680, height: 620)
+        defer { host.close() }
+        let popupRoles: Set<String> = ["AXPopUpButton", "AXMenuButton"]
+        func choose(_ choice: String, field: String, current: String) {
+            let label = host.find(field, roles: popupRoles).isEmpty ? current : field
+            host.choose(choice, in: label, roles: popupRoles)
+        }
+        choose("Large", field: "Size", current: "Medium")
+        XCTAssertEqual(store.widgets[0].size, .large)
+        choose("Bottom right", field: "Position", current: "Top left")
+        XCTAssertEqual(store.widgets[0].corner, .bottomRight)
+        choose("America/New York", field: "Time zone", current: "Local time")
+        XCTAssertEqual(store.widgets[0].clockTimeZone, "America/New_York")
+    }
+
+    func testDesktopNotesSettingsShowTheSavedNote() {
+        let store = DesktopWidgetStore(defaults: widgetDefaults())
+        store.add(.notes)
+        store.widgets[0].title = "Desk notes"
+        store.widgets[0].note = "Check the release"
+        let host = WidgetHost(DesktopWidgetSettings(store: store, openDockWidgets: {}), width: 680, height: 620)
+        defer { host.close() }
+        XCTAssertTrue(host.has("Desk notes"))
+        XCTAssertTrue(host.has("Check the release"))
+        XCTAssertTrue(host.elements().contains {
+            ["AXTextArea", "AXTextField"].contains(WidgetHost.role($0)) &&
+                WidgetHost.text($0).contains(where: { $0 == "Note" || $0 == "Check the release" })
+        }, host.labels().joined(separator: "\n"))
+    }
+
+    func testDesktopNoteEditorWritesToOnlyItsOwnWidget() throws {
+        struct HostedNote: View {
+            @ObservedObject var store: DesktopWidgetStore
+            var body: some View {
+                let widget = store.widgets[0]
+                DesktopWidgetCard(widget: widget, desktop: true, onEditNote: { store.setNote($0, for: widget.id) })
+            }
+        }
+        let defaults = widgetDefaults()
+        let store = DesktopWidgetStore(defaults: defaults)
+        store.add(.notes)
+        store.add(.notes)
+        let host = SettingsHarness(HostedNote(store: store), width: 330, height: 175)
+        defer { host.close() }
+        let editor = try XCTUnwrap(host.views(NSTextView.self).first)
+        editor.insertText("Remember the release", replacementRange: NSRange(location: 0, length: 0))
+        host.settle()
+        let restored = DesktopWidgetStore(defaults: defaults)
+        XCTAssertEqual(restored.widgets[0].note, "Remember the release")
+        XCTAssertNil(restored.widgets[1].note)
+        store.setNote("Edited in Settings", for: store.widgets[0].id)
+        host.settle()
+        XCTAssertEqual(editor.string, "Edited in Settings")
     }
 
     func testCompanionSampleRendersWithoutStartingAnAnimation() throws {

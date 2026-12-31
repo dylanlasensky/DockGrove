@@ -1078,8 +1078,9 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertEqual(launched, [app.url], "Command-click must not launch the tile")
         if case .reveal(let urls)? = effects.last { XCTAssertEqual(urls, [app.url]) } else { XCTFail("Command-click should reveal the app") }
         DockSystemEffect.modifiers = { [] }
-        hoverVisibleTile(harness)
+        model.refreshAppTileDetails(app, whileHovering: true)
         wait { !model.toolkit.windows.loading }
+        hoverVisibleTile(harness)
         harness.hover(CGPoint(x: 200, y: 200), entering: false)
 
         // Running: its windows lead, then the Mac Dock's actions, then DockGrove's extras.
@@ -1201,8 +1202,10 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         var reads = 0
         AppLoginItems.read = { done in reads += 1; done(["/Applications/Elsewhere.app/", idle.url.path]) }
         AppLoginItems.lastRead = nil
-        hoverVisibleTile(idleTile)
-        idleTile.hover(CGPoint(x: 200, y: 200), entering: false)
+        // Exercise the same handler as the tile without requiring desktop pointer ownership.
+        model.refreshAppTileDetails(idle, whileHovering: false)
+        XCTAssertEqual(reads, 0)
+        model.refreshAppTileDetails(idle, whileHovering: true)
         XCTAssertEqual(reads, 1)
         XCTAssertEqual(model.appLoginItems, ["/Applications/Elsewhere.app", idle.id])
         model.refreshLoginItems()

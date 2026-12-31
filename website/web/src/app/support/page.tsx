@@ -372,10 +372,13 @@ export default function SupportPage() {
           move them there. In Finder, use <strong>Put Back</strong> to restore an item.
         </p>
         <p>
-          In <strong>Settings → Widgets</strong>, add a calendar, photo, or video to a corner of your
-          main display. You can change each calendar’s font, highlight color, and background.
+          In <strong>Settings → Widgets</strong>, add a calendar, photo, video, battery, clock, note,
+          storage, a date card, or a countdown from the widget gallery. Choose <strong>Arrange on desktop</strong>, reveal the desktop, and drag
+          the cards into place. Choose <strong>Done arranging</strong> to lock their positions.
+          Each card has width and height controls alongside its size presets, title, font, highlight
+          color, and background. Click a note on the desktop to edit it there.
           Choose a local file for a photo or video. Videos show a still preview until you turn on
-          <strong> Loop silently on desktop</strong>. Use Show Desktop to see the widgets.
+          <strong> Loop silently on desktop</strong>.
         </p>
         <h3 className={subheading}>Getting Apple’s Dock back</h3>
         <p>

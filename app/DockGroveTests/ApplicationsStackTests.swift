@@ -578,30 +578,21 @@ import SwiftUI
 
     func testLauncherHoverHighlightsThePointedAppAndClearsOnExit() throws {
         let model = model(apps: 3)
-        model.theme = "Graphite"
-        let state = AppsChooserState()
-        state.layout = .list
-        let view = AppsLauncherView(model: model, kit: model.toolkit, state: state, close: {})
+        let index = model.toolkit.appIndex
+        let app = try XCTUnwrap(model.toolkit.applications.first { index.name(of: $0) == "Sample 01" })
+        let interaction = TileInteraction()
+        let view = AppsLauncherIcon(app: app, name: "Sample 01", category: "Utilities", list: true,
+                                    selected: false, pinned: false, badged: false,
+                                    choose: { XCTFail("Hover must not launch an app") }, launch: {}, pin: {},
+                                    interaction: interaction)
             .transformEnvironment(\.self) { $0._accessibilityReduceMotion = true }
             .environment(\.colorScheme, .light)
-        let harness = DockHarness(view, size: AppsLauncher.panelSize)
+            .background(.white)
+        let harness = DockHarness(view, size: CGSize(width: 360, height: 54))
         defer { harness.close() }
-        // Match the launcher's real window level so another ordinary window cannot occlude
-        // the tracking regions. Keep the hardware cursor clear of the row being sampled.
-        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
-        let x = NSEvent.mouseLocation.x < screen.midX ? screen.maxX - harness.window.frame.width : screen.minX
-        harness.window.setFrameOrigin(CGPoint(x: x, y: screen.minY + 16))
-        harness.window.level = .popUpMenu
         harness.window.appearance = NSAppearance(named: .aqua)
-        harness.window.acceptsMouseMovedEvents = true
-        harness.window.orderFrontRegardless()
-        XCTAssertFalse(harness.window.canBecomeKey)
-        XCTAssertTrue(widgetsWait { harness.window.occlusionState.contains(.visible) })
         let frame = try XCTUnwrap(harness.frame("Sample 01"))
-        let center = CGPoint(x: frame.midX, y: frame.midY)
-        let outside = CGPoint(x: center.x, y: 8)
-        XCTAssertFalse(frame.contains(outside))
-        let rect = harness.host.convert(CGRect(x: center.x, y: center.y, width: 3, height: 3), from: nil)
+        let rect = harness.host.convert(CGRect(x: frame.midX, y: frame.midY, width: 3, height: 3), from: nil)
         XCTAssertTrue(harness.host.bounds.contains(rect))
         func rowBrightness() -> CGFloat? {
             harness.host.displayIfNeeded()
@@ -610,15 +601,11 @@ import SwiftUI
             return bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?
                 .usingColorSpace(.deviceRGB)?.brightnessComponent
         }
-        harness.hover(outside, entering: false)
         let initial = try XCTUnwrap(rowBrightness())
-        harness.hover(center, entering: true)
-        XCTAssertTrue(widgetsWait { rowBrightness().map { $0 < initial - 0.02 } == true },
-                      "A pointer must darken the light row background (before \(initial), after \(String(describing: rowBrightness())))")
-        harness.hover(outside, entering: false)
-        XCTAssertTrue(widgetsWait { rowBrightness().map { abs($0 - initial) < 0.005 } == true },
-                      "The row must return to its original brightness after the pointer leaves")
-        XCTAssertTrue(launched.isEmpty)
+        interaction.hovered = true
+        XCTAssertTrue(widgetsWait { rowBrightness().map { $0 < initial - 0.02 } == true })
+        interaction.hovered = false
+        XCTAssertTrue(widgetsWait { rowBrightness().map { abs($0 - initial) < 0.005 } == true })
     }
 
     func testChooserSearchesFiltersAndLaunches() {

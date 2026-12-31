@@ -463,6 +463,8 @@ struct AppTile: View {
         let opening = launchActivity[model.bundleLocation(app.url)] != nil
         let available = app.isAvailable
         let running = model.runningApplication(app) != nil
+        let hoverScale: CGFloat = reduceMotion ? 1 : 1.13
+        let hoverOffset: CGFloat = reduceMotion ? 0 : -4
         VStack(spacing: 4) {
             Button { model.activateFromDock(app) } label: {
                 Group {
@@ -473,7 +475,8 @@ struct AppTile: View {
                     }
                 }
                 .frame(width: model.iconSize, height: model.iconSize)
-                .scaleEffect(interaction.hovered && !reduceMotion ? 1.13 : 1).offset(y: interaction.hovered && !reduceMotion ? -4 : 0)
+                .scaleEffect(interaction.hovered ? hoverScale : 1)
+                .offset(y: interaction.hovered ? hoverOffset : 0)
             }.buttonStyle(.plain)
                 .accessibilityLabel(available ? app.name : "\(app.name), unavailable")
                 .accessibilityValue(opening ? "Opening" : running ? "Running" : available ? "Ready to open" : "")
@@ -491,12 +494,21 @@ struct AppTile: View {
         }
         .onHover { hovering in
             interaction.hovered = hovering
-            // Fresh window titles for the context menu, as the system Dock lists them.
-            if hovering, let running = model.runningApplication(app), model.toolkit.windows.trusted { model.toolkit.windows.refreshIfNeeded(for: running) }
-            if hovering { model.refreshLoginItems() }
+            model.refreshAppTileDetails(app, whileHovering: hovering)
         }
         .animation(reduceMotion ? nil : .spring(response: 0.23, dampingFraction: 0.65), value: interaction.hovered)
         .contextMenu { AppTileMenu(app: app, model: model, windows: model.toolkit.windows, utilities: model.toolkit.utilities) }
+    }
+}
+
+extension DockModel {
+    func refreshAppTileDetails(_ app: DockApp, whileHovering hovering: Bool) {
+        guard hovering else { return }
+        // Keep the window names and login item state ready for the tile's menu.
+        if let running = runningApplication(app), toolkit.windows.trusted {
+            toolkit.windows.refreshIfNeeded(for: running)
+        }
+        refreshLoginItems()
     }
 }
 
