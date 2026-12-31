@@ -109,7 +109,7 @@ DOCKGROVE FULL ACCESS (IN-APP PURCHASE)
 Includes everything in Plus, and adds nine pixel-art companions, the GitHub widget, and AI usage widgets. Full Access is a separate purchase, and it doesn't need Plus first. Buying it after Plus costs the full price.
 
 MAKE IT YOURS
-Choose Automatic, Glass, Graphite or Pearl themes, 16 color packs, card shapes, icon size, width and position. On Macs with a notch, an optional strip holds music, Focus, widgets and a file tray.
+Choose Automatic, Glass, Graphite or Pearl themes, 16 color packs, card shapes, icon size, width and position.
 
 AI USAGE, NOT AI CHAT
 AI widgets show usage figures that your own accounts report, including Codex, Claude Code, Gemini CLI, OpenAI, Anthropic and Cursor. DockGrove has no chatbot, generates no content and never sends prompts to refresh usage. These connections need your own accounts or admin keys.
@@ -133,7 +133,7 @@ One purchase includes the Focus timer, Tasks, Quick Note, File Shelf, Clipboard,
 
 | Field | Limit | Used | Value |
 | --- | --- | --- | --- |
-| Keywords | 100 bytes, each keyword over 2 characters | 93 | `launcher,widgets,menu bar,notch,focus timer,notes,tasks,clipboard,weather,shortcuts,pixel pet` |
+| Keywords | 100 bytes, each keyword over 2 characters | 87 | `launcher,widgets,menu bar,focus timer,notes,tasks,clipboard,weather,shortcuts,pixel pet` |
 | Primary category | | | Utilities |
 | Secondary category | | | Productivity |
 | What's New | 4000 characters | | Not available for the first version. Apple requires it from 1.0.1 on. |
@@ -212,7 +212,6 @@ Rules for capture:
 - 2.3.2: mark paid features. Use a caption such as "Plus widgets" under option A.
 - Capture a build matching the submission, with no "Development" labels, license UI or test-mode text.
 - Don't show Apple's wallpapers, a visible Apple Dock next to a confusingly similar bar, real calendar entries, tokens, or third-party album art. Use a neutral background of your own and sample data.
-- The built-in notched display on the development Mac is 1512 x 982 points, which isn't 16:10. Notch shots need a display mode or canvas that yields 16:10 without distorting the UI.
 
 Shot list, in order. No images were generated.
 
@@ -223,7 +222,6 @@ Shot list, in order. No images were generated.
 | 3 | App search panel with results | Find any app | Free | None |
 | 4 | Rich widget cards: Weather, Calendar, Notes, System | Everyday widgets on your bar | Plus | Weather needs WeatherKit-signed build |
 | 5 | Appearance with themes and a color pack | Automatic, Glass, Graphite or Pearl | Free | Confirm tier of themes in final build |
-| 6 | Notch strip open with Music and Focus | Quick access at the notch | Plus | Notch display mode |
 | 7 | Companion tile and care panel | Nine pixel-art companions | Full Access | None |
 | 8 | AI usage cards with sample figures | Usage from your own accounts | Full Access | Use fixture data, and avoid implying provider endorsement |
 
@@ -302,7 +300,6 @@ All are off until the user acts. None involve a DockGrove server. The providers 
 | Web search | Query, through the browser | Chosen search engine | None | None |
 | Window management | Nothing. Titles read through Accessibility. | None | None | In memory |
 | Clipboard | Nothing | None | None | In memory, cleared on quit |
-| AirDrop | User-selected files, through the macOS share service | Chosen device | None | Tray shortcuts |
 
 Under 5.1.2(i), personal data shared with third-party AI needs clear disclosure and explicit permission. DockGrove sends no prompts or responses. It does send an organization admin key to the provider the user chose, which the Connections card makes explicit. State this in the privacy policy.
 
@@ -375,13 +372,13 @@ Labels are voluntary today, and Apple says they'll become required with notice. 
 
 | Feature | Mac | Code evidence | Gaps | Draft |
 | --- | --- | --- | --- | --- |
-| VoiceOver | Yes | 67 `accessibilityLabel` uses, 15 trait uses, custom actions in notch views, decorative images hidden. App tiles and page arrows are labeled. | No VoiceOver test recorded. Most interaction is hover, click and drag on a nonactivating panel. No announcements for status changes found. | Unverified, don't claim |
-| Voice Control | Yes | Benefits from the same labels. Right-click move commands exist as a drag alternative. | No test recorded. Hover-revealed notch and auto-hide need spoken alternatives. | Unverified, don't claim |
+| VoiceOver | Yes | 67 `accessibilityLabel` uses, 15 trait uses, decorative images hidden. App tiles and page arrows are labeled. | No VoiceOver test recorded. Most interaction is hover, click and drag on a nonactivating panel. No announcements for status changes found. | Unverified, don't claim |
+| Voice Control | Yes | Benefits from the same labels. Right-click move commands exist as a drag alternative. | No test recorded. Auto-hide needs a spoken alternative. | Unverified, don't claim |
 | Larger Text | Not on Mac | Not applicable | | Not offered |
-| Dark Interface | Yes | Glass and Graphite themes use a dark scheme. Automatic follows macOS. The notch is dark. Settings follow the theme. | Contrast in dark mode with Increase Contrast not measured. | Candidate, unverified |
+| Dark Interface | Yes | Glass and Graphite themes use a dark scheme. Automatic follows macOS. Settings follow the theme. | Contrast in dark mode with Increase Contrast not measured. | Candidate, unverified |
 | Differentiate Without Color Alone | Yes | Text labels on most states | No reference to the system setting. The status of running indicators, drop targets and charts hasn't been tested in Grayscale. | Unverified, don't claim |
 | Sufficient Contrast | Yes | Dock plate border strengthens with Increase Contrast. Reduce Transparency adds an opaque plate and stronger widget backgrounds. | The contrast check touches only the plate border. No 4.5:1 or 3:1 measurements for native UI. Translucent glass and 92 accents make this harder. | Unverified, don't claim |
-| Reduced Motion | Yes | Respected on the tile hover, notch pages, Studio panels, and companions (rest pose, 1 fps). `docs/COMPANION-REVIEW.md` records a test. | Ungated: Applications stack reveal and hover springs (`ApplicationsStack.swift` lines 28, 299, 457, 479) and tile reorder (`Views.swift` line 88). Decorative springs must stop. | Candidate after those fixes |
+| Reduced Motion | Yes | Respected on the tile hover, Studio panels, and companions (rest pose, 1 fps). `docs/COMPANION-REVIEW.md` records a test. | Ungated: Applications stack reveal and hover springs (`ApplicationsStack.swift` lines 28, 299, 457, 479) and tile reorder (`Views.swift` line 88). Decorative springs must stop. | Candidate after those fixes |
 | Captions | Yes | No video and no spoken content from the developer. Voice memos are the user's own. | | Not applicable |
 | Audio Descriptions | Yes | No video | | Not applicable |
 
@@ -389,7 +386,7 @@ Keyboard use isn't a label of its own, but it matters for VoiceOver and for the 
 
 - Global ⌥⌘D hide or show. Carbon hotkey, no Accessibility permission needed.
 - ⌘W closes Settings and ⌘Q quits.
-- Esc triggers the Done buttons and closes the notch strip.
+- Esc triggers the Done buttons.
 - Arrow keys move the selection in the Applications stack search. Unverified by hand.
 - Full keyboard navigation of the bar is unverified. No `focusable` use was found.
 
@@ -464,8 +461,6 @@ These display usage figures only. DockGrove has no chatbot, generates no content
 SYSTEM DOCK OPTION
 Settings > Behavior > Use DockGrove as my Dock sets the system Dock's auto-hide preferences so the two bars don't overlap, after recording the original values. Turning it off, quitting, or choosing Restore Apple Dock from the menu-bar icon restores those values. The system Dock restarts briefly when this changes. The option is off by default.
 
-NOTCH
-Settings > Appearance > Notch applies only on Macs with a camera housing.
 
 THIRD PARTIES
 DockGrove is independent and isn't affiliated with any named provider.

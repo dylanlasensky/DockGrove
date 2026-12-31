@@ -285,12 +285,15 @@ struct FolderContents: Sendable {
     /// Panels are created only here, so tests that replace these never start the panel service.
     static func chooseFolder() -> URL? { let p = NSOpenPanel(); p.canChooseFiles = false; p.canChooseDirectories = true; return run(p) }
     func chooseFile(message: String) -> URL? {
+        Self.chooseFile(message: message, allowedContentTypes: allowedContentTypes)
+    }
+    static func chooseFile(message: String, allowedContentTypes: [UTType]) -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         if !allowedContentTypes.isEmpty { panel.allowedContentTypes = allowedContentTypes }
         panel.message = message
-        return Self.run(panel)
+        return run(panel)
     }
     static func sampleColor(_ handler: @escaping (NSColor?) -> Void) { NSColorSampler().show(selectionHandler: handler) }
 }

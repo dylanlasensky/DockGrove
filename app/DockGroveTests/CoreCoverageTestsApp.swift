@@ -86,7 +86,6 @@ private final class CoreLayoutScreen: NSScreen {
         for delegate in delegates {
             delegate.visibilityTimer?.invalidate()
             delegate.snapper?.cancel()
-            delegate.notch?.hide()
             delegate.settings?.close(); delegate.workspaceWindow?.close(); delegate.panel?.close()
             for dock in delegate.workspace?.docks ?? [] {
                 dock.panel.close(); dock.settings.close()
@@ -109,8 +108,9 @@ private final class CoreLayoutScreen: NSScreen {
         return UserDefaults(suiteName: name)!
     }
 
-    private func delegate(_ arguments: [String] = ["DockGrove"], preferences: UserDefaults? = nil) -> AppDelegate {
-        let delegate = AppDelegate(arguments: arguments, preferences: preferences ?? suite())
+    private func delegate(_ arguments: [String] = ["DockGrove"], preferences: UserDefaults? = nil,
+                          desktopWidgetStore: DesktopWidgetStore? = nil) -> AppDelegate {
+        let delegate = AppDelegate(arguments: arguments, preferences: preferences ?? suite(), desktopWidgetStore: desktopWidgetStore)
         delegate.runningApplications = { _ in [] }
         delegate.terminate = { [unowned self] _ in self.terminated += 1 }
         delegates.append(delegate)
@@ -119,6 +119,25 @@ private final class CoreLayoutScreen: NSScreen {
 
     private func launch(_ delegate: AppDelegate) {
         delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    }
+
+    func testDesktopWidgetsRefreshWithTheDisplayAndCloseOnQuit() throws {
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let store = DesktopWidgetStore(defaults: suite())
+        store.add(.photo)
+        let widget = try XCTUnwrap(store.widgets.first)
+        let app = delegate(["DockGrove", "--native-test"], desktopWidgetStore: store)
+        launch(app)
+        let identifier = NSUserInterfaceItemIdentifier("DockGrove.desktop.\(widget.id)")
+        let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier == identifier })
+        panel.setFrameOrigin(.zero)
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+        XCTAssertEqual(panel.frame, widget.corner.frame(in: screen.visibleFrame))
+
+        store.widgets[0].corner = .bottomRight
+        XCTAssertEqual(panel.frame, DesktopWidgetCorner.bottomRight.frame(in: screen.visibleFrame))
+        app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        XCTAssertFalse(panel.isVisible)
     }
 
     func testDockLayoutOnlySetsAWindowFrameWhenPlacementChanges() throws {
@@ -653,20 +672,21 @@ private final class CoreLayoutScreen: NSScreen {
         XCTAssertGreaterThan(reads, hiddenReads)
     }
 
-    func testRemovingExtraDockClosesAndReleasesFullWidgetControls() throws {
+    func testRemovingExtraDockClosesAndReleasesAppLauncher() throws {
         let delegate = delegate(["DockGrove", "--ui-test"])
         launch(delegate)
         delegate.workspace.add()
         let extra = try XCTUnwrap(delegate.workspace.docks.first)
-        extra.model.showNotchWidgetControls(.focus)
-        let controls = try XCTUnwrap(extra.model.appPickerWindow)
+        let launcher = AppsLauncher.shared
+        defer { launcher.close(immediately: true) }
+        extra.model.showAppLauncher()
+        let controls = try XCTUnwrap(launcher.panel)
         XCTAssertNotNil(controls.contentView)
         XCTAssertTrue(controls.isVisible)
         let name = extra.model.defaults.string(forKey: "dockName")
         delegate.workspace.remove(extra.id)
         XCTAssertFalse(controls.isVisible)
-        XCTAssertNil(controls.contentView, "The hosting view must release the removed model and its polling clients")
-        XCTAssertNil(extra.model.appPickerWindow)
+        XCTAssertNil(launcher.panel)
         XCTAssertEqual(extra.model.defaults.string(forKey: "dockName"), name, "Removal retains the user's scoped preferences")
         suites.append(delegate.workspace.prefix + extra.id)
     }
@@ -759,7 +779,6 @@ private final class CoreLayoutScreen: NSScreen {
         model.manageDocksAction?(); model.manageDocksAction?()
         XCTAssertNotNil(delegate.workspaceWindow, "manage docks opens the workspace window")
         model.visibilityAction?()
-        model.openNotchAction?()
         let screen = try XCTUnwrap(NSScreen.screens.first, "a display is attached")
         _ = model.toolkit.windows.usableFrameProvider?(screen)
         model.changeDockAction?(false)
@@ -821,7 +840,7 @@ private final class CoreLayoutScreen: NSScreen {
         XCTAssertNil(delegate.visibilityTimer)
         snapshotReads = 0
         for _ in 0..<5 { delegate.checkAutoHide() }
-        XCTAssertEqual(snapshotReads, 0, "Manually hidden Docks and the notch do not need window snapshots")
+        XCTAssertEqual(snapshotReads, 0, "Manually hidden Docks do not need window snapshots")
         dock.model.setShown(true)
         XCTAssertTrue(delegate.visibilityTimer?.isValid == true)
         XCTAssertEqual(snapshotReads, 1, "A visible secondary Dock still checks for overlap and full screen")
@@ -1026,7 +1045,7 @@ private final class CoreLayoutScreen: NSScreen {
         let dock = try XCTUnwrap(delegate?.workspace.docks.first, "extra dock created")
         await coreSleep(0.1)
         if let delegate {
-            delegate.visibilityTimer?.invalidate(); delegate.snapper?.cancel(); delegate.notch?.hide()
+            delegate.visibilityTimer?.invalidate(); delegate.snapper?.cancel()
             delegate.settings.close(); delegate.panel.close(); dock.panel.close(); dock.settings.close()
             suites.append(delegate.workspace.prefix + dock.id)
             NSStatusBar.system.removeStatusItem(delegate.status)

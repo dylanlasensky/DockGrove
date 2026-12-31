@@ -13,11 +13,13 @@
 
 DockGrove runs on macOS 14 or later on Apple silicon and Intel Macs. The planned direct license is **$9.99 once** for version 1 and its maintenance updates on three personal Macs. Public purchases and commercial downloads are in preparation. Developers can build the app from source using Xcode. The [release checklist](docs/COMMERCE.md) covers checkout, signing and distribution.
 
-Compatible Macs can enable **Notch quick access** in Settings → Appearance → Notch. The resting notch matches the system camera housing. Hover or click to open a short horizontal strip. Home contains controls and searchable widgets; the second Files tab holds the file tray. Use the page controls to explore without growing the shelf. Appearance settings control the notch width, and Files has separate Tray and AirDrop drop zones. See [notch behavior and validation](docs/NOTCH.md).
-
 Toolbar dimensions are available in Settings → Appearance → Size & Position. Drag a number badge left or right, or use its −/+ buttons, to adjust width, height, and icon size. Compact, Balanced, and Spacious previews apply presets; Fit width to content chooses between a content-sized bar and your chosen width. Changes save automatically and support Undo layout. Widget and display choices expand into searchable inline panels, and on/off settings use switches.
 
 Unavailable pinned apps keep their saved position, including when restoring a layout. A question-mark icon identifies a missing app or disconnected volume; right-click to replace or remove the pin.
+
+Click **Trash** to open macOS Trash, or drag files and folders from Finder onto it. Use Finder to put an item back.
+
+In **Settings → Widgets**, add a month calendar, photo, or video to a corner of your main desktop. Each calendar can use a different font, highlight color, and background appearance. Photos and videos reference a local file you choose. Videos show a still preview by default and can loop silently when enabled. Use Show Desktop to see your widgets.
 
 ## Windows and companions
 
@@ -202,7 +204,7 @@ Latest build status distinguishes queued/running/completed states. A failed refr
 - **Clipboard:** disabled on every launch until explicitly enabled. Text history stays in memory and clears when you quit. Copies marked concealed, transient, or automatically generated are skipped. Apps do not all mark sensitive text, so disable capture when copying sensitive information.
 - **Weather:** city search uses Apple geocoding, then WeatherKit’s native Swift API for current conditions. Requests happen only when you refresh; the device’s location is not requested. Apple Weather attribution and data-source links appear with the results. Live access requires WeatherKit-enabled signing; see [WeatherKit setup](docs/WEATHERKIT.md).
 - **Notes, tasks, shelf paths, layouts, preferences:** stored locally in DockGrove's macOS preferences. Layout exports contain app paths and appearance settings, not notes, tasks, credentials, or clipboard history.
-- **File shelf:** stores shortcuts to originals. Removing a shelf item does not delete the file. The shelf follows a tracked file or folder when Finder moves or renames it. Reconnect the drive if the item is unavailable. If another file takes its name, or an editor saves a new copy that macOS cannot identify as the same document, choose **Locate…** to select the file you intend to keep. To update an existing shortcut in place, right-click it and choose **Choose another item…**. Undo restores removed shortcuts and their order, including after clearing the notch tray.
+- **File shelf:** stores shortcuts to originals. Removing a shelf item does not delete the file. The shelf follows a tracked file or folder when Finder moves or renames it. Reconnect the drive if the item is unavailable. If another file takes its name, or an editor saves a new copy that macOS cannot identify as the same document, choose **Locate…** to select the file you intend to keep. To update an existing shortcut in place, right-click it and choose **Choose another item…**. Undo restores removed shortcuts and their order.
 - **Telemetry:** no DockGrove analytics or tracking server.
 
 ## Apple Dock restoration

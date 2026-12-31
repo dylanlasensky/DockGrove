@@ -91,7 +91,7 @@ export default function RefinedLanding(){
   const pickPack = (index: number) => setPalette({packIndex: index, accent: signature(ACCENT_PACKS[index])});
   const [petIndex,setPetIndex]=useState(0);
   const prefersDark=usePrefersDark();
-  const focus=useSectionFocus([...NAV.map(n=>n.id),"more","questions","download"]);
+  const focus=useSectionFocus([...NAV.map(n=>n.id)]);
   const light:Light=mood==="Automatic"?null:mood==="Pearl";
   const [menu,setMenu]=useState(false);
   const menuButton=useRef<HTMLButtonElement>(null);
@@ -135,7 +135,6 @@ export default function RefinedLanding(){
         <Reveal step={1}><article><FeaturePreview kind="widgets"/><h3>Widgets for the workday</h3><p>Keep time, events, notes, and your next small task in view.</p></article></Reveal>
         <Reveal step={2}><article id="intelligence"><FeaturePreview kind="usage"/><h3>AI usage at a glance</h3><p>See your remaining Codex allowance before you start your next task.</p></article></Reveal>
       </div></section>
-      <DockSizeShowcase/>
       <LauncherShowcase/>
       <section id="widgets" className={s.workspace}><div className={s.workspaceInner}><Reveal><h2>Set the tone.</h2><p>Pick a finish and an accent for your Dock, or let it follow your Mac’s appearance.</p><div className={light===null?s.autoAccent:undefined} style={accentVars(accent,light)}><AppearanceStudio mood={mood} onPickMood={setMoodPick} packIndex={packIndex} onPickPack={pickPack} accent={accent} onPickAccent={color => setPalette({packIndex, accent: color})} light={light}/></div></Reveal><Reveal step={1} className={s.workspaceDocks}><DemoDock light={light} graphite={mood==="Graphite"} accent={accent} pet={pet}/><p>{mood}{mood==="Automatic"&&prefersDark!==null?` (${prefersDark?"dark":"light"} right now)`:""} · {accent.name} · {chosen.heading}. Sample data.</p></Reveal></div></section>
       <section id="companions" className={s.companions}><div className={s.companionIntro}><Reveal><h2>A little company.<br/>A lot of character.</h2><p>Choose one of nine companions for your Dock. Open their room to share a snack, toss a ball or tuck them in.</p><CompanionRoomPreview/></Reveal>
@@ -143,7 +142,12 @@ export default function RefinedLanding(){
           <div className={s.petSpotlight}><div key={pet} className={s.petHero}><Pet name={pet}/></div><div aria-live="polite" aria-atomic="true"><div key={pet} className={s.petCaption}><b>{chosen.heading}</b><span>{chosen.tagline}</span></div></div></div>
           <div id="companion-choices" className={s.petStrip}>{COMPANIONS.map((c,i)=><button key={c.file} type="button" aria-label={`Show ${c.heading}`} aria-current={i===petIndex} className={i===petIndex?s.selectedPet:""} onClick={()=>setPetIndex(i)} onPointerEnter={()=>preloadSheet(c.file)} onFocus={()=>preloadSheet(c.file)}><div><Image className={s.petThumb} src={`/assets/pets/${c.file}-thumb.webp`} alt="" width={192} height={192} unoptimized/></div></button>)}</div>
         </div></Reveal></div></section>
-      <MoreSection/>
+      <section className={s.extraPreviews} aria-labelledby="extra-previews-title">
+        <h2 id="extra-previews-title">More ways to make it yours.</h2>
+        <p>Adjust the Dock’s size or browse the full widget library.</p>
+        <details className={s.previewDetails}><summary>Preview Dock size and layout</summary><DockSizeShowcase/></details>
+        <details className={s.previewDetails}><summary>Browse the widget library</summary><MoreSection/></details>
+      </section>
       <AskSection/>
       <ReleaseSection/>
     </main><Reveal><footer className={s.footer}><Brand href="#top"/><p>Apps. Widgets. A little company.</p><div><a href="/privacy">Privacy</a><a href="#questions">FAQ</a><a href="/terms">Terms</a><a href="/accessibility">Accessibility</a><a href="/support">Support</a></div></footer></Reveal>

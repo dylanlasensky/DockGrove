@@ -4,7 +4,7 @@ import AppKit
 import EventKit
 @testable import DockGrove
 
-/// Hosts `ToolTile.contents` the way the notch and settings do, re-rendering when the models change.
+/// Hosts `ToolTile.contents` as Settings does, re-rendering when the models change.
 struct WidgetsContentsHost: View {
     let kind: ToolKind
     @ObservedObject var model: DockModel
@@ -276,72 +276,64 @@ struct WidgetsContentsHost: View {
         struct Rows: View {
             @ObservedObject var kit: Toolkit
             @Binding var previewURL: URL?
-            let inNotch: Bool
             var body: some View {
                 VStack {
                     ForEach(kit.files, id: \.self) { key in
-                        ShelfShortcutRow(kit: kit, key: key, previewURL: $previewURL, inNotch: inNotch)
+                        ShelfShortcutRow(kit: kit, key: key, previewURL: $previewURL)
                     }
                 }
             }
         }
-        for inNotch in [false, true] {
-            let folder = directory.appendingPathComponent(inNotch ? "Notch" : "Dock", isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let original = folder.appendingPathComponent("A draft.txt")
-            let renamed = folder.appendingPathComponent("Final draft.txt")
-            try Data("A disposable preview.".utf8).write(to: original)
-            kit.addFile(original)
-            let key = try XCTUnwrap(kit.files.first)
-            var preview: URL?
-            let selection = Binding<URL?>(get: { preview }, set: { preview = $0 })
-            let row = ShelfShortcutRow(kit: kit, key: key, previewURL: selection, inNotch: inNotch)
-            let host = WidgetHost(Rows(kit: kit, previewURL: selection, inNotch: inNotch)
-                .environment(\.widgetEffects, log.handler), width: 310, height: 84)
-            defer { host.close() }
-            XCTAssertTrue(widgetsWait { host.has("Quick Look A draft.txt") })
-            try FileManager.default.moveItem(at: original, to: renamed)
-            host.press("Quick Look A draft.txt")
-            XCTAssertEqual(preview?.standardizedFileURL, renamed.standardizedFileURL)
-            XCTAssertTrue(log.effects.isEmpty, "Quick Look should not launch the original file's app")
-            XCTAssertEqual(kit.files, [key])
-            XCTAssertTrue(row.dragItem().canLoadObject(ofClass: NSURL.self))
-            preview = nil // Quick Look clears the binding when its panel closes.
-            try FileManager.default.moveItem(at: renamed, to: original)
-            host.press("Quick Look Final draft.txt")
-            XCTAssertEqual(preview?.standardizedFileURL, original.standardizedFileURL)
-            let movedOut = folder.appendingPathComponent("unavailable.txt")
-            try FileManager.default.removeItem(at: original)
-            host.press("Quick Look A draft.txt")
-            XCTAssertNil(preview, "Do not present an old URL if the file was removed")
-            XCTAssertTrue(widgetsWait { host.has("Locate A draft.txt") })
-            XCTAssertTrue(row.dragItem().registeredTypeIdentifiers.isEmpty)
-            try Data("Reconnected preview.".utf8).write(to: movedOut)
-            kit.chooseShelfReplacement = { _ in movedOut }
-            host.press("Locate A draft.txt")
-            XCTAssertTrue(widgetsWait { host.has("Quick Look unavailable.txt") })
-            host.press("Quick Look unavailable.txt")
-            XCTAssertEqual(preview?.standardizedFileURL, movedOut.standardizedFileURL)
-            try Data("A different file at the same path.".utf8).write(to: movedOut, options: .atomic)
-            if inNotch {
-                host.press("Quick Look unavailable.txt")
-                XCTAssertNil(preview)
-            } else {
-                host.press("Reveal unavailable.txt in Finder")
-            }
-            XCTAssertTrue(host.has("File changed. Locate it to reconnect."))
-            host.press("unavailable.txt")
-            XCTAssertTrue(log.effects.isEmpty, "Neither opening nor revealing should hand off the new file")
-            kit.chooseShelfReplacement = { lastLocation in
-                XCTAssertEqual(lastLocation.standardizedFileURL, movedOut.standardizedFileURL)
-                return lastLocation
-            }
-            host.press("Locate unavailable.txt")
-            XCTAssertTrue(widgetsWait { host.has("Quick Look unavailable.txt") })
-            host.press("Quick Look unavailable.txt")
-            XCTAssertEqual(try Data(contentsOf: XCTUnwrap(preview)), Data("A different file at the same path.".utf8))
-            kit.files = []
+        let folder = directory.appendingPathComponent("Dock", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let original = folder.appendingPathComponent("A draft.txt")
+        let renamed = folder.appendingPathComponent("Final draft.txt")
+        try Data("A disposable preview.".utf8).write(to: original)
+        kit.addFile(original)
+        let key = try XCTUnwrap(kit.files.first)
+        var preview: URL?
+        let selection = Binding<URL?>(get: { preview }, set: { preview = $0 })
+        let row = ShelfShortcutRow(kit: kit, key: key, previewURL: selection)
+        let host = WidgetHost(Rows(kit: kit, previewURL: selection)
+            .environment(\.widgetEffects, log.handler), width: 310, height: 84)
+        defer { host.close() }
+        XCTAssertTrue(widgetsWait { host.has("Quick Look A draft.txt") })
+        try FileManager.default.moveItem(at: original, to: renamed)
+        host.press("Quick Look A draft.txt")
+        XCTAssertEqual(preview?.standardizedFileURL, renamed.standardizedFileURL)
+        XCTAssertTrue(log.effects.isEmpty, "Quick Look should not launch the original file's app")
+        XCTAssertEqual(kit.files, [key])
+        XCTAssertTrue(row.dragItem().canLoadObject(ofClass: NSURL.self))
+        preview = nil // Quick Look clears the binding when its panel closes.
+        try FileManager.default.moveItem(at: renamed, to: original)
+        host.press("Quick Look Final draft.txt")
+        XCTAssertEqual(preview?.standardizedFileURL, original.standardizedFileURL)
+        let movedOut = folder.appendingPathComponent("unavailable.txt")
+        try FileManager.default.removeItem(at: original)
+        host.press("Quick Look A draft.txt")
+        XCTAssertNil(preview, "Do not present an old URL if the file was removed")
+        XCTAssertTrue(widgetsWait { host.has("Locate A draft.txt") })
+        XCTAssertTrue(row.dragItem().registeredTypeIdentifiers.isEmpty)
+        try Data("Reconnected preview.".utf8).write(to: movedOut)
+        kit.chooseShelfReplacement = { _ in movedOut }
+        host.press("Locate A draft.txt")
+        XCTAssertTrue(widgetsWait { host.has("Quick Look unavailable.txt") })
+        host.press("Quick Look unavailable.txt")
+        XCTAssertEqual(preview?.standardizedFileURL, movedOut.standardizedFileURL)
+        try Data("A different file at the same path.".utf8).write(to: movedOut, options: .atomic)
+        host.press("Reveal unavailable.txt in Finder")
+        XCTAssertTrue(host.has("File changed. Locate it to reconnect."))
+        host.press("unavailable.txt")
+        XCTAssertTrue(log.effects.isEmpty, "Neither opening nor revealing should hand off the new file")
+        kit.chooseShelfReplacement = { lastLocation in
+            XCTAssertEqual(lastLocation.standardizedFileURL, movedOut.standardizedFileURL)
+            return lastLocation
         }
+        host.press("Locate unavailable.txt")
+        XCTAssertTrue(widgetsWait { host.has("Quick Look unavailable.txt") })
+        host.press("Quick Look unavailable.txt")
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(preview)), Data("A different file at the same path.".utf8))
+        kit.files = []
     }
 
     func testFocusedFilePreviewsWithSpaceAndOpensWithReturn() throws {

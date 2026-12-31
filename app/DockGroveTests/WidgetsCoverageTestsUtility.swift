@@ -1,7 +1,9 @@
 import XCTest
 import SwiftUI
 import AppKit
+import AVKit
 import EventKit
+import UniformTypeIdentifiers
 @testable import DockGrove
 
 final class WidgetsUntitledReminder: EKReminder {
@@ -71,6 +73,116 @@ final class WidgetsUntitledReminder: EKReminder {
         host.press("Choose…"); host.press("Downloads"); host.press("Refresh")
         XCTAssertTrue(log.names.contains("chooseFolder"))
         XCTAssertTrue(log.names.contains { $0.hasPrefix("browse:") && $0.hasSuffix("/Downloads") })
+    }
+
+    func testTrashDropAcceptsFilesAndReportsPartialFailure() async throws {
+        let a = folder.appendingPathComponent("note.txt")
+        let b = folder.appendingPathComponent("Nested")
+        let appTile = NSItemProvider()
+        appTile.registerDataRepresentation(forTypeIdentifier: UTType.dockStudioItem.identifier, visibility: .all) { done in
+            done(Data(), nil)
+            return nil
+        }
+        let files = [a, b, a].map { NSItemProvider(object: $0 as NSURL) }
+        let completed = expectation(description: "Trash receives the real file URLs once")
+        XCTAssertFalse(DockTrashButton.receiveFiles([appTile] + files, recycle: { _, _ in XCTFail("A Dock tile cannot trash its source") }, report: { _ in XCTFail() }))
+        XCTAssertTrue(DockTrashButton.receiveFiles(files, recycle: { urls, done in
+            XCTAssertEqual(urls.map { $0.resolvingSymlinksInPath().path }, [a, b].map { $0.resolvingSymlinksInPath().path })
+            done([a: URL(fileURLWithPath: "/mock-trash/note.txt")], nil)
+        }, report: { message in
+            XCTAssertEqual(message, "1 of 2 items remain in their original locations.")
+            completed.fulfill()
+        }))
+        await fulfillment(of: [completed], timeout: 5)
+    }
+
+    func testTrashOpensTheFinderFolderAndReportsMissingOrDeniedFiles() async throws {
+        let effects = DockSystemEffect.handler
+        var opened: URL?
+        DockSystemEffect.handler = { if case .open(let url) = $0 { opened = url } }
+        defer { DockSystemEffect.handler = effects }
+        let host = WidgetHost(DockTrashButton(accent: .blue))
+        host.press("Trash")
+        host.close()
+        XCTAssertEqual(opened, FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash", isDirectory: true))
+
+        let missing = folder.appendingPathComponent("Moved elsewhere.txt")
+        let missingResult = expectation(description: "Missing file drop shows the unavailable message")
+        XCTAssertTrue(DockTrashButton.receiveFiles([NSItemProvider(object: missing as NSURL)], recycle: { _, _ in
+            XCTFail("Unavailable files must not be recycled")
+        }, report: { message in
+            XCTAssertEqual(message, "Those items are no longer available.")
+            missingResult.fulfill()
+        }))
+
+        let existing = folder.appendingPathComponent("note.txt")
+        let local = try XCTUnwrap(URL(string: "file://localhost" + existing.path))
+        let remote = try XCTUnwrap(URL(string: "file://example.invalid" + existing.path))
+        XCTAssertEqual(FileDropIntake.existingURLs([remote, local, existing]), [local.standardizedFileURL])
+        let denied = CocoaError(.fileWriteNoPermission)
+        let deniedResult = expectation(description: "Finder's error is shown to the user")
+        XCTAssertTrue(DockTrashButton.receiveFiles([NSItemProvider(object: existing as NSURL)], recycle: { _, done in
+            done([:], denied)
+        }, report: { message in
+            XCTAssertEqual(message, denied.localizedDescription)
+            deniedResult.fulfill()
+        }))
+        await fulfillment(of: [missingResult, deniedResult], timeout: 5)
+    }
+
+    func testDesktopMediaLoadsLocalPhotoAndVideoPreviews() async throws {
+        let photo = folder.appendingPathComponent("Fixture photo.png")
+        try widgetsPNG().write(to: photo)
+        let video = folder.appendingPathComponent("Fixture video.mp4")
+        let videoFixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "companion-room", withExtension: "mp4"))
+        try FileManager.default.copyItem(at: videoFixture, to: video)
+        for (kind, url) in [(DesktopWidgetKind.photo, photo), (.video, video)] {
+            var widget = DesktopWidget(kind: kind, corner: .topLeft)
+            widget.fileName = kind == .video ? url.lastPathComponent : nil
+            widget.mediaBookmark = try url.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil)
+            XCTAssertEqual(widget.mediaURL?.standardizedFileURL.path, url.standardizedFileURL.path)
+            let host = WidgetHost(DesktopWidgetCard(widget: widget), width: 230, height: 184)
+            let label = widget.fileName ?? kind.rawValue
+            let ready = await IntegrationsUI.settle { host.contains(label) }
+            XCTAssertTrue(ready, "Local \(kind.rawValue) artwork should be displayed. \(host.labels())")
+            XCTAssertFalse(host.has("Media unavailable"))
+            host.close()
+        }
+
+        let unreadable = folder.appendingPathComponent("Corrupt photo.png")
+        try Data("Invalid image data".utf8).write(to: unreadable)
+        var widget = DesktopWidget(kind: .photo, corner: .topLeft)
+        widget.mediaBookmark = try unreadable.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+        let badPreview = WidgetHost(DesktopWidgetCard(widget: widget), width: 230, height: 184)
+        defer { badPreview.close() }
+        let unavailable = await IntegrationsUI.settle { badPreview.has("Media unavailable") }
+        XCTAssertTrue(unavailable)
+    }
+
+    func testDesktopVideoIsMutedAndStopsWhenItsCardCloses() throws {
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "companion-room", withExtension: "mp4"))
+        var widget = DesktopWidget(kind: .video, corner: .topLeft)
+        widget.mediaBookmark = try file.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+        widget.playsVideo = true
+        let host = WidgetHost(DesktopWidgetCard(widget: widget, desktop: true)
+            .transformEnvironment(\.self) { $0._accessibilityReduceMotion = false }, width: 230, height: 184)
+        defer { host.close() }
+
+        func playerLayer(in view: NSView) -> AVPlayerLayer? {
+            (view.layer as? AVPlayerLayer) ?? view.subviews.lazy.compactMap { playerLayer(in: $0) }.first
+        }
+        let layer = try XCTUnwrap(playerLayer(in: host.host))
+        let player = try XCTUnwrap(layer.player)
+        XCTAssertTrue(player.isMuted)
+        XCTAssertEqual(layer.videoGravity, .resizeAspectFill)
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: host.window)
+        host.close()
+        XCTAssertEqual(player.rate, 0)
+
+        let reducedMotionHost = WidgetHost(DesktopWidgetCard(widget: widget, desktop: true)
+            .transformEnvironment(\.self) { $0._accessibilityReduceMotion = true }, width: 230, height: 184)
+        defer { reducedMotionHost.close() }
+        XCTAssertNil(playerLayer(in: reducedMotionHost.host))
     }
 
     func testFolderSearchStaysResponsiveDuringAnInitialScan() async throws {

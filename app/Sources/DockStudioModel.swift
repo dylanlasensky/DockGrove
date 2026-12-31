@@ -45,7 +45,7 @@ enum DockPinDrop {
             return true
         }
         guard providers.allSatisfy({ $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else { return false }
-        return NotchFileIntake.receive(providers, completion: files)
+        return FileDropIntake.receive(providers, completion: files)
     }
 }
 

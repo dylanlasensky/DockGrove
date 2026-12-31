@@ -291,6 +291,7 @@ test('mobile menu: Escape closes it wherever focus is and returns focus to the b
 
 test('Dock size: the slider turns Fit off, as in the app',async()=>{
  await withHome({width:1280,height:844},async page=>{
+  await page.getByText('Preview Dock size and layout', {exact:true}).click();
   const section=page.locator('#dock-size');
   const fit=section.getByRole('switch',{name:'Fit length to content'});
   const slider=section.getByRole('slider',{name:'Dock length'});
@@ -316,6 +317,7 @@ test('Dock size: the slider turns Fit off, as in the app',async()=>{
 
 test('Dock size: presets match Studio and leave Fit off',async()=>{
  await withHome({width:390,height:844},async page=>{
+  await page.getByText('Preview Dock size and layout', {exact:true}).click();
   const section=page.locator('#dock-size');
   const fit=section.getByRole('switch',{name:'Fit length to content'});
   const slider=section.getByRole('slider',{name:'Dock length'});
@@ -333,6 +335,7 @@ test('Dock size: presets match Studio and leave Fit off',async()=>{
 
 test('Dock size: hiding takes the Dock out of the stage and is keyboard operable',async()=>{
  await withHome({width:390,height:844},async page=>{
+  await page.getByText('Preview Dock size and layout', {exact:true}).click();
   const section=page.locator('#dock-size');
   await section.getByRole('button',{name:'Spacious'}).focus(); // The tallest Dock has the furthest to go.
   await page.keyboard.press('Enter');
@@ -354,6 +357,7 @@ test('Dock size: hiding takes the Dock out of the stage and is keyboard operable
 for(const width of [320,390,768,1280]){
  test(`Dock size at ${width}px: 44px targets, tiles stay inside the Dock, no overflow`,async()=>{
   await withHome({width,height:844},async page=>{
+   await page.getByText('Preview Dock size and layout', {exact:true}).click();
    await page.evaluate(scrollThrough);
    const section=page.locator('#dock-size');
    const small=await section.evaluate(root=>[...root.querySelectorAll('button,input')].map(el=>[el.textContent||el.id,el.getBoundingClientRect().height]).filter(([,height])=>height<44));
@@ -368,6 +372,18 @@ for(const width of [320,390,768,1280]){
   });
  });
 }
+
+test('secondary demos start folded, and the hero and gallery use the same dragon', async () => {
+ await withHome({width:390,height:844},async page=>{
+  assert.equal(await page.locator('section:has(> #extra-previews-title) > details[open]').count(),0);
+  assert.equal(await page.locator('#notch').count(),0);
+  await page.getByRole('button',{name:'Show Dragon', exact:true}).click();
+  const sheets = await page.locator('#top [style*="/dragon.webp"], #companions [style*="/dragon.webp"]').evaluateAll(
+    elements => elements.map(element => getComputedStyle(element).backgroundImage));
+  assert.equal(sheets.length,2);
+  assert.equal(sheets[0],sheets[1]);
+ });
+});
 
 for(const width of [320,390]){
  test(`Launcher at ${width}px: 44px controls and a menu that clears its choices`,async()=>{
