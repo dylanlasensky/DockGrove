@@ -167,14 +167,19 @@ final class DesktopWidgetPanel: NSPanel {
             case .leftMouseUp:
                 if drag != nil {
                     drag = nil
-                    let target = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? screen
+                    let pointer = NSEvent.mouseLocation
+                    var target = screen
+                    for candidate in NSScreen.screens where candidate.frame.contains(pointer) {
+                        target = candidate
+                        break
+                    }
                     if let target { positionChanged(frame, target) }
                     return
                 }
             default: break
             }
-        } else if editable && event.type == .leftMouseDown {
-            makeKey()
+        } else if event.type == .leftMouseDown {
+            if editable { makeKey() }
         }
         super.sendEvent(event)
     }

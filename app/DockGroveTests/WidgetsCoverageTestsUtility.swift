@@ -222,7 +222,8 @@ final class WidgetsUntitledReminder: EKReminder {
     }
 
     func testDesktopCalendarTitleAndDefaultNoteAndClockContent() {
-        let cases: [(DesktopWidgetKind, String)] = [(.calendar, "Work calendar"), (.notes, "Add a note in Widget Settings"), (.clock, "Clock")]
+        let cases: [(DesktopWidgetKind, String)] = [(.calendar, "Work calendar"), (.notes, "Add a note in Widget Settings"),
+                                                   (.clock, "Clock"), (.countdown, "Choose a target date")]
         for (kind, expected) in cases {
             var widget = DesktopWidget(kind: kind, corner: .topLeft)
             if kind == .calendar { widget.title = expected }

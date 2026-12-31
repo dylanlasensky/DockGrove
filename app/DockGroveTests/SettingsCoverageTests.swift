@@ -837,6 +837,16 @@ import UniformTypeIdentifiers
         let studio = SettingsHarness(DesktopWidgetSettings(store: store, openDockWidgets: {}), width: size.width, height: size.height)
         studio.press("Arrange on desktop")
         XCTAssertTrue(store.editing)
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let before = store.widgets[0].frame(in: screen.visibleFrame)
+        let width = try XCTUnwrap(studio.textFields().first { $0.placeholderString == "Width" || $0.stringValue == "330" })
+        studio.type("300", into: width, submit: true)
+        let height = try XCTUnwrap(studio.textFields().first { $0.placeholderString == "Height" || $0.stringValue == "175" })
+        studio.type("150", into: height, submit: true)
+        let resized = store.widgets[0].frame(in: screen.visibleFrame)
+        XCTAssertEqual(resized.size, CGSize(width: 300, height: 150))
+        XCTAssertEqual(resized.minX, before.minX, accuracy: 0.01)
+        XCTAssertEqual(resized.maxY, before.maxY, accuracy: 0.01)
         studio.press("Return to selected corner")
         XCTAssertNil(store.widgets[0].position)
         let title = try XCTUnwrap(studio.textFields().first { $0.placeholderString == "Custom title" })
@@ -877,13 +887,18 @@ import UniformTypeIdentifiers
     }
 
     func testDesktopNoteEditorWritesToOnlyItsOwnWidget() throws {
+        struct HostedNote: View {
+            @ObservedObject var store: DesktopWidgetStore
+            var body: some View {
+                let widget = store.widgets[0]
+                DesktopWidgetCard(widget: widget, desktop: true, onEditNote: { store.setNote($0, for: widget.id) })
+            }
+        }
         let defaults = widgetDefaults()
         let store = DesktopWidgetStore(defaults: defaults)
         store.add(.notes)
         store.add(.notes)
-        let widget = store.widgets[0]
-        let view = DesktopWidgetCard(widget: widget, desktop: true, onEditNote: { store.setNote($0, for: widget.id) })
-        let host = SettingsHarness(view, width: 330, height: 175)
+        let host = SettingsHarness(HostedNote(store: store), width: 330, height: 175)
         defer { host.close() }
         let editor = try XCTUnwrap(host.views(NSTextView.self).first)
         editor.insertText("Remember the release", replacementRange: NSRange(location: 0, length: 0))
@@ -891,6 +906,9 @@ import UniformTypeIdentifiers
         let restored = DesktopWidgetStore(defaults: defaults)
         XCTAssertEqual(restored.widgets[0].note, "Remember the release")
         XCTAssertNil(restored.widgets[1].note)
+        store.setNote("Edited in Settings", for: store.widgets[0].id)
+        host.settle()
+        XCTAssertEqual(editor.string, "Edited in Settings")
     }
 
     func testCompanionSampleRendersWithoutStartingAnAnimation() throws {
