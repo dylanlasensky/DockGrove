@@ -1078,8 +1078,9 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         XCTAssertEqual(launched, [app.url], "Command-click must not launch the tile")
         if case .reveal(let urls)? = effects.last { XCTAssertEqual(urls, [app.url]) } else { XCTFail("Command-click should reveal the app") }
         DockSystemEffect.modifiers = { [] }
-        hoverVisibleTile(harness)
+        model.refreshAppTileDetails(app, whileHovering: true)
         wait { !model.toolkit.windows.loading }
+        hoverVisibleTile(harness)
         harness.hover(CGPoint(x: 200, y: 200), entering: false)
 
         // Running: its windows lead, then the Mac Dock's actions, then DockGrove's extras.

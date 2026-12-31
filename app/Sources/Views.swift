@@ -463,6 +463,8 @@ struct AppTile: View {
         let opening = launchActivity[model.bundleLocation(app.url)] != nil
         let available = app.isAvailable
         let running = model.runningApplication(app) != nil
+        let hoverScale: CGFloat = reduceMotion ? 1 : 1.13
+        let hoverOffset: CGFloat = reduceMotion ? 0 : -4
         VStack(spacing: 4) {
             Button { model.activateFromDock(app) } label: {
                 Group {
@@ -473,7 +475,8 @@ struct AppTile: View {
                     }
                 }
                 .frame(width: model.iconSize, height: model.iconSize)
-                .scaleEffect(interaction.hovered && !reduceMotion ? 1.13 : 1).offset(y: interaction.hovered && !reduceMotion ? -4 : 0)
+                .scaleEffect(interaction.hovered ? hoverScale : 1)
+                .offset(y: interaction.hovered ? hoverOffset : 0)
             }.buttonStyle(.plain)
                 .accessibilityLabel(available ? app.name : "\(app.name), unavailable")
                 .accessibilityValue(opening ? "Opening" : running ? "Running" : available ? "Ready to open" : "")
