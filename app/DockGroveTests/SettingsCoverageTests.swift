@@ -821,6 +821,17 @@ import UniformTypeIdentifiers
         XCTAssertEqual(DesktopWidget.Size.medium.dimensions, CGSize(width: 330, height: 175))
     }
 
+    func testDesktopCountdownSettingsShowTheSavedTargetDate() throws {
+        let store = DesktopWidgetStore(defaults: widgetDefaults())
+        store.add(.countdown)
+        let target = Calendar.current.startOfDay(for: .now).addingTimeInterval(86_400 * 7)
+        store.widgets[0].countdownDate = target
+        let host = SettingsHarness(DesktopWidgetSettings(store: store, openDockWidgets: {}), width: 680, height: 620)
+        defer { host.close() }
+        let picker = try XCTUnwrap(host.views(NSDatePicker.self).first)
+        XCTAssertEqual(picker.dateValue, target)
+    }
+
     func testDesktopWidgetSettingsOpenTheDockWidgetLibrary() throws {
         let model = DockModel(defaults: widgetDefaults())
         let studio = settings(model, .widgets)
