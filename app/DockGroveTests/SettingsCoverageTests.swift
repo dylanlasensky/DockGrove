@@ -806,6 +806,38 @@ import UniformTypeIdentifiers
         XCTAssertNotNil(studio.textFields().first { $0.placeholderString == "Search widgets or tasks" })
     }
 
+    func testDesktopWidgetArrangeAndStyleControlsPersistChanges() throws {
+        let store = DesktopWidgetStore(defaults: widgetDefaults())
+        store.add(.clock)
+        store.widgets[0].position = .init(x: 0.4, y: 0.2, display: nil)
+        let size = CGSize(width: 680, height: 620)
+        let studio = SettingsHarness(DesktopWidgetSettings(store: store, openDockWidgets: {}), width: size.width, height: size.height)
+        studio.press("Arrange on desktop")
+        XCTAssertTrue(store.editing)
+        studio.press("Return to selected corner")
+        XCTAssertNil(store.widgets[0].position)
+        let title = try XCTUnwrap(studio.textFields().first { $0.placeholderString == "Custom title" })
+        studio.type("World Clock", into: title)
+        XCTAssertEqual(store.widgets[0].title, "World Clock")
+        studio.press("Done arranging")
+        XCTAssertFalse(store.editing)
+        studio.close()
+
+        let host = WidgetHost(DesktopWidgetSettings(store: store, openDockWidgets: {}), width: 680, height: 620)
+        defer { host.close() }
+        let popupRoles: Set<String> = ["AXPopUpButton", "AXMenuButton"]
+        func choose(_ choice: String, field: String, current: String) {
+            let label = host.find(field, roles: popupRoles).isEmpty ? current : field
+            host.choose(choice, in: label, roles: popupRoles)
+        }
+        choose("Large", field: "Size", current: "Medium")
+        XCTAssertEqual(store.widgets[0].size, .large)
+        choose("Bottom right", field: "Position", current: "Top left")
+        XCTAssertEqual(store.widgets[0].corner, .bottomRight)
+        choose("America/New York", field: "Time zone", current: "Local time")
+        XCTAssertEqual(store.widgets[0].clockTimeZone, "America/New_York")
+    }
+
     func testCompanionSampleRendersWithoutStartingAnAnimation() throws {
         let portrait = ImageRenderer(content: CompanionSamplePortrait().frame(width: 60, height: 54))
         let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(portrait.cgImage))

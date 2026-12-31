@@ -21,6 +21,8 @@ Views.swift: closure #1 in DockTrashButton.receive(_:) # presents the system ale
 Views.swift: closure #1 in closure #2 in DockTrashButton.body.getter # message content is constructed only when the live drop alert is presented
 Companion.swift: closure #1 in DockModel.showCompanionPlayroom(editName:) # toggles a real macOS full-screen Space; button dispatch is tested with a callback, while the Space transition needs separate native review
 NativeStudioDragSource.swift: NativeStudioDragSource.SourceView.startSession(_:event:) # starts a real system drag session
+DesktopWidgets.swift: DesktopWidgetPanel.sendEvent(_:) # AppKit owns the real wallpaper drag; placement and commit are tested through the panel callback
+~ DesktopWidgets.swift: static DesktopWidgetCard.batteryReading() # VM runners have no internal battery; charging, adapter, and unavailable cards are tested with fixture readings
 ToolViews.swift: static WidgetEffect.perform(_:) # live system side effects (NSWorkspace open/launch, pasteboard, panels, login item, profile import/export); tests use the WidgetEffects seam
 ToolViews.swift: implicit closure #1 in variable initialization expression of static WidgetEffectsKey.defaultValue # production default pointing at WidgetEffect.perform; tests always inject a fake
 UtilityViews.swift: closure #3 in closure #1 in closure #1 in closure #5 in UtilityView.content.getter # onDrag item provider for the folders row; only a real drag session calls it

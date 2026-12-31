@@ -129,13 +129,22 @@ private final class CoreLayoutScreen: NSScreen {
         let app = delegate(["DockGrove", "--native-test"], desktopWidgetStore: store)
         launch(app)
         let identifier = NSUserInterfaceItemIdentifier("DockGrove.desktop.\(widget.id)")
-        let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier == identifier })
+        let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier == identifier } as? DesktopWidgetPanel)
         panel.setFrameOrigin(.zero)
         NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
         XCTAssertEqual(panel.frame, widget.corner.frame(in: screen.visibleFrame))
 
         store.widgets[0].corner = .bottomRight
         XCTAssertEqual(panel.frame, DesktopWidgetCorner.bottomRight.frame(in: screen.visibleFrame))
+        store.editing = true
+        let moved = panel.frame.offsetBy(dx: -40, dy: 40)
+        try XCTUnwrap(panel.positionChanged)(moved, screen)
+        XCTAssertEqual(store.widgets[0].position?.display, screen.desktopWidgetDisplay)
+        XCTAssertEqual(panel.frame, moved)
+        NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: app.settings)
+        XCTAssertFalse(store.editing)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertNil(panel.positionChanged)
         app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         XCTAssertFalse(panel.isVisible)
     }

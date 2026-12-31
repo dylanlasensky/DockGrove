@@ -137,7 +137,7 @@ extension NSScreen {
     var desktopWidgetDisplay: UInt32? { (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value }
 }
 
-private final class DesktopWidgetPanel: NSPanel {
+final class DesktopWidgetPanel: NSPanel {
     var positionChanged: ((CGRect, NSScreen) -> Void)?
     override func sendEvent(_ event: NSEvent) {
         guard event.type == .leftMouseDown, let positionChanged else { super.sendEvent(event); return }
@@ -245,16 +245,18 @@ struct DesktopWidgetSettings: View {
     private func controls(_ widget: Binding<DesktopWidget>) -> some View {
         let item = widget.wrappedValue
         return VStack(alignment: .leading, spacing: 8) {
-            TextField("Custom title", text: Binding(get: { item.title ?? "" }, set: { widget.wrappedValue.title = $0 }))
-            Picker("Size", selection: Binding(get: { item.size ?? .medium }, set: { widget.wrappedValue.size = $0 })) {
+            TextField("Custom title", text: preference(widget.title, default: ""))
+            Picker("Size", selection: preference(widget.size, default: .medium)) {
                 ForEach(DesktopWidget.Size.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
+            .accessibilityLabel("Size")
             Picker("Position", selection: Binding(get: { item.corner }, set: {
                 widget.wrappedValue.corner = $0
                 widget.wrappedValue.position = nil
             })) {
                 ForEach(DesktopWidgetCorner.allCases) { corner in Text(corner.rawValue).tag(corner) }
             }
+            .accessibilityLabel("Position")
             if item.position != nil {
                 Button("Return to selected corner") { widget.wrappedValue.position = nil }
             }
@@ -266,28 +268,34 @@ struct DesktopWidgetSettings: View {
             }
             ColorPicker("Highlight color", selection: Binding(get: { AccentPalette.color(item.accent) },
                 set: { widget.wrappedValue.accent = AccentPalette.hex($0) }), supportsOpacity: false)
-            Slider(value: Binding(get: { item.opacity ?? 1 }, set: { widget.wrappedValue.opacity = $0 }), in: 0.4...1) {
+            Slider(value: preference(widget.opacity, default: 1), in: 0.4...1) {
                 Text("Background opacity")
             }
+            .accessibilityLabel("Background opacity")
             if item.kind.isMedia {
                 Button(item.kind == .photo ? "Choose photo…" : "Choose video…") { chooseMedia(widget) }
                 if let name = item.fileName { Text(name).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary) }
                 Toggle(item.kind == .video ? "Fit entire video" : "Fit entire image",
-                       isOn: Binding(get: { item.fitsMedia ?? false }, set: { widget.wrappedValue.fitsMedia = $0 }))
+                       isOn: preference(widget.fitsMedia, default: false))
                 if item.kind == .video { Toggle("Loop silently on desktop", isOn: widget.playsVideo).disabled(item.mediaBookmark == nil) }
             }
             if item.kind == .notes {
-                TextField("Note", text: Binding(get: { item.note ?? "" }, set: { widget.wrappedValue.note = $0 }), axis: .vertical)
+                TextField("Note", text: preference(widget.note, default: ""), axis: .vertical)
                     .lineLimit(2...5)
             }
             if item.kind == .clock {
-                Picker("Time zone", selection: Binding(get: { item.clockTimeZone ?? "" }, set: { widget.wrappedValue.clockTimeZone = $0 })) {
+                Picker("Time zone", selection: preference(widget.clockTimeZone, default: "")) {
                     Text("Local time").tag("")
                     ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { Text($0.replacingOccurrences(of: "_", with: " ")).tag($0) }
                 }
+                .accessibilityLabel("Time zone")
             }
             Button("Remove \(item.kind.rawValue)", role: .destructive) { store.widgets.removeAll { $0.id == item.id } }
         }
+    }
+
+    private func preference<Value>(_ field: Binding<Value?>, default value: Value) -> Binding<Value> {
+        Binding(get: { field.wrappedValue ?? value }, set: { field.wrappedValue = $0 })
     }
 
     private func chooseMedia(_ widget: Binding<DesktopWidget>) {
@@ -308,8 +316,15 @@ struct DesktopWidgetSettings: View {
 }
 
 struct DesktopWidgetCard: View {
+    struct BatteryReading {
+        let percent: Int
+        let charging: Bool
+        let onAC: Bool
+    }
     let widget: DesktopWidget
     var desktop = false
+    var readBattery: () -> BatteryReading? = Self.batteryReading
+    var readAvailableStorage: () -> Int? = Self.availableStorage
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @Environment(\.colorScheme) private var systemScheme
     @State private var artwork: NSImage?
@@ -387,7 +402,7 @@ struct DesktopWidgetCard: View {
                 .font(.system(.headline, design: widget.font.design)).foregroundStyle(accent).lineLimit(1)
             switch widget.kind {
             case .battery:
-                if let battery = Self.batteryReading() {
+                if let battery = readBattery() {
                     Label(battery.charging ? "Charging" : battery.onAC ? "Power adapter" : "Battery power",
                           systemImage: battery.charging || battery.onAC ? "bolt.fill" : "battery.75percent")
                         .font(.caption)
@@ -406,8 +421,7 @@ struct DesktopWidgetCard: View {
                 Text(widget.note.flatMap { $0.isEmpty ? nil : $0 } ?? "Add a note in Widget Settings")
                     .font(.system(.callout, design: widget.font.design)).lineLimit(6)
             case .storage:
-                let home = FileManager.default.homeDirectoryForCurrentUser
-                if let free = (try? home.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity {
+                if let free = readAvailableStorage() {
                     Text(ByteCountFormatter.string(fromByteCount: Int64(free), countStyle: .file))
                         .font(.system(.title, design: widget.font.design)).minimumScaleFactor(0.5)
                     Text("Available on this disk").font(.caption)
@@ -419,7 +433,12 @@ struct DesktopWidgetCard: View {
         }.foregroundStyle(.primary).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(14)
     }
 
-    private static func batteryReading() -> (percent: Int, charging: Bool, onAC: Bool)? {
+    private static func availableStorage() -> Int? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return (try? home.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity
+    }
+
+    private static func batteryReading() -> BatteryReading? {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
         for source in sources {
@@ -428,7 +447,8 @@ struct DesktopWidgetCard: View {
                   let current = values[kIOPSCurrentCapacityKey] as? Int, let maximum = values[kIOPSMaxCapacityKey] as? Int,
                   maximum > 0 else { continue }
             let percent = Int((DesktopWidget.Position.unit(Double(current) / Double(maximum)) * 100).rounded())
-            return (percent, values[kIOPSIsChargingKey] as? Bool == true, values[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue)
+            return BatteryReading(percent: percent, charging: values[kIOPSIsChargingKey] as? Bool == true,
+                                  onAC: values[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue)
         }
         return nil
     }

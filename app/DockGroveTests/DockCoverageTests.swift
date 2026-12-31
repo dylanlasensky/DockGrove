@@ -1201,8 +1201,10 @@ final class DockRecordingSource: NativeStudioDragSource.SourceView {
         var reads = 0
         AppLoginItems.read = { done in reads += 1; done(["/Applications/Elsewhere.app/", idle.url.path]) }
         AppLoginItems.lastRead = nil
-        hoverVisibleTile(idleTile)
-        idleTile.hover(CGPoint(x: 200, y: 200), entering: false)
+        // Exercise the same handler as the tile without requiring desktop pointer ownership.
+        model.refreshAppTileDetails(idle, whileHovering: false)
+        XCTAssertEqual(reads, 0)
+        model.refreshAppTileDetails(idle, whileHovering: true)
         XCTAssertEqual(reads, 1)
         XCTAssertEqual(model.appLoginItems, ["/Applications/Elsewhere.app", idle.id])
         model.refreshLoginItems()

@@ -139,12 +139,14 @@ final class WidgetsUntitledReminder: EKReminder {
         for (kind, url) in [(DesktopWidgetKind.photo, photo), (.video, video)] {
             var widget = DesktopWidget(kind: kind, corner: .topLeft)
             widget.fileName = kind == .video ? url.lastPathComponent : nil
+            widget.title = kind == .video ? "My video" : nil
             widget.mediaBookmark = try url.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil)
             XCTAssertEqual(widget.mediaURL?.standardizedFileURL.path, url.standardizedFileURL.path)
             let host = WidgetHost(DesktopWidgetCard(widget: widget), width: 230, height: 184)
             let label = widget.fileName ?? kind.rawValue
             let ready = await IntegrationsUI.settle { host.contains(label) }
             XCTAssertTrue(ready, "Local \(kind.rawValue) artwork should be displayed. \(host.labels())")
+            if kind == .video { XCTAssertTrue(host.has("My video")) }
             XCTAssertFalse(host.has("Media unavailable"))
             host.close()
         }
@@ -199,6 +201,33 @@ final class WidgetsUntitledReminder: EKReminder {
             let host = WidgetHost(DesktopWidgetCard(widget: restored), width: 230, height: 184)
             XCTAssertTrue(host.has(title), host.labels().joined(separator: "\n"))
             if kind == .notes { XCTAssertTrue(host.has("Finish the desktop layout")) }
+            host.close()
+        }
+    }
+
+    func testDesktopPowerAndStorageReportUnavailableAndPluggedInStates() {
+        let battery = DesktopWidget(kind: .battery, corner: .topLeft)
+        for (reading, label) in [(DesktopWidgetCard.BatteryReading?.none, "No internal battery"),
+                                 (.init(percent: 36, charging: false, onAC: false), "Battery power"),
+                                 (.init(percent: 75, charging: true, onAC: true), "Charging"),
+                                 (.init(percent: 100, charging: false, onAC: true), "Power adapter")] {
+            let host = WidgetHost(DesktopWidgetCard(widget: battery, readBattery: { reading }), width: 230, height: 184)
+            XCTAssertTrue(host.has(label), host.labels().joined(separator: "\n"))
+            host.close()
+        }
+        let storage = DesktopWidget(kind: .storage, corner: .topRight)
+        let host = WidgetHost(DesktopWidgetCard(widget: storage, readAvailableStorage: { nil }), width: 230, height: 184)
+        defer { host.close() }
+        XCTAssertTrue(host.has("Storage unavailable"))
+    }
+
+    func testDesktopCalendarTitleAndDefaultNoteAndClockContent() {
+        let cases: [(DesktopWidgetKind, String)] = [(.calendar, "Work calendar"), (.notes, "Add a note in Widget Settings"), (.clock, "Clock")]
+        for (kind, expected) in cases {
+            var widget = DesktopWidget(kind: kind, corner: .topLeft)
+            if kind == .calendar { widget.title = expected }
+            let host = WidgetHost(DesktopWidgetCard(widget: widget), width: 230, height: 184)
+            XCTAssertTrue(host.has(expected), host.labels().joined(separator: "\n"))
             host.close()
         }
     }
