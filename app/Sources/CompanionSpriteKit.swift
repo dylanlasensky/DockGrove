@@ -133,9 +133,6 @@ final class CompanionSpriteScene: SKScene {
         guard let request, request.id != lastSceneRequest else { return }
         lastSceneRequest = request.id
         guard request.destination.isFinite, !resting || request.arrival == .sleep else { return }
-        // Ignoring exploration must also preserve the bowl used to align a static
-        // care pose when Details or a window resize changes the room geometry.
-        guard !reducedMotion || request.arrival != .look else { return }
         bowl = request.arrival == .feed || request.arrival == .sip ? request : nil
         let approach = bowl.flatMap { _ in geometry?.approach(request.destination, for: request.arrival) }
         let destination = approach?.x ?? request.destination
@@ -267,7 +264,7 @@ final class CompanionStage: SKView {
     private func refreshVisibility() {
         // Floating Dock panels can remain visibly on screen while AppKit omits the
         // occlusion flag. Their own visibility is the authoritative hide signal.
-        let visible = window.map { $0.isVisible && !$0.isMiniaturized && $0.screen != nil && ($0.level > .normal || $0.occlusionState.contains(.visible)) } ?? false
+        let visible = window.map { $0.isVisible && !$0.isMiniaturized && $0.screen != nil && ($0.isKeyWindow || $0.level > .normal || $0.occlusionState.contains(.visible)) } ?? false
         let pause = !visible || NSApplication.shared.isHidden || isHiddenOrHasHiddenAncestor
         if pause != isPaused { companionScene.resetClock(); isPaused = pause }
     }

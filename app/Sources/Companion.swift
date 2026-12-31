@@ -393,13 +393,8 @@ struct CompanionPlayroomView: View {
     }
     private func explore(_ destination: Double) {
         guard !pet.state.resting else { feedback = "\(pet.displayName) is resting. Wake them to explore."; return }
-        if reduceMotion {
-            // Keep the care request available if SwiftUI recreates the stage.
-            feedback = "\(pet.displayName) is happy here."
-            return
-        }
         request = CompanionSceneRequest(destination: destination)
-        feedback = "\(pet.displayName) is exploring."
+        feedback = reduceMotion ? "\(pet.displayName) moved to a new spot." : "\(pet.displayName) is exploring."
     }
     private func feed() {
         pet.state.feed()

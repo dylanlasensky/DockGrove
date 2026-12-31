@@ -301,11 +301,15 @@ class DockPanel: NSPanel {
         model = DockModel(defaults: preferences)
         if let desktopWidgetStore {
             desktopWidgets = DesktopWidgetWindows()
-            desktopWidgetStore.$widgets.sink { [weak self] widgets in
-                self?.renderDesktopWidgets(widgets)
+            desktopWidgets?.moveWidget = { [weak desktopWidgetStore] id, frame, screen in
+                guard let desktopWidgetStore, let index = desktopWidgetStore.widgets.firstIndex(where: { $0.id == id }) else { return }
+                desktopWidgetStore.widgets[index].place(frame, in: screen.visibleFrame, display: screen.desktopWidgetDisplay)
+            }
+            desktopWidgetStore.$widgets.combineLatest(desktopWidgetStore.$editing).sink { [weak self] widgets, editing in
+                self?.renderDesktopWidgets(widgets, editing: editing)
             }.store(in: &subscriptions)
             NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).sink { [weak self] _ in
-                self?.renderDesktopWidgets(desktopWidgetStore.widgets)
+                self?.renderDesktopWidgets(desktopWidgetStore.widgets, editing: desktopWidgetStore.editing)
             }.store(in: &subscriptions)
         }
         do { if !testing { try SystemDock.restore() } } catch { model.systemError = "Could not restore the original Dock setting. Use Restore Apple Dock to retry." }
@@ -327,6 +331,11 @@ class DockPanel: NSPanel {
         panel.contentView = NSHostingView(rootView: DockView(model: model))
         settings = StudioWindow.make(for: model, showQuickStart: !model.defaults.bool(forKey: "hasLaunched02"),
                                      visibleFrame: model.selectedScreen?.visibleFrame)
+        if let desktopWidgetStore {
+            NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: settings).sink { _ in
+                desktopWidgetStore.editing = false
+            }.store(in: &subscriptions)
+        }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.image = BrandIcon.menuImage
         status.button?.setAccessibilityLabel("DockGrove")
@@ -542,8 +551,8 @@ class DockPanel: NSPanel {
         } catch { model.systemError = "Could not change Apple's Dock setting. Your saved original setting is retained for recovery." }
         refreshAppleDockState()
     }
-    private func renderDesktopWidgets(_ widgets: [DesktopWidget]) {
-        desktopWidgets?.update(widgets, on: NSScreen.screens.first)
+    private func renderDesktopWidgets(_ widgets: [DesktopWidget], editing: Bool) {
+        desktopWidgets?.update(widgets, on: NSScreen.screens.first, editing: editing)
     }
     func applicationWillTerminate(_ notification: Notification) {
         desktopWidgets?.update([], on: nil)

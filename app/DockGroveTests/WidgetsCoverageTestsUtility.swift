@@ -185,6 +185,24 @@ final class WidgetsUntitledReminder: EKReminder {
         XCTAssertNil(playerLayer(in: reducedMotionHost.host))
     }
 
+    func testDesktopInformationCardsRenderTheirSavedContent() throws {
+        let cases: [(DesktopWidgetKind, String)] = [(.battery, "Laptop power"), (.clock, "New York"), (.notes, "Today"), (.storage, "Mac storage")]
+        for (kind, title) in cases {
+            var widget = DesktopWidget(kind: kind, corner: .topLeft)
+            widget.title = title
+            widget.note = "Finish the desktop layout"
+            widget.clockTimeZone = "America/New_York"
+            widget.surface = .dark
+            widget.opacity = 0.8
+            let restored = try JSONDecoder().decode(DesktopWidget.self, from: JSONEncoder().encode(widget))
+            XCTAssertEqual(restored, widget)
+            let host = WidgetHost(DesktopWidgetCard(widget: restored), width: 230, height: 184)
+            XCTAssertTrue(host.has(title), host.labels().joined(separator: "\n"))
+            if kind == .notes { XCTAssertTrue(host.has("Finish the desktop layout")) }
+            host.close()
+        }
+    }
+
     func testFolderSearchStaysResponsiveDuringAnInitialScan() async throws {
         let started = expectation(description: "The private folder is being read")
         let release = DispatchSemaphore(value: 0)

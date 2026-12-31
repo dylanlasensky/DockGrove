@@ -689,8 +689,10 @@ import UniformTypeIdentifiers
         store.add(.video)
         store.add(.calendar)
         store.add(.photo)
-        XCTAssertEqual(store.widgets.map(\.kind), [.calendar, .photo, .video, .calendar])
-        XCTAssertEqual(Set(store.widgets.map(\.corner)).count, 4)
+        XCTAssertEqual(store.widgets.map(\.kind), [.calendar, .photo, .video, .calendar, .photo])
+        XCTAssertEqual(Set(store.widgets.prefix(4).map(\.corner)).count, 4)
+        XCTAssertNotNil(store.widgets.last?.position)
+        store.widgets.removeLast()
         store.widgets[0].font = .mono
         store.widgets[0].surface = .dark
         store.widgets[0].accent = "#A17CFF"
@@ -728,11 +730,35 @@ import UniformTypeIdentifiers
         XCTAssertTrue(panel.ignoresMouseEvents)
         XCTAssertFalse(panel.isKeyWindow)
         XCTAssertLessThan(panel.level.rawValue, NSWindow.Level.normal.rawValue)
+        controller.update([widget], on: screen, editing: true)
+        XCTAssertFalse(panel.ignoresMouseEvents)
         widget.corner = .topLeft
         controller.update([widget], on: screen)
         XCTAssertEqual(panel.frame, widget.corner.frame(in: screen.visibleFrame))
         controller.update([], on: nil)
         XCTAssertFalse(panel.isVisible)
+    }
+
+    func testDesktopWidgetPositionPersistsAndClampsToSmallerDisplays() throws {
+        let primary = CGRect(x: -1200, y: 30, width: 1200, height: 760)
+        let resized = CGRect(x: 0, y: -480, width: 520, height: 470)
+        let store = DesktopWidgetStore(defaults: widgetDefaults())
+        store.add(.battery)
+        store.add(.clock)
+        store.add(.notes)
+        store.add(.storage)
+        var widget = try XCTUnwrap(store.widgets.first)
+        widget.size = .large
+        let size = widget.frame(in: primary).size
+        let dropped = CGRect(origin: CGPoint(x: -650, y: 240), size: size)
+        widget.place(dropped, in: primary, display: 42)
+        XCTAssertEqual(widget.frame(in: primary), dropped)
+        let restored = try JSONDecoder().decode(DesktopWidget.self, from: JSONEncoder().encode(widget))
+        XCTAssertEqual(restored.position?.display, 42)
+        XCTAssertTrue(resized.contains(restored.frame(in: resized)))
+        widget.place(CGRect(origin: CGPoint(x: -2500, y: 2000), size: size), in: primary, display: nil)
+        XCTAssertEqual(widget.position?.x, 0)
+        XCTAssertEqual(widget.position?.y, 1)
     }
 
     func testDesktopWidgetSettingsAddAndSelectMedia() throws {

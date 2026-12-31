@@ -1,12 +1,15 @@
 import AppKit
 import AVKit
 import ImageIO
+import IOKit.ps
 import SwiftUI
 import UniformTypeIdentifiers
 
 enum DesktopWidgetKind: String, Codable, CaseIterable, Identifiable {
     case calendar = "Calendar", photo = "Photo", video = "Video"
+    case battery = "Battery", clock = "Clock", notes = "Notes", storage = "Storage"
     var id: Self { self }
+    var isMedia: Bool { self == .photo || self == .video }
 }
 
 enum DesktopWidgetCorner: String, Codable, CaseIterable, Identifiable {
@@ -46,6 +49,55 @@ struct DesktopWidget: Identifiable, Codable, Equatable {
     var mediaBookmark: Data?
     var fileName: String?
     var playsVideo = false
+    // Optional fields preserve layouts saved by earlier versions.
+    var position: Position?
+    var size: Size?
+    var title: String?
+    var opacity: Double?
+    var note: String?
+    var clockTimeZone: String?
+    var fitsMedia: Bool?
+
+    struct Position: Codable, Equatable {
+        var x: Double
+        var y: Double
+        var display: UInt32?
+        static func unit(_ value: Double) -> Double { value.isFinite ? min(1, max(0, value)) : 0 }
+    }
+
+    enum Size: String, Codable, CaseIterable {
+        case small = "Small", medium = "Medium", large = "Large"
+        var dimensions: CGSize {
+            switch self {
+            case .small: return CGSize(width: 176, height: 152)
+            case .medium: return CGSize(width: 230, height: 184)
+            case .large: return CGSize(width: 320, height: 242)
+            }
+        }
+    }
+
+    private static func placementArea(_ visible: CGRect) -> CGRect {
+        visible.insetBy(dx: min(22, visible.width / 8), dy: min(22, visible.height / 8))
+    }
+
+    func frame(in visible: CGRect) -> CGRect {
+        guard position != nil || size != nil else { return corner.frame(in: visible) }
+        let area = Self.placementArea(visible)
+        let dimensions = (size ?? .medium).dimensions
+        let width = min(dimensions.width, area.width)
+        let height = min(dimensions.height, area.height)
+        let right = corner == .topRight || corner == .bottomRight
+        let top = corner == .topLeft || corner == .topRight
+        let x = Position.unit(position?.x ?? (right ? 1 : 0))
+        let y = Position.unit(position?.y ?? (top ? 1 : 0))
+        return CGRect(x: area.minX + x * (area.width - width), y: area.minY + y * (area.height - height), width: width, height: height)
+    }
+
+    mutating func place(_ frame: CGRect, in visible: CGRect, display: UInt32?) {
+        let area = Self.placementArea(visible)
+        position = Position(x: Position.unit((frame.minX - area.minX) / max(1, area.width - frame.width)),
+                            y: Position.unit((frame.minY - area.minY) / max(1, area.height - frame.height)), display: display)
+    }
 
     var mediaURL: URL? {
         guard let mediaBookmark else { return nil }
@@ -59,6 +111,7 @@ struct DesktopWidget: Identifiable, Codable, Equatable {
     static let shared = DesktopWidgetStore(defaults: .standard)
     private static let key = "desktopWidgets"
     private let defaults: UserDefaults
+    @Published var editing = false
     @Published var widgets: [DesktopWidget] {
         didSet {
             if let data = try? JSONEncoder().encode(widgets) { defaults.set(data, forKey: Self.key) }
@@ -68,43 +121,63 @@ struct DesktopWidget: Identifiable, Codable, Equatable {
         self.defaults = defaults
         widgets = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([DesktopWidget].self, from: $0) } ?? []
     }
-    var nextCorner: DesktopWidgetCorner? { DesktopWidgetCorner.allCases.first { corner in !widgets.contains { $0.corner == corner } } }
+    var nextCorner: DesktopWidgetCorner? { DesktopWidgetCorner.allCases.first { corner in !widgets.contains { $0.position == nil && $0.corner == corner } } }
     func add(_ kind: DesktopWidgetKind) {
-        guard let corner = nextCorner else { return }
-        widgets.append(DesktopWidget(kind: kind, corner: corner))
+        let freeCorner = nextCorner
+        var widget = DesktopWidget(kind: kind, corner: freeCorner ?? .topLeft)
+        if freeCorner == nil {
+            let offset = Double((widgets.count - 4) % 9) * 0.065
+            widget.position = .init(x: 0.20 + offset, y: 0.15 + offset, display: nil)
+        }
+        widgets.append(widget)
+    }
+}
+
+extension NSScreen {
+    var desktopWidgetDisplay: UInt32? { (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value }
+}
+
+private final class DesktopWidgetPanel: NSPanel {
+    var positionChanged: ((CGRect, NSScreen) -> Void)?
+    override func sendEvent(_ event: NSEvent) {
+        guard event.type == .leftMouseDown, let positionChanged else { super.sendEvent(event); return }
+        performDrag(with: event)
+        if let screen { positionChanged(frame, screen) }
     }
 }
 
 @MainActor final class DesktopWidgetWindows {
+    var moveWidget: ((UUID, CGRect, NSScreen) -> Void)?
     private struct Entry {
-        let panel: NSPanel
+        let panel: DesktopWidgetPanel
         var widget: DesktopWidget
     }
     private var entries: [UUID: Entry] = [:]
 
-    func update(_ widgets: [DesktopWidget], on screen: NSScreen?) {
+    func update(_ widgets: [DesktopWidget], on screen: NSScreen?, editing: Bool = false) {
         let requested = Set(widgets.map(\.id))
         for id in entries.keys.filter({ screen == nil || !requested.contains($0) }) {
             entries.removeValue(forKey: id)?.panel.close()
         }
         guard let screen else { return }
         for widget in widgets {
-            let frame = widget.corner.frame(in: screen.visibleFrame)
+            let display = widget.position?.display.flatMap { id in NSScreen.screens.first { $0.desktopWidgetDisplay == id } } ?? screen
+            let frame = widget.frame(in: display.visibleFrame)
             if var entry = entries[widget.id] {
                 if entry.widget != widget {
                     entry.panel.contentView = hosting(widget)
                     entry.widget = widget
                     entries[widget.id] = entry
                 }
+                configure(entry.panel, id: widget.id, editing: editing)
                 entry.panel.setFrame(frame, display: true)
             } else {
-                let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+                let panel = DesktopWidgetPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
                 panel.isReleasedWhenClosed = false
                 panel.identifier = NSUserInterfaceItemIdentifier("DockGrove.desktop.\(widget.id)")
-                panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) - 1)
+                configure(panel, id: widget.id, editing: editing)
                 panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
                 panel.hidesOnDeactivate = false
-                panel.ignoresMouseEvents = true
                 panel.isOpaque = false
                 panel.backgroundColor = .clear
                 panel.contentView = hosting(widget)
@@ -112,6 +185,12 @@ struct DesktopWidget: Identifiable, Codable, Equatable {
                 panel.orderFrontRegardless()
             }
         }
+    }
+
+    private func configure(_ panel: DesktopWidgetPanel, id: UUID, editing: Bool) {
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + (editing ? 1 : -1))
+        panel.ignoresMouseEvents = !editing
+        panel.positionChanged = editing ? { [weak self] frame, screen in self?.moveWidget?(id, frame, screen) } : nil
     }
 
     private func hosting(_ widget: DesktopWidget) -> NSView {
@@ -136,11 +215,12 @@ struct DesktopWidgetSettings: View {
                     }
                 }
                 .accessibilityLabel("Add desktop widget")
-                .disabled(store.nextCorner == nil)
+                Button(store.editing ? "Done arranging" : "Arrange on desktop") { store.editing.toggle() }
+                    .disabled(store.widgets.isEmpty)
                 Button("Browse Dock widgets", action: openDockWidgets)
             }
-            Text(store.nextCorner == nil ? "All four corners are in use. Remove a widget to make room." :
-                "Desktop widgets sit behind your apps on your main display. Use Show Desktop to see them.")
+            Text(store.editing ? "Reveal the desktop and drag widgets where you want them. Click Done arranging to lock them." :
+                "Use Arrange on desktop to move widgets. Drag them between connected displays.")
                 .foregroundStyle(.secondary)
             ForEach($store.widgets) { $widget in
                 GroupBox(widget.kind.rawValue) {
@@ -159,30 +239,52 @@ struct DesktopWidgetSettings: View {
             if let failure { Text(failure).foregroundStyle(.red) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onDisappear { store.editing = false }
     }
 
     private func controls(_ widget: Binding<DesktopWidget>) -> some View {
         let item = widget.wrappedValue
         return VStack(alignment: .leading, spacing: 8) {
-            Picker("Position", selection: widget.corner) {
-                ForEach(DesktopWidgetCorner.allCases) { corner in
-                    Text(corner.rawValue).tag(corner)
-                        .disabled(store.widgets.contains { $0.id != item.id && $0.corner == corner })
-                }
+            TextField("Custom title", text: Binding(get: { item.title ?? "" }, set: { widget.wrappedValue.title = $0 }))
+            Picker("Size", selection: Binding(get: { item.size ?? .medium }, set: { widget.wrappedValue.size = $0 })) {
+                ForEach(DesktopWidget.Size.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
-            if item.kind == .calendar {
-                Picker("Font", selection: widget.font) {
-                    ForEach(DesktopWidget.Typeface.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                Picker("Background", selection: widget.surface) {
-                    ForEach(DesktopWidget.Surface.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                ColorPicker("Highlight color", selection: Binding(get: { AccentPalette.color(item.accent) },
-                    set: { widget.wrappedValue.accent = AccentPalette.hex($0) }), supportsOpacity: false)
-            } else {
+            Picker("Position", selection: Binding(get: { item.corner }, set: {
+                widget.wrappedValue.corner = $0
+                widget.wrappedValue.position = nil
+            })) {
+                ForEach(DesktopWidgetCorner.allCases) { corner in Text(corner.rawValue).tag(corner) }
+            }
+            if item.position != nil {
+                Button("Return to selected corner") { widget.wrappedValue.position = nil }
+            }
+            Picker("Font", selection: widget.font) {
+                ForEach(DesktopWidget.Typeface.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            Picker("Background", selection: widget.surface) {
+                ForEach(DesktopWidget.Surface.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            ColorPicker("Highlight color", selection: Binding(get: { AccentPalette.color(item.accent) },
+                set: { widget.wrappedValue.accent = AccentPalette.hex($0) }), supportsOpacity: false)
+            Slider(value: Binding(get: { item.opacity ?? 1 }, set: { widget.wrappedValue.opacity = $0 }), in: 0.4...1) {
+                Text("Background opacity")
+            }
+            if item.kind.isMedia {
                 Button(item.kind == .photo ? "Choose photo…" : "Choose video…") { chooseMedia(widget) }
                 if let name = item.fileName { Text(name).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary) }
+                Toggle(item.kind == .video ? "Fit entire video" : "Fit entire image",
+                       isOn: Binding(get: { item.fitsMedia ?? false }, set: { widget.wrappedValue.fitsMedia = $0 }))
                 if item.kind == .video { Toggle("Loop silently on desktop", isOn: widget.playsVideo).disabled(item.mediaBookmark == nil) }
+            }
+            if item.kind == .notes {
+                TextField("Note", text: Binding(get: { item.note ?? "" }, set: { widget.wrappedValue.note = $0 }), axis: .vertical)
+                    .lineLimit(2...5)
+            }
+            if item.kind == .clock {
+                Picker("Time zone", selection: Binding(get: { item.clockTimeZone ?? "" }, set: { widget.wrappedValue.clockTimeZone = $0 })) {
+                    Text("Local time").tag("")
+                    ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { Text($0.replacingOccurrences(of: "_", with: " ")).tag($0) }
+                }
             }
             Button("Remove \(item.kind.rawValue)", role: .destructive) { store.widgets.removeAll { $0.id == item.id } }
         }
@@ -217,12 +319,12 @@ struct DesktopWidgetCard: View {
         Group {
             if widget.kind == .calendar {
                 TimelineView(.everyMinute) { context in calendar(for: context.date) }
-            } else {
+            } else if widget.kind.isMedia {
                 ZStack {
                     Color(nsColor: .windowBackgroundColor)
                     if let artwork {
                         GeometryReader { proxy in
-                            Image(nsImage: artwork).resizable().scaledToFill()
+                            Image(nsImage: artwork).resizable().aspectRatio(contentMode: widget.fitsMedia == true ? .fit : .fill)
                                 .frame(width: proxy.size.width, height: proxy.size.height).clipped()
                                 .accessibilityLabel(widget.fileName ?? widget.kind.rawValue)
                         }
@@ -233,13 +335,22 @@ struct DesktopWidgetCard: View {
                               systemImage: widget.kind == .photo ? "photo" : "film").font(.callout).foregroundStyle(.secondary)
                     }
                     if desktop && widget.kind == .video && widget.playsVideo && !reducedMotion, let url = widget.mediaURL {
-                        DesktopVideo(url: url).id(url)
+                        DesktopVideo(url: url, fitsMedia: widget.fitsMedia == true).id(url)
                     }
                 }
+            } else {
+                TimelineView(.everyMinute) { context in information(for: context.date) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background((widget.surface.appearance ?? systemScheme) == .dark ? Color(white: 0.13) : Color(white: 0.97))
+        .background(((widget.surface.appearance ?? systemScheme) == .dark ? Color(white: 0.13) : Color(white: 0.97))
+            .opacity(max(0.4, DesktopWidget.Position.unit(widget.opacity ?? 1))))
+        .overlay(alignment: .topLeading) {
+            if widget.kind.isMedia, let title = widget.title, !title.isEmpty {
+                Text(title).font(.system(.caption, design: widget.font.design)).foregroundStyle(AccentPalette.color(widget.accent))
+                    .lineLimit(1).padding(7).background(.regularMaterial, in: Capsule()).padding(8)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 18))
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.14), lineWidth: 1) }
         .environment(\.colorScheme, widget.surface.appearance ?? systemScheme)
@@ -269,6 +380,59 @@ struct DesktopWidgetCard: View {
         }
     }
 
+    @ViewBuilder private func information(for date: Date) -> some View {
+        let accent = AccentPalette.color(widget.accent)
+        VStack(alignment: .leading, spacing: 9) {
+            Text(widget.title.flatMap { $0.isEmpty ? nil : $0 } ?? widget.kind.rawValue)
+                .font(.system(.headline, design: widget.font.design)).foregroundStyle(accent).lineLimit(1)
+            switch widget.kind {
+            case .battery:
+                if let battery = Self.batteryReading() {
+                    Label(battery.charging ? "Charging" : battery.onAC ? "Power adapter" : "Battery power",
+                          systemImage: battery.charging || battery.onAC ? "bolt.fill" : "battery.75percent")
+                        .font(.caption)
+                    Text("\(battery.percent)%").font(.system(.largeTitle, design: widget.font.design)).monospacedDigit()
+                    ProgressView(value: Double(battery.percent), total: 100).tint(accent)
+                        .accessibilityLabel("Battery charge")
+                } else {
+                    Label("No internal battery", systemImage: "powerplug").font(.callout)
+                }
+            case .clock:
+                let zone = TimeZone(identifier: widget.clockTimeZone ?? "") ?? .autoupdatingCurrent
+                Text(date, format: Date.FormatStyle(timeZone: zone).hour().minute())
+                    .font(.system(.largeTitle, design: widget.font.design)).monospacedDigit().minimumScaleFactor(0.5)
+                Text(date, format: Date.FormatStyle(timeZone: zone).weekday().month().day()).font(.caption)
+            case .notes:
+                Text(widget.note.flatMap { $0.isEmpty ? nil : $0 } ?? "Add a note in Widget Settings")
+                    .font(.system(.callout, design: widget.font.design)).lineLimit(6)
+            case .storage:
+                let home = FileManager.default.homeDirectoryForCurrentUser
+                if let free = (try? home.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity {
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(free), countStyle: .file))
+                        .font(.system(.title, design: widget.font.design)).minimumScaleFactor(0.5)
+                    Text("Available on this disk").font(.caption)
+                } else {
+                    Text("Storage unavailable").font(.caption)
+                }
+            default: EmptyView()
+            }
+        }.foregroundStyle(.primary).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(14)
+    }
+
+    private static func batteryReading() -> (percent: Int, charging: Bool, onAC: Bool)? {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
+        for source in sources {
+            guard let values = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
+                  values[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
+                  let current = values[kIOPSCurrentCapacityKey] as? Int, let maximum = values[kIOPSMaxCapacityKey] as? Int,
+                  maximum > 0 else { continue }
+            let percent = Int((DesktopWidget.Position.unit(Double(current) / Double(maximum)) * 100).rounded())
+            return (percent, values[kIOPSIsChargingKey] as? Bool == true, values[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue)
+        }
+        return nil
+    }
+
     private func calendar(for date: Date) -> some View {
         let calendar = Calendar.autoupdatingCurrent
         let month = calendar.dateInterval(of: .month, for: date)?.start ?? date
@@ -277,7 +441,7 @@ struct DesktopWidgetCard: View {
         let days = calendar.range(of: .day, in: .month, for: date)?.count ?? 0
         let today = calendar.component(.day, from: date)
         return VStack(alignment: .leading, spacing: 6) {
-            Text(date, format: .dateTime.month(.wide).year()).font(.system(size: 17, weight: .semibold, design: widget.font.design))
+            Text(widget.title.flatMap { $0.isEmpty ? nil : $0 } ?? date.formatted(.dateTime.month(.wide).year())).font(.system(size: 17, weight: .semibold, design: widget.font.design))
                 .lineLimit(1).minimumScaleFactor(0.7)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 7), spacing: 2) {
                 ForEach(0..<7) { column in
@@ -299,8 +463,11 @@ struct DesktopWidgetCard: View {
 
 private struct DesktopVideo: NSViewRepresentable {
     let url: URL
+    let fitsMedia: Bool
     func makeNSView(context: Context) -> Playback { Playback(url: url) }
-    func updateNSView(_ nsView: Playback, context: Context) {}
+    func updateNSView(_ nsView: Playback, context: Context) {
+        (nsView.layer as? AVPlayerLayer)?.videoGravity = fitsMedia ? .resizeAspect : .resizeAspectFill
+    }
 
     final class Playback: NSView {
         private let player = AVQueuePlayer()

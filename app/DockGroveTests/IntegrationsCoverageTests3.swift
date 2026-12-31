@@ -624,12 +624,10 @@ import os
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         XCTAssertTrue(stage.companionScene.reducedMotion)
         XCTAssertEqual(stage.preferredFramesPerSecond, 1)
-        let still = stage.companionScene.motion.x
-        let destination = stage.companionScene.motion.destination
         stage.onSelectDestination?(0.84)
         harness.settle()
-        XCTAssertEqual(stage.companionScene.motion.x, still)
-        XCTAssertEqual(stage.companionScene.motion.destination, destination)
+        XCTAssertEqual(stage.companionScene.motion.x, 0.84, accuracy: 0.01)
+        XCTAssertEqual(stage.companionScene.motion.activity, .look)
         let playCount = pet.playRequest
         harness.press("Play")
         XCTAssertEqual(pet.playRequest, playCount + 1, "Care actions still work with Reduce Motion enabled")
@@ -712,23 +710,23 @@ import os
         XCTAssertEqual(scene.motion.x, 0.88)
     }
 
-    func testReducedMotionFloorClicksPreserveBowlAlignmentAfterResizing() throws {
+    func testReducedMotionBowlAlignmentAndImmediateFloorPlacement() throws {
         for animal in Companion.animals {
             for (activity, station) in [(CompanionMotion.Activity.feed, 0.44), (.sip, 0.66)] {
                 let scene = CompanionSpriteScene(size: CGSize(width: 712, height: 310))
                 scene.animal = animal; scene.playroom = true; scene.reducedMotion = true
                 scene.receive(CompanionSceneRequest(destination: station, arrival: activity))
-                let caring = scene.motion
-                scene.receive(CompanionSceneRequest(destination: 0.25))
-                XCTAssertEqual(scene.motion, caring, "Reduce Motion ignores an empty-floor click")
                 for size in [CGSize(width: 452, height: 310), CGSize(width: 1200, height: 620)] {
                     scene.size = size
                     let lane = try XCTUnwrap(CompanionSpriteScene.geometry(for: animal, size: size, playroom: true))
                     XCTAssertEqual(scene.motion.activity, activity)
                     XCTAssertEqual(scene.sprite.position.x + lane.muzzleReach * scene.motion.facing,
                                    lane.x(at: station), accuracy: 0.01,
-                                   "\(animal) must stay at its \(activity.rawValue) bowl after an ignored click and room resize")
+                                   "\(animal) must stay at its \(activity.rawValue) bowl during a resize")
                 }
+                scene.receive(CompanionSceneRequest(destination: 0.25))
+                XCTAssertEqual(scene.motion.x, 0.25, accuracy: 0.01)
+                XCTAssertEqual(scene.motion.activity, .look)
             }
         }
     }
