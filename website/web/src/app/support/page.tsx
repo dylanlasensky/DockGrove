@@ -373,9 +373,10 @@ export default function SupportPage() {
         </p>
         <p>
           In <strong>Settings → Widgets</strong>, add a calendar, photo, video, battery, clock, note,
-          or storage card. Choose <strong>Arrange on desktop</strong>, reveal the desktop, and drag
+          storage, a date card, or a countdown from the widget gallery. Choose <strong>Arrange on desktop</strong>, reveal the desktop, and drag
           the cards into place. Choose <strong>Done arranging</strong> to lock their positions.
-          Each card has controls for its title, size, font, highlight color, and background.
+          Each card has width and height controls alongside its size presets, title, font, highlight
+          color, and background. Click a note on the desktop to edit it there.
           Choose a local file for a photo or video. Videos show a still preview until you turn on
           <strong> Loop silently on desktop</strong>.
         </p>

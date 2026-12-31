@@ -132,10 +132,10 @@ private final class CoreLayoutScreen: NSScreen {
         let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier == identifier } as? DesktopWidgetPanel)
         panel.setFrameOrigin(.zero)
         NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
-        XCTAssertEqual(panel.frame, widget.corner.frame(in: screen.visibleFrame))
+        XCTAssertEqual(panel.frame, widget.frame(in: screen.visibleFrame))
 
         store.widgets[0].corner = .bottomRight
-        XCTAssertEqual(panel.frame, DesktopWidgetCorner.bottomRight.frame(in: screen.visibleFrame))
+        XCTAssertEqual(panel.frame, store.widgets[0].frame(in: screen.visibleFrame))
         store.editing = true
         let moved = panel.frame.offsetBy(dx: -40, dy: 40)
         try XCTUnwrap(panel.positionChanged)(moved, screen)

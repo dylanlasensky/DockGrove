@@ -305,6 +305,7 @@ class DockPanel: NSPanel {
                 guard let desktopWidgetStore, let index = desktopWidgetStore.widgets.firstIndex(where: { $0.id == id }) else { return }
                 desktopWidgetStore.widgets[index].place(frame, in: screen.visibleFrame, display: screen.desktopWidgetDisplay)
             }
+            desktopWidgets?.editNote = { [weak desktopWidgetStore] id, value in desktopWidgetStore?.setNote(value, for: id) }
             desktopWidgetStore.$widgets.combineLatest(desktopWidgetStore.$editing).sink { [weak self] widgets, editing in
                 self?.renderDesktopWidgets(widgets, editing: editing)
             }.store(in: &subscriptions)

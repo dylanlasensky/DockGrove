@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 enum DesktopWidgetKind: String, Codable, CaseIterable, Identifiable {
     case calendar = "Calendar", photo = "Photo", video = "Video"
     case battery = "Battery", clock = "Clock", notes = "Notes", storage = "Storage"
+    case date = "Date", countdown = "Countdown"
     var id: Self { self }
     var isMedia: Bool { self == .photo || self == .video }
 }
@@ -16,14 +17,7 @@ enum DesktopWidgetCorner: String, Codable, CaseIterable, Identifiable {
     case topLeft = "Top left", topRight = "Top right", bottomLeft = "Bottom left", bottomRight = "Bottom right"
     var id: Self { self }
 
-    func frame(in visible: CGRect) -> CGRect {
-        let inset = visible.insetBy(dx: 22, dy: 22)
-        let width = max(1, min(230, inset.width / 2 - 6))
-        let height = max(1, min(184, inset.height / 2 - 6))
-        let right = self == .topRight || self == .bottomRight
-        let top = self == .topLeft || self == .topRight
-        return CGRect(x: right ? inset.maxX - width : inset.minX, y: top ? inset.maxY - height : inset.minY, width: width, height: height)
-    }
+
 }
 
 struct DesktopWidget: Identifiable, Codable, Equatable {
@@ -57,6 +51,15 @@ struct DesktopWidget: Identifiable, Codable, Equatable {
     var note: String?
     var clockTimeZone: String?
     var fitsMedia: Bool?
+    var customWidth: Double?
+    var customHeight: Double?
+    var countdownDate: Date?
+
+    var dimensions: CGSize {
+        let preset = (size ?? .medium).dimensions
+        return CGSize(width: min(540, max(130, customWidth.flatMap { $0.isFinite ? $0 : nil } ?? preset.width)),
+                      height: min(480, max(106, customHeight.flatMap { $0.isFinite ? $0 : nil } ?? preset.height)))
+    }
 
     struct Position: Codable, Equatable {
         var x: Double
@@ -69,8 +72,8 @@ struct DesktopWidget: Identifiable, Codable, Equatable {
         case small = "Small", medium = "Medium", large = "Large"
         var dimensions: CGSize {
             switch self {
-            case .small: return CGSize(width: 176, height: 152)
-            case .medium: return CGSize(width: 230, height: 184)
+            case .small: return CGSize(width: 155, height: 175)
+            case .medium: return CGSize(width: 330, height: 175)
             case .large: return CGSize(width: 320, height: 242)
             }
         }
@@ -81,9 +84,7 @@ struct DesktopWidget: Identifiable, Codable, Equatable {
     }
 
     func frame(in visible: CGRect) -> CGRect {
-        guard position != nil || size != nil else { return corner.frame(in: visible) }
         let area = Self.placementArea(visible)
-        let dimensions = (size ?? .medium).dimensions
         let width = min(dimensions.width, area.width)
         let height = min(dimensions.height, area.height)
         let right = corner == .topRight || corner == .bottomRight
@@ -121,6 +122,11 @@ struct DesktopWidget: Identifiable, Codable, Equatable {
         self.defaults = defaults
         widgets = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([DesktopWidget].self, from: $0) } ?? []
     }
+    func setNote(_ text: String, for id: UUID) {
+        guard let index = widgets.firstIndex(where: { $0.id == id }), widgets[index].note != text else { return }
+        widgets[index].note = text
+    }
+
     var nextCorner: DesktopWidgetCorner? { DesktopWidgetCorner.allCases.first { corner in !widgets.contains { $0.position == nil && $0.corner == corner } } }
     func add(_ kind: DesktopWidgetKind) {
         let freeCorner = nextCorner
@@ -139,18 +145,49 @@ extension NSScreen {
 
 final class DesktopWidgetPanel: NSPanel {
     var positionChanged: ((CGRect, NSScreen) -> Void)?
+    var editable = false
+    private var drag: (pointer: CGPoint, origin: CGPoint)?
+    var isDraggingWidget: Bool { drag != nil }
+
+    override var canBecomeKey: Bool { editable }
+    override var canBecomeMain: Bool { false }
+
     override func sendEvent(_ event: NSEvent) {
-        guard event.type == .leftMouseDown, let positionChanged else { super.sendEvent(event); return }
-        performDrag(with: event)
-        if let screen { positionChanged(frame, screen) }
+        if let positionChanged {
+            switch event.type {
+            case .leftMouseDown:
+                drag = (NSEvent.mouseLocation, frame.origin)
+                return
+            case .leftMouseDragged:
+                guard let drag else { break }
+                let pointer = NSEvent.mouseLocation
+                setFrameOrigin(CGPoint(x: drag.origin.x + pointer.x - drag.pointer.x,
+                                       y: drag.origin.y + pointer.y - drag.pointer.y))
+                return
+            case .leftMouseUp:
+                if drag != nil {
+                    drag = nil
+                    let target = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? screen
+                    if let target { positionChanged(frame, target) }
+                    return
+                }
+            default: break
+            }
+        } else if editable && event.type == .leftMouseDown {
+            makeKey()
+        }
+        super.sendEvent(event)
     }
 }
 
 @MainActor final class DesktopWidgetWindows {
     var moveWidget: ((UUID, CGRect, NSScreen) -> Void)?
+    var editNote: ((UUID, String) -> Void)?
     private struct Entry {
         let panel: DesktopWidgetPanel
+        let view: NSHostingView<DesktopWidgetCard>
         var widget: DesktopWidget
+        var editing: Bool
     }
     private var entries: [UUID: Entry] = [:]
 
@@ -164,39 +201,47 @@ final class DesktopWidgetPanel: NSPanel {
             let display = widget.position?.display.flatMap { id in NSScreen.screens.first { $0.desktopWidgetDisplay == id } } ?? screen
             let frame = widget.frame(in: display.visibleFrame)
             if var entry = entries[widget.id] {
-                if entry.widget != widget {
-                    entry.panel.contentView = hosting(widget)
+                guard !entry.panel.isDraggingWidget else { continue }
+                if entry.widget != widget || entry.editing != editing {
+                    entry.view.rootView = card(widget, editing: editing)
                     entry.widget = widget
+                    entry.editing = editing
                     entries[widget.id] = entry
                 }
-                configure(entry.panel, id: widget.id, editing: editing)
-                entry.panel.setFrame(frame, display: true)
+                configure(entry.panel, widget: widget, editing: editing)
+                if entry.panel.frame != frame { entry.panel.setFrame(frame, display: true) }
             } else {
                 let panel = DesktopWidgetPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
                 panel.isReleasedWhenClosed = false
                 panel.identifier = NSUserInterfaceItemIdentifier("DockGrove.desktop.\(widget.id)")
-                configure(panel, id: widget.id, editing: editing)
+                configure(panel, widget: widget, editing: editing)
                 panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
                 panel.hidesOnDeactivate = false
                 panel.isOpaque = false
                 panel.backgroundColor = .clear
-                panel.contentView = hosting(widget)
-                entries[widget.id] = Entry(panel: panel, widget: widget)
+                let host = NSHostingView(rootView: card(widget, editing: editing))
+                host.sizingOptions = []
+                panel.contentView = host
+                entries[widget.id] = Entry(panel: panel, view: host, widget: widget, editing: editing)
                 panel.orderFrontRegardless()
             }
         }
     }
 
-    private func configure(_ panel: DesktopWidgetPanel, id: UUID, editing: Bool) {
-        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + (editing ? 1 : -1))
-        panel.ignoresMouseEvents = !editing
+    private func configure(_ panel: DesktopWidgetPanel, widget: DesktopWidget, editing: Bool) {
+        let id = widget.id
+        panel.editable = widget.kind == .notes && !editing
+        let interactive = editing || panel.editable
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + (interactive ? 1 : -1))
+        panel.ignoresMouseEvents = !interactive
         panel.positionChanged = editing ? { [weak self] frame, screen in self?.moveWidget?(id, frame, screen) } : nil
     }
 
-    private func hosting(_ widget: DesktopWidget) -> NSView {
-        let view = NSHostingView(rootView: DesktopWidgetCard(widget: widget, desktop: true))
-        view.sizingOptions = []
-        return view
+    private func card(_ widget: DesktopWidget, editing: Bool) -> DesktopWidgetCard {
+        DesktopWidgetCard(widget: widget, desktop: true,
+                          onEditNote: widget.kind == .notes && !editing ? { [weak self] value in
+                              self?.editNote?(widget.id, value)
+                          } : nil)
     }
 }
 
@@ -209,12 +254,6 @@ struct DesktopWidgetSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Menu("Add desktop widget") {
-                    ForEach(DesktopWidgetKind.allCases) { kind in
-                        Button(kind.rawValue) { store.add(kind) }
-                    }
-                }
-                .accessibilityLabel("Add desktop widget")
                 Button(store.editing ? "Done arranging" : "Arrange on desktop") { store.editing.toggle() }
                     .disabled(store.widgets.isEmpty)
                 Button("Browse Dock widgets", action: openDockWidgets)
@@ -222,37 +261,82 @@ struct DesktopWidgetSettings: View {
             Text(store.editing ? "Reveal the desktop and drag widgets where you want them. Click Done arranging to lock them." :
                 "Use Arrange on desktop to move widgets. Drag them between connected displays.")
                 .foregroundStyle(.secondary)
+            Text("On your desktop").font(.headline)
+            if store.widgets.isEmpty { Text("Choose a preview below to add your first desktop widget.").foregroundStyle(.secondary) }
             ForEach($store.widgets) { $widget in
-                GroupBox(widget.kind.rawValue) {
+                GroupBox(widget.title.flatMap { $0.isEmpty ? nil : $0 } ?? widget.kind.rawValue) {
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .top, spacing: 16) {
-                            DesktopWidgetCard(widget: widget).frame(width: 230, height: 184)
+                            DesktopWidgetCard(widget: widget).frame(width: min(widget.dimensions.width, 330), height: min(widget.dimensions.height, 242))
                             controls($widget).frame(minWidth: 190, alignment: .leading)
                         }
                         VStack(alignment: .leading, spacing: 12) {
-                            DesktopWidgetCard(widget: widget).frame(width: 230, height: 184)
+                            DesktopWidgetCard(widget: widget).frame(width: min(widget.dimensions.width, 330), height: min(widget.dimensions.height, 242))
                             controls($widget)
                         }
                     }.padding(6)
                 }
             }
             if let failure { Text(failure).foregroundStyle(.red) }
+            Text("Widget gallery").font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 12)], spacing: 12) {
+                ForEach(DesktopWidgetKind.allCases) { kind in
+                    Button { store.add(kind) } label: {
+                        VStack(alignment: .leading, spacing: 7) {
+                            DesktopWidgetCard(widget: sample(kind), samplePreview: true)
+                                .frame(height: 118).accessibilityHidden(true)
+                            Label(kind.rawValue, systemImage: "plus.circle")
+                                .font(.callout.weight(.semibold)).padding(.horizontal, 6).padding(.bottom, 5)
+                        }
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Add \(kind.rawValue)")
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onDisappear { store.editing = false }
+    }
+
+    private func sample(_ kind: DesktopWidgetKind) -> DesktopWidget {
+        var sample = DesktopWidget(kind: kind, corner: .topLeft)
+        sample.note = "A spot for what’s on your mind."
+        sample.countdownDate = Calendar.current.date(byAdding: .day, value: 7, to: .now)
+        return sample
     }
 
     private func controls(_ widget: Binding<DesktopWidget>) -> some View {
         let item = widget.wrappedValue
         return VStack(alignment: .leading, spacing: 8) {
             TextField("Custom title", text: preference(widget.title, default: ""))
-            Picker("Size", selection: preference(widget.size, default: .medium)) {
+            Picker("Size", selection: Binding(get: { item.size ?? .medium }, set: { size in
+                resize(widget) { updated in
+                    updated.size = size
+                    updated.customWidth = nil
+                    updated.customHeight = nil
+                }
+            })) {
                 ForEach(DesktopWidget.Size.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .accessibilityLabel("Size")
+            HStack(spacing: 10) {
+                LabeledContent("Width") {
+                    TextField("Width", value: Binding(get: { Double(widget.wrappedValue.dimensions.width) }, set: { width in
+                        resize(widget) { $0.customWidth = width }
+                    }), format: .number)
+                    .accessibilityLabel("Width in points")
+                }
+                LabeledContent("Height") {
+                    TextField("Height", value: Binding(get: { Double(widget.wrappedValue.dimensions.height) }, set: { height in
+                        resize(widget) { $0.customHeight = height }
+                    }), format: .number)
+                    .accessibilityLabel("Height in points")
+                }
+            }
             Picker("Position", selection: Binding(get: { item.corner }, set: {
-                widget.wrappedValue.corner = $0
-                widget.wrappedValue.position = nil
+                var updated = widget.wrappedValue
+                updated.corner = $0
+                updated.position = nil
+                widget.wrappedValue = updated
             })) {
                 ForEach(DesktopWidgetCorner.allCases) { corner in Text(corner.rawValue).tag(corner) }
             }
@@ -283,6 +367,9 @@ struct DesktopWidgetSettings: View {
                 TextField("Note", text: preference(widget.note, default: ""), axis: .vertical)
                     .lineLimit(2...5)
             }
+            if item.kind == .countdown {
+                DatePicker("Target date", selection: preference(widget.countdownDate, default: .now), displayedComponents: [.date, .hourAndMinute])
+            }
             if item.kind == .clock {
                 Picker("Time zone", selection: preference(widget.clockTimeZone, default: "")) {
                     Text("Local time").tag("")
@@ -296,6 +383,21 @@ struct DesktopWidgetSettings: View {
 
     private func preference<Value>(_ field: Binding<Value?>, default value: Value) -> Binding<Value> {
         Binding(get: { field.wrappedValue ?? value }, set: { field.wrappedValue = $0 })
+    }
+
+    private func resize(_ widget: Binding<DesktopWidget>, change: (inout DesktopWidget) -> Void) {
+        let previous = widget.wrappedValue
+        var updated = previous
+        change(&updated)
+        if let position = previous.position,
+           let screen = NSScreen.screens.first(where: { $0.desktopWidgetDisplay == position.display }) ?? NSScreen.screens.first {
+            let area = screen.visibleFrame
+            let oldFrame = previous.frame(in: area)
+            var frame = updated.frame(in: area)
+            frame.origin = CGPoint(x: oldFrame.minX, y: oldFrame.maxY - frame.height)
+            updated.place(frame, in: area, display: screen.desktopWidgetDisplay)
+        }
+        widget.wrappedValue = updated
     }
 
     private func chooseMedia(_ widget: Binding<DesktopWidget>) {
@@ -323,6 +425,8 @@ struct DesktopWidgetCard: View {
     }
     let widget: DesktopWidget
     var desktop = false
+    var samplePreview = false
+    var onEditNote: ((String) -> Void)?
     var readBattery: () -> BatteryReading? = Self.batteryReading
     var readAvailableStorage: () -> Int? = Self.availableStorage
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
@@ -337,7 +441,10 @@ struct DesktopWidgetCard: View {
             } else if widget.kind.isMedia {
                 ZStack {
                     Color(nsColor: .windowBackgroundColor)
-                    if let artwork {
+                    if samplePreview {
+                        LinearGradient(colors: [AccentPalette.color(widget.accent).opacity(0.55), .indigo.opacity(0.22)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        Image(systemName: widget.kind == .photo ? "photo" : "play.rectangle.fill").font(.largeTitle)
+                    } else if let artwork {
                         GeometryReader { proxy in
                             Image(nsImage: artwork).resizable().aspectRatio(contentMode: widget.fitsMedia == true ? .fit : .fill)
                                 .frame(width: proxy.size.width, height: proxy.size.height).clipped()
@@ -367,7 +474,6 @@ struct DesktopWidgetCard: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.14), lineWidth: 1) }
         .environment(\.colorScheme, widget.surface.appearance ?? systemScheme)
         .task(id: widget.mediaBookmark) {
             artwork = nil
@@ -402,7 +508,7 @@ struct DesktopWidgetCard: View {
                 .font(.system(.headline, design: widget.font.design)).foregroundStyle(accent).lineLimit(1)
             switch widget.kind {
             case .battery:
-                if let battery = readBattery() {
+                if let battery = samplePreview ? BatteryReading(percent: 76, charging: false, onAC: false) : readBattery() {
                     Label(battery.charging ? "Charging" : battery.onAC ? "Power adapter" : "Battery power",
                           systemImage: battery.charging || battery.onAC ? "bolt.fill" : "battery.75percent")
                         .font(.caption)
@@ -418,8 +524,25 @@ struct DesktopWidgetCard: View {
                     .font(.system(.largeTitle, design: widget.font.design)).monospacedDigit().minimumScaleFactor(0.5)
                 Text(date, format: Date.FormatStyle(timeZone: zone).weekday().month().day()).font(.caption)
             case .notes:
-                Text(widget.note.flatMap { $0.isEmpty ? nil : $0 } ?? "Add a note in Widget Settings")
-                    .font(.system(.callout, design: widget.font.design)).lineLimit(6)
+                if let onEditNote {
+                    DesktopNoteEditor(note: widget.note ?? "", font: widget.font.design, save: onEditNote)
+                } else {
+                    Text(widget.note.flatMap { $0.isEmpty ? nil : $0 } ?? "Add a note in Widget Settings")
+                        .font(.system(.callout, design: widget.font.design)).lineLimit(6)
+                }
+            case .date:
+                Text(date, format: .dateTime.day())
+                    .font(.system(.largeTitle, design: widget.font.design)).monospacedDigit()
+                Text(date, format: .dateTime.weekday(.wide).month(.wide)).font(.caption)
+            case .countdown:
+                if let target = widget.countdownDate {
+                    let hours = Int(max(0, min(100_000_000, ceil(target.timeIntervalSince(date) / 3600))))
+                    Text(hours == 0 ? "Reached" : hours < 24 ? "\(hours) hr" : "\(hours / 24) d \(hours % 24) hr")
+                        .font(.system(.title, design: widget.font.design)).minimumScaleFactor(0.5)
+                    Text(target, format: .dateTime.month().day().hour().minute()).font(.caption)
+                } else {
+                    Text("Choose a target date").font(.caption)
+                }
             case .storage:
                 if let free = readAvailableStorage() {
                     Text(ByteCountFormatter.string(fromByteCount: Int64(free), countStyle: .file))
@@ -460,7 +583,9 @@ struct DesktopWidgetCard: View {
         let symbols = calendar.veryShortStandaloneWeekdaySymbols
         let days = calendar.range(of: .day, in: .month, for: date)?.count ?? 0
         let today = calendar.component(.day, from: date)
-        return VStack(alignment: .leading, spacing: 6) {
+        return GeometryReader { geometry in
+        let cellHeight = max(8, min(20, (geometry.size.height - 49) / 6))
+        VStack(alignment: .leading, spacing: 3) {
             Text(widget.title.flatMap { $0.isEmpty ? nil : $0 } ?? date.formatted(.dateTime.month(.wide).year())).font(.system(size: 17, weight: .semibold, design: widget.font.design))
                 .lineLimit(1).minimumScaleFactor(0.7)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 7), spacing: 2) {
@@ -471,13 +596,48 @@ struct DesktopWidgetCard: View {
                     let day = cell - offset + 1
                     let inMonth = day >= 1 && day <= days
                     Text(inMonth ? "\(day)" : " ")
-                        .frame(maxWidth: .infinity, minHeight: 16)
+                        .frame(maxWidth: .infinity, minHeight: cellHeight)
                         .background(day == today ? AccentPalette.color(widget.accent).opacity(0.42) : .clear, in: Capsule())
                         .fontWeight(day == today ? .bold : .regular)
                         .accessibilityHidden(!inMonth)
                 }
-            }.font(.system(size: 11, design: widget.font.design))
-        }.padding(13)
+            }.font(.system(size: min(11, cellHeight), design: widget.font.design))
+        }.padding(8)
+        }
+    }
+}
+
+private struct DesktopNoteEditor: View {
+    let note: String
+    let font: Font.Design
+    let save: (String) -> Void
+    @State private var draft: String
+
+    init(note: String, font: Font.Design, save: @escaping (String) -> Void) {
+        self.note = note
+        self.font = font
+        self.save = save
+        _draft = State(initialValue: note)
+    }
+
+    var body: some View {
+        TextEditor(text: $draft)
+            .font(.system(.callout, design: font))
+            .scrollContentBackground(.hidden)
+            .accessibilityLabel("Desktop note")
+            .overlay(alignment: .topLeading) {
+                if draft.isEmpty {
+                    Text("Click to write").font(.callout).foregroundStyle(.secondary)
+                        .padding(.horizontal, 5).padding(.vertical, 2).allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .onChange(of: note) { _, updated in
+                if draft != updated { draft = updated }
+            }
+            .onChange(of: draft) { _, updated in
+                if note != updated { save(updated) }
+            }
     }
 }
 

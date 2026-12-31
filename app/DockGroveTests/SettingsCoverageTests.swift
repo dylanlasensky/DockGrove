@@ -699,7 +699,7 @@ import UniformTypeIdentifiers
         let restored = DesktopWidgetStore(defaults: defaults)
         XCTAssertEqual(restored.widgets, store.widgets)
         let visible = CGRect(x: -800, y: 45, width: 800, height: 560)
-        let frames = restored.widgets.map { $0.corner.frame(in: visible) }
+        let frames = restored.widgets.map { $0.frame(in: visible) }
         for (index, frame) in frames.enumerated() {
             XCTAssertTrue(visible.contains(frame))
             XCTAssertFalse(frames.dropFirst(index + 1).contains { $0.intersects(frame) })
@@ -726,7 +726,7 @@ import UniformTypeIdentifiers
         defer { controller.update([], on: nil) }
         controller.update([widget], on: screen)
         let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier == id })
-        XCTAssertEqual(panel.frame, widget.corner.frame(in: screen.visibleFrame))
+        XCTAssertEqual(panel.frame, widget.frame(in: screen.visibleFrame))
         XCTAssertTrue(panel.ignoresMouseEvents)
         XCTAssertFalse(panel.isKeyWindow)
         XCTAssertLessThan(panel.level.rawValue, NSWindow.Level.normal.rawValue)
@@ -734,7 +734,7 @@ import UniformTypeIdentifiers
         XCTAssertFalse(panel.ignoresMouseEvents)
         widget.corner = .topLeft
         controller.update([widget], on: screen)
-        XCTAssertEqual(panel.frame, widget.corner.frame(in: screen.visibleFrame))
+        XCTAssertEqual(panel.frame, widget.frame(in: screen.visibleFrame))
         controller.update([], on: nil)
         XCTAssertFalse(panel.isVisible)
     }
@@ -790,12 +790,35 @@ import UniformTypeIdentifiers
         XCTAssertEqual(store.widgets.first?.fileName, photo.lastPathComponent)
         XCTAssertFalse(host.has("Couldn’t add this file. Choose an available local photo or video."))
 
-        let addMenu = try XCTUnwrap(host.elements().first { WidgetHost.role($0) == "AXMenuButton" })
-        host.pick("Video") { _ = WidgetHost.axBool(addMenu, "accessibilityPerformPress") }
+        host.press("Add Video")
         XCTAssertEqual(store.widgets.map(\.kind), [.photo, .video])
         selection = nil
         host.press("Choose video…")
         XCTAssertEqual(fileTypes, [[.image], [.image], [.image], [.movie, .video]])
+    }
+
+    func testDesktopGalleryAddsDistinctWidgetsAndPersistsCustomDimensions() throws {
+        let defaults = widgetDefaults()
+        let store = DesktopWidgetStore(defaults: defaults)
+        let host = WidgetHost(DesktopWidgetSettings(store: store, openDockWidgets: {}), width: 680, height: 1000)
+        defer { host.close() }
+        XCTAssertTrue(host.has("Widget gallery"))
+        host.press("Add Battery")
+        host.press("Add Storage")
+        let area = CGRect(x: 0, y: 0, width: 1400, height: 900)
+        let initialSize = store.widgets[0].frame(in: area).size
+        store.widgets[0].place(CGRect(origin: CGPoint(x: 170, y: 220), size: initialSize), in: area, display: 7)
+        store.widgets[1].place(CGRect(origin: CGPoint(x: 790, y: 400), size: initialSize), in: area, display: 7)
+        let battery = store.widgets[0].position
+        store.widgets[1].customWidth = 290
+        store.widgets[1].customHeight = 137
+        let restored = DesktopWidgetStore(defaults: defaults)
+        XCTAssertEqual(restored.widgets.map(\.kind), [.battery, .storage])
+        XCTAssertEqual(restored.widgets.first?.position, battery)
+        XCTAssertNotEqual(restored.widgets[0].position, restored.widgets[1].position)
+        XCTAssertEqual(restored.widgets[1].frame(in: area).size, CGSize(width: 290, height: 137))
+        XCTAssertEqual(DesktopWidget.Size.small.dimensions, CGSize(width: 155, height: 175))
+        XCTAssertEqual(DesktopWidget.Size.medium.dimensions, CGSize(width: 330, height: 175))
     }
 
     func testDesktopWidgetSettingsOpenTheDockWidgetLibrary() throws {
@@ -836,6 +859,38 @@ import UniformTypeIdentifiers
         XCTAssertEqual(store.widgets[0].corner, .bottomRight)
         choose("America/New York", field: "Time zone", current: "Local time")
         XCTAssertEqual(store.widgets[0].clockTimeZone, "America/New_York")
+    }
+
+    func testDesktopNotesSettingsShowTheSavedNote() {
+        let store = DesktopWidgetStore(defaults: widgetDefaults())
+        store.add(.notes)
+        store.widgets[0].title = "Desk notes"
+        store.widgets[0].note = "Check the release"
+        let host = WidgetHost(DesktopWidgetSettings(store: store, openDockWidgets: {}), width: 680, height: 620)
+        defer { host.close() }
+        XCTAssertTrue(host.has("Desk notes"))
+        XCTAssertTrue(host.has("Check the release"))
+        XCTAssertTrue(host.elements().contains {
+            ["AXTextArea", "AXTextField"].contains(WidgetHost.role($0)) &&
+                WidgetHost.text($0).contains(where: { $0 == "Note" || $0 == "Check the release" })
+        }, host.labels().joined(separator: "\n"))
+    }
+
+    func testDesktopNoteEditorWritesToOnlyItsOwnWidget() throws {
+        let defaults = widgetDefaults()
+        let store = DesktopWidgetStore(defaults: defaults)
+        store.add(.notes)
+        store.add(.notes)
+        let widget = store.widgets[0]
+        let view = DesktopWidgetCard(widget: widget, desktop: true, onEditNote: { store.setNote($0, for: widget.id) })
+        let host = SettingsHarness(view, width: 330, height: 175)
+        defer { host.close() }
+        let editor = try XCTUnwrap(host.views(NSTextView.self).first)
+        editor.insertText("Remember the release", replacementRange: NSRange(location: 0, length: 0))
+        host.settle()
+        let restored = DesktopWidgetStore(defaults: defaults)
+        XCTAssertEqual(restored.widgets[0].note, "Remember the release")
+        XCTAssertNil(restored.widgets[1].note)
     }
 
     func testCompanionSampleRendersWithoutStartingAnAnimation() throws {
