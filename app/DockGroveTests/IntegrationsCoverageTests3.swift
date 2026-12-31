@@ -731,7 +731,7 @@ import os
         }
     }
 
-    func testReducedMotionRoomExplorationKeepsTheCurrentCareRequest() throws {
+    func testReducedMotionExplorationSurvivesDetailsWithoutRepeatingCare() throws {
         for (label, activity, station) in [("Food bowl", CompanionMotion.Activity.feed, 0.44), ("Water bowl", .sip, 0.66)] {
             let pet = Companion(defaults: IntegrationsUI.defaults(self))
             pet.animal = "Orange cat"
@@ -744,17 +744,21 @@ import os
             stage.reduceMotionPreference = { true }; stage.refreshScene()
             harness.press(label)
             let caredFor = pet.state
+            let lane = try XCTUnwrap(CompanionSpriteScene.geometry(for: pet.animal, size: stage.bounds.size, playroom: true))
+            XCTAssertEqual(stage.companionScene.motion.activity, activity)
+            XCTAssertEqual(stage.companionScene.sprite.position.x + lane.muzzleReach * stage.companionScene.motion.facing,
+                           lane.x(at: station), accuracy: 0.01)
             let floor = stage.convert(NSPoint(x: stage.bounds.midX, y: stage.bounds.maxY - 20), to: nil)
             harness.click(floor)
             harness.act("Explore the room")
             XCTAssertEqual(pet.state, caredFor, "Exploration must not add another meal or drink")
+            let destination = stage.companionScene.motion.x
+            XCTAssertEqual(destination, 0.24, accuracy: 0.01)
             for _ in 0..<2 {
                 harness.press("Details")
-                let lane = try XCTUnwrap(CompanionSpriteScene.geometry(for: pet.animal, size: stage.bounds.size, playroom: true))
-                XCTAssertEqual(stage.companionScene.motion.activity, activity)
-                XCTAssertEqual(stage.companionScene.sprite.position.x + lane.muzzleReach * stage.companionScene.motion.facing,
-                               lane.x(at: station), accuracy: 0.01,
-                               "Opening and closing Details must keep the active care pose at its bowl")
+                XCTAssertEqual(stage.companionScene.motion.activity, .look)
+                XCTAssertEqual(stage.companionScene.motion.x, destination, accuracy: 0.01,
+                               "Opening and closing Details preserves the chosen spot")
             }
         }
     }
@@ -854,9 +858,11 @@ import os
         XCTAssertEqual(scene.motion, moving, "A SwiftUI refresh must not restart the same command")
         scene.reducedMotion = true
         scene.advance(0)
-        let still = scene.motion
+        let distanceWalked = scene.motion.travelDistance
         scene.receive(CompanionSceneRequest(destination: 0.2))
-        XCTAssertEqual(scene.motion, still)
+        XCTAssertEqual(scene.motion.x, 0.2, accuracy: 0.01)
+        XCTAssertEqual(scene.motion.activity, .look)
+        XCTAssertEqual(scene.motion.travelDistance, distanceWalked, "Reduced motion places the sprite without walking")
         XCTAssertEqual(scene.destination(at: -100), 0.12)
         XCTAssertEqual(scene.destination(at: 1000), 0.88)
         for width in [380.0, 800, 2400] {
