@@ -1337,21 +1337,26 @@ private func winWakeAccessibility() async {
     func testWindowShelfContextActionsMinimizeAndRestore() async throws {
         let manager = WindowManager(), window = try managed(72905, frame: nil)
         manager.windows = [window]
-        let menu = host(WindowShelfActions(manager: manager, window: window))
+        let openMenu = host(WindowShelfActions(manager: manager, window: window))
         await winSettle()
-        XCTAssertGreaterThan(winPress(menu, "Minimize window"), 0)
+        XCTAssertGreaterThan(winPress(openMenu, "Bring forward"), 0)
+        await winWait { !manager.acting && manager.status == "Window brought forward." }
+        XCTAssertEqual(manager.status, "Window brought forward.")
+
+        let minimizeMenu = host(WindowShelfActions(manager: manager, window: window))
+        await winSettle()
+        XCTAssertGreaterThan(winPress(minimizeMenu, "Minimize window"), 0)
         await winWait { fake.get(window.element, kAXMinimizedAttribute) as? Bool == true && !manager.acting }
         XCTAssertEqual(manager.status, "Window minimized.")
-        XCTAssertGreaterThan(winPress(menu, "Bring forward"), 0)
+
+        let minimized = try XCTUnwrap(manager.windows.first)
+        XCTAssertTrue(minimized.isMinimized)
+        let restoreMenu = host(WindowShelfActions(manager: manager, window: minimized))
+        await winSettle()
+        XCTAssertEqual(winPress(restoreMenu, "Minimize window"), 0)
+        XCTAssertGreaterThan(winPress(restoreMenu, "Restore window"), 0)
         await winWait { fake.get(window.element, kAXMinimizedAttribute) as? Bool == false && !manager.acting }
         XCTAssertEqual(manager.status, "Window brought forward.")
-        var minimized = window; minimized.isMinimized = true
-        fake.put(window.element, kAXMinimizedAttribute, kCFBooleanTrue)
-        let restore = host(WindowShelfActions(manager: manager, window: minimized))
-        await winSettle()
-        XCTAssertEqual(winPress(restore, "Minimize window"), 0)
-        XCTAssertGreaterThan(winPress(restore, "Restore window"), 0)
-        await winWait { fake.get(window.element, kAXMinimizedAttribute) as? Bool == false && !manager.acting }
         XCTAssertEqual(manager.selectedID, window.id)
     }
 
