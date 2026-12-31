@@ -17,11 +17,14 @@ struct ApplicationsStackTile: View {
     @StateObject private var anchor = StackAnchor()
     private static let folderIcon = NSWorkspace.shared.icon(forFile: "/Applications")
     var body: some View {
+        let hoverScale: CGFloat = reduceMotion ? 1 : 1.13
+        let hoverOffset: CGFloat = reduceMotion ? 0 : -4
         VStack(spacing: 4) {
             Button(action: open) {
                 face.frame(width: model.iconSize, height: model.iconSize)
                     .background(StackAnchorView(anchor: anchor))
-                    .scaleEffect(interaction.hovered && !reduceMotion ? 1.13 : 1).offset(y: interaction.hovered && !reduceMotion ? -4 : 0)
+                    .scaleEffect(interaction.hovered ? hoverScale : 1)
+                    .offset(y: interaction.hovered ? hoverOffset : 0)
             }.buttonStyle(.plain).help("Open Applications, or drop apps here from Finder to pin them").accessibilityLabel("Applications")
             Circle().fill(.clear).frame(width: 4, height: 4)
         }
@@ -531,7 +534,7 @@ struct AppsLauncherView: View {
     }
 }
 
-private struct AppsLauncherIcon: View {
+struct AppsLauncherIcon: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let app: DockApp
     let name: String
@@ -544,7 +547,7 @@ private struct AppsLauncherIcon: View {
     let choose: () -> Void
     let launch: () -> Void
     let pin: () -> Void
-    @State private var hovered = false
+    @StateObject var interaction = TileInteraction()
     var body: some View {
         Button(action: choose) {
             Group {
@@ -564,7 +567,7 @@ private struct AppsLauncherIcon: View {
                     .padding(.horizontal, 6).padding(.vertical, 8).frame(maxWidth: .infinity)
                 }
             }
-            .background(RoundedRectangle(cornerRadius: list ? 10 : 18, style: .continuous).fill(Color.primary.opacity(selected ? 0.14 : hovered ? 0.07 : 0)))
+            .background(RoundedRectangle(cornerRadius: list ? 10 : 18, style: .continuous).fill(Color.primary.opacity(selected ? 0.14 : interaction.hovered ? 0.07 : 0)))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleStyle())
@@ -572,8 +575,8 @@ private struct AppsLauncherIcon: View {
         .accessibilityValue(badged && pinned ? "Already in the Dock" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(app.id)
-        .onHover { hovered = $0 }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: hovered)
+        .onHover { interaction.hovered = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: interaction.hovered)
         .contextMenu {
             Button("Open", action: launch)
             Button("Keep in Dock", action: pin).disabled(pinned)
